@@ -1,20 +1,10 @@
 #!/bin/bash
-# The Longshot Launcher as a release ships it (docs/releases.md), both from Linux with the .NET 10 SDK:
-#   LongshotLauncher-<tag>-windows-x64-setup.exe     a self-contained single-file program (no .NET to install), which offers to
-#                                                    install itself (or run portable) when it is first started
-#   LongshotLauncher-<tag>-windows-x64-portable.zip  the same program as LongshotLauncher.exe, with its "portable" file
-#   LongshotLauncher-<tag>-x86_64.AppImage           the same for Linux and the Steam Deck, in an AppImage
-# Each launcher is one file, so the launcher's own update replaces one file (Core/SelfUpdate.cs; a portable one takes it out of
-# the zip). The tag is stamped into the program (-p:LongshotTag), which compares it with its channel's newest.
-#
-#     scripts/package.sh <tag> <out folder>
-#
-# The AppImage is packed with the appimagetool and runtime pinned below (downloaded and checked by their SHA-256 into
-# <out folder>/../.appimagetool), or APPIMAGETOOL and APPIMAGE_RUNTIME. Nothing of a game is involved.
-#
-# WINE_CHECK_EXE=<path> also writes there the Windows program built to unpack all of itself to disk when it starts, for CI to start
-# under Wine (release.yml): Wine cannot load the shipped program, whose code .NET maps straight from the uncompressed file
-# ("Failed to load System.Private.CoreLib.dll ... Incorrect alignment (0x8007046C)"). It is the same code; it is not released.
+# Build the three launcher downloads from an x86_64 Linux host.
+#   scripts/package.sh <tag> <out folder>
+# The Windows setup and portable zip contain the same self-contained executable.
+# Windows uses Longshot's pinned LLVM-MinGW and the x86_64-pc-windows-gnullvm Rust target.
+# LONGSHOT_LLVM_MINGW can select an existing unpacked copy. Linux needs fontconfig
+# and libudev development libraries. Its release linker targets glibc 2.27.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TAG=${1:?usage: package.sh <tag> <out folder>}
@@ -25,43 +15,90 @@ APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb38
 APPIMAGE_RUNTIME_VERSION=20251108
 APPIMAGE_RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 [[ $TAG =~ ^[0-9A-Za-z._+-]{1,128}$ ]] || { echo "not a version name: $TAG" >&2; exit 1; }
-DOTNET=${DOTNET:-dotnet}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-WORK=$(mktemp -d)
-# (a single-file publish for a system adds that system's runtime packs to the restore, which packages.lock.json, made for the plain
-# build CI checks, does not list; the restore writes them in. The files are put back as they were: the packages themselves are
-# pinned exactly in launcher/Directory.Packages.props)
-locks=(App/packages.lock.json Core/packages.lock.json)
-for f in "${locks[@]}"; do mkdir -p "$WORK/locks/$(dirname "$f")"; cp "$ROOT/$f" "$WORK/locks/$f"; done
-cleanup() {
-    for f in "${locks[@]}"; do cp "$WORK/locks/$f" "$ROOT/$f"; done
-    rm -rf "$WORK"
-}
-trap cleanup EXIT
+WORK=$(mktemp -d "$OUT/../.launcher-package.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+TOOLS="$OUT/../.appimagetool"
 
-# (a release's MSBuild version is its tag without the v; a nightly keeps the projects' own, its tag says which it is)
-version=()
-if [[ $TAG =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then version=(-p:Version="${BASH_REMATCH[1]}"); fi
+# Only archives are cached. Verify their bytes again before each extraction.
+unpack() {
+    local archive=$1 url=$2 digest=$3
+    mkdir -p "$TOOLS"
+    if ! [[ -f "$TOOLS/$archive" ]] || ! echo "$digest  $TOOLS/$archive" | sha256sum --quiet -c -; then
+        curl -fsSL --retry 5 "$url" -o "$WORK/$archive"
+        echo "$digest  $WORK/$archive" | sha256sum -c - >&2
+        mv "$WORK/$archive" "$TOOLS/$archive"
+    fi
+    tar -C "$WORK" -xf "$TOOLS/$archive"
+}
+
+# Use the same Windows compiler as Longshot's Linux builder (scripts/builder_package.py).
+prepare_windows_toolchain() {
+    local archive=llvm-mingw-20261104-ucrt-ubuntu-22.04-x86_64
+    local mingw=${LONGSHOT_LLVM_MINGW:-$WORK/$archive}
+    if [[ -z "${LONGSHOT_LLVM_MINGW:-}" ]]; then
+        unpack "$archive.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/$archive.tar.xz" \
+            919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
+    fi
+    [[ -x "$mingw/bin/x86_64-w64-mingw32-clang" ]] || { echo "Missing LLVM-MinGW in $mingw" >&2; exit 1; }
+    export PATH="$mingw/bin:$PATH"
+}
+
+# Link against the same glibc baseline as v1.3.0, even on a newer build host.
+prepare_linux_linker() {
+    LONGSHOT_ZIG=${ZIG:-}
+    if [[ -z "$LONGSHOT_ZIG" ]]; then
+        local archive=zig-x86_64-linux-0.17.0
+        unpack "$archive.tar.xz" "https://ziglang.org/download/0.17.0/$archive.tar.xz" \
+            1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+        LONGSHOT_ZIG="$WORK/$archive/zig"
+    fi
+    [[ $("$LONGSHOT_ZIG" version) == 0.17.0 ]] || { echo "Packaging needs Zig 0.17.0." >&2; exit 1; }
+    export LONGSHOT_ZIG
+    LONGSHOT_NATIVE_LIBS="$WORK/native-libs"
+    export LONGSHOT_NATIVE_LIBS
+    mkdir -p "$LONGSHOT_NATIVE_LIBS"
+    ln -s "$(pkg-config --variable=libdir fontconfig)/libfontconfig.so" "$LONGSHOT_NATIVE_LIBS/"
+    ln -s "$(pkg-config --variable=libdir libudev)/libudev.so" "$LONGSHOT_NATIVE_LIBS/"
+}
 
 publish() {
     local rid=$1 dir=$2
-    shift 2
-    "$DOTNET" publish "$ROOT/App/LongshotLauncher.csproj" -c Release -r "$rid" --self-contained "$@" \
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none \
-        -p:LongshotTag="$TAG" "${version[@]}" -o "$dir" -nologo
+    local target program rustflags=()
+    case "$rid" in
+        win-x64)
+            target=x86_64-pc-windows-gnullvm
+            prepare_windows_toolchain
+            program=LongshotLauncher.exe
+            rustflags=(-C target-feature=+crt-static) ;;
+        linux-x64)
+            target=x86_64-unknown-linux-gnu; program=LongshotLauncher
+            prepare_linux_linker
+            rustflags=(-C "linker=$ROOT/scripts/linux-release-linker.sh") ;;
+    esac
+    local target_dir=${CARGO_TARGET_DIR:-$ROOT/target}
+    LONGSHOT_TAG="$TAG" cargo rustc --manifest-path "$ROOT/Cargo.toml" --bin LongshotLauncher \
+        --locked --release --target-dir "$target_dir" --target "$target" -- "${rustflags[@]}"
+    mkdir -p "$dir"
+    cp "$target_dir/$target/release/$program" "$dir/$program"
+    if [[ "$rid" == win-x64 ]]; then
+        imports=$(objdump -p "$dir/$program" | awk '/DLL Name:/ {print tolower($NF)}')
+        if grep -Eq '^(libunwind|libwinpthread|libgcc_s|libstdc\+\+)' <<<"$imports"; then
+            echo "Windows launcher needs a compiler runtime DLL: $imports" >&2
+            exit 1
+        fi
+    else
+        local newest
+        newest=$(readelf --version-info "$dir/$program" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+        [[ $(printf '%s\n' GLIBC_2.27 "$newest" | sort -V | tail -1) == GLIBC_2.27 ]] || {
+            echo "Linux launcher requires $newest, above the v1.3.0 baseline." >&2; exit 1;
+        }
+    fi
 }
 
-# (not compressed inside: a compressed single file unpacks its code into memory when it starts, which antivirus programs'
-# machine-learning checks take for a packed dropper: Windows flagged the launcher as a virus. The setup is about twice the size,
-# 106 MB rather than 51; the portable zip is the same, 45 MB. The AppImage is compressed by its own format)
 publish win-x64 "$WORK/win-x64"
 cp "$WORK/win-x64/LongshotLauncher.exe" "$OUT/LongshotLauncher-$TAG-windows-x64-setup.exe"
-if [ -n "${WINE_CHECK_EXE:-}" ]; then
-    publish win-x64 "$WORK/win-x64-wine" -p:IncludeAllContentForSelfExtract=true
-    mkdir -p "$(dirname "$WINE_CHECK_EXE")"
-    cp "$WORK/win-x64-wine/LongshotLauncher.exe" "$WINE_CHECK_EXE"
-fi
 # (the portable zip: the program under its own name and the "portable" file beside it; the same dates in every build)
 mkdir -p "$WORK/portable"
 cp "$WORK/win-x64/LongshotLauncher.exe" "$WORK/portable/LongshotLauncher.exe"
@@ -83,7 +120,7 @@ publish linux-x64 "$WORK/linux-x64"
 app="$WORK/AppDir"
 mkdir -p "$app/usr/bin"
 cp "$WORK/linux-x64/LongshotLauncher" "$app/usr/bin/LongshotLauncher"
-cp "$ROOT/App/Assets/longshot.png" "$app/longshot-launcher.png"
+cp "$ROOT/assets/longshot.png" "$app/longshot-launcher.png"
 cat > "$app/longshot-launcher.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

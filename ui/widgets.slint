@@ -1,0 +1,223 @@
+export enum Page { home, mods, saves, versions, settings, profiles, choose-player, build, launch, logs }
+export global Ink {
+    in-out property <bool> focus-visible;
+    public pure function page-inset(page-width: length) -> length { return page-width < 1050px ? 24px : 44px; }
+    public pure function page-top(page-width: length) -> length { return page-width < 1050px ? 18px : 28px; }
+    public pure function page-title-size(page-width: length) -> length { return page-width < 1050px ? 42px : 54px; }
+    public pure function panel-inset(panel-width: length) -> length { return panel-width < 365px ? 16px : 24px; }
+    public pure function detail-width(page-width: length) -> length { return page-width * 0.345; }
+    out property <length> form-control-width: 240px;
+    out property <color> button-outline: #f2e3c666;
+    out property <color> page: #211710;
+    out property <color> raised: #33261b;
+    out property <color> selected: #3b2c20;
+    out property <color> well: #16100b;
+    out property <color> black: #0d0a08;
+    out property <color> text: #f2e3c6;
+    out property <color> sand: #d8bc8c;
+    out property <color> muted: #c4b092;
+    out property <color> line: #4b3b2e;
+    out property <color> sage: #7f9d53;
+    out property <color> green: sage;
+    out property <color> primary: #536d36;
+    out property <color> primary-hover: #607b40;
+    out property <color> on-primary: #ffffff;
+    out property <color> mustard: #d8a840;
+    out property <color> lavender: #ac96c5;
+    out property <color> gold: #e3b451;
+    out property <color> russet: #a9573c;
+    out property <color> olive: #56643a;
+}
+
+export component ColourStripe inherits HorizontalLayout {
+    for tone in [Ink.russet, Ink.mustard, Ink.sand, Ink.sage, Ink.olive]: Rectangle {
+        horizontal-stretch: 1;
+        background: tone;
+    }
+}
+
+export global Locale {
+    pure callback display-path(string) -> string;
+    in property <string> language;
+    pure callback lookup(string, string) -> string;
+    public pure function t(source: string) -> string {
+        return language == "" || language == "en" ? source : lookup(language, source);
+    }
+}
+
+export component Action inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <image> trailing-icon;
+    in property <length> trailing-icon-size: root.size * 1.4;
+    in property <length> horizontal-padding: 10px;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> quiet;
+    in property <length> size: 15px;
+    in property <bool> stacked;
+    in property <bool> selected;
+    in property <bool> danger;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: key;
+    min-height: 44px;
+    min-width: contents.preferred-width + 2 * root.horizontal-padding;
+    border-radius: 10px;
+    opacity: enabled ? 1 : 0.5;
+    border-color: (Ink.focus-visible && key.has-focus) || selected ? Ink.mustard : danger ? Ink.russet : quiet || primary ? transparent : Ink.button-outline;
+    border-width: (Ink.focus-visible && key.has-focus) ? 3px : 2px;
+    background: primary ? (area.has-hover ? Ink.primary-hover : Ink.primary) : area.has-hover || selected ? Ink.selected : transparent;
+
+    if root.primary && (Ink.focus-visible && key.has-focus): Rectangle {
+        x: -5px;
+        y: -5px;
+        width: root.width + 10px;
+        height: root.height + 10px;
+        background: transparent;
+        border-color: Ink.mustard;
+        border-width: 3px;
+        border-radius: 15px;
+    }
+    contents := HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 8px;
+        if root.icon.width > 0: Image {
+            width: 17px;
+            height: 17px;
+            source: root.icon;
+            colorize: root.primary ? Ink.on-primary : Ink.text;
+        }
+        if root.label != "": Text {
+            text: root.label;
+            font-size: root.size;
+            font-weight: root.primary ? 750 : 600;
+            color: root.primary ? Ink.on-primary : Ink.text;
+            horizontal-alignment: center;
+        }
+        if root.trailing-icon.width > 0: Image {
+            width: root.trailing-icon-size;
+            height: self.width;
+            source: root.trailing-icon;
+            colorize: root.primary ? Ink.on-primary : Ink.text;
+        }
+    }
+
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
+            reject
+        }
+
+        area := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { key.focus(); root.clicked(); }
+        }
+    }
+}
+
+export component PageTitle inherits Rectangle {
+    in property <length> page-width;
+    in property <length> title-size: Ink.page-title-size(root.page-width);
+    in property <string> text;
+    in property <string> value;
+    in property <string> note;
+    in property <string> value-label: root.value;
+    in property <length> value-size: 22px;
+    in property <color> value-color: Ink.muted;
+
+    // Align the text baselines and center the title's capitals against row actions.
+    private property <length> baseline: self.height / 2 + (heading.font-metrics.cap-height > 0px ? heading.font-metrics.cap-height : heading.font-size * 0.72) / 2;
+    preferred-width: heading.preferred-width + (value == "" ? 0px : 8px + amount.preferred-width) + (note == "" ? 0px : 12px + detail.preferred-width);
+    height: max(44px, heading.preferred-height);
+
+    heading := Text {
+        x: 0px;
+        y: root.baseline - self.font-metrics.ascent;
+        width: min(root.width, self.preferred-width);
+        text: root.text;
+        color: Ink.text;
+        font-family: "Inter";
+        font-weight: 900;
+        font-size: root.title-size;
+        letter-spacing: -0.045 * self.font-size;
+        vertical-alignment: top;
+        overflow: elide;
+    }
+    amount := Text {
+        x: heading.width + 8px;
+        y: root.baseline - self.font-metrics.ascent;
+        text: root.value;
+        visible: self.text != "";
+        font-size: root.value-size;
+        font-weight: 700;
+        color: root.value-color;
+        accessible-label: root.value-label;
+        vertical-alignment: top;
+    }
+    detail := Text {
+        x: amount.x + amount.preferred-width + 12px;
+        y: root.baseline - self.font-metrics.ascent;
+        width: max(0px, root.width - self.x);
+        text: root.note;
+        visible: self.text != "";
+        color: Ink.muted;
+        font-size: 14px;
+        vertical-alignment: top;
+        overflow: elide;
+    }
+}
+
+export component StateTitle inherits Text {
+    font-family: "Inter";
+    font-weight: 900;
+    font-size: 64px;
+    letter-spacing: -3px;
+    color: Ink.text;
+    wrap: word-wrap;
+}
+
+export component Kicker inherits Text {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: Ink.muted;
+}
+
+export component CopyText inherits Text {
+    font-size: 16px;
+    color: Ink.text;
+    wrap: word-wrap;
+}
+
+export component SidePanel inherits Rectangle {
+    in property <color> accent: Ink.sage;
+    background: accent;
+
+    card := Rectangle {
+        x: Ink.panel-inset(root.width);
+        y: self.x;
+        width: root.width - 2 * self.x;
+        height: root.height - 2 * self.y;
+        background: Ink.black;
+        border-radius: 14px;
+        clip: true;
+        @children
+    }
+}
+
+export component SideCard inherits SidePanel {
+    in property <color> colour: Ink.sage;
+    accent: root.colour;
+
+    VerticalLayout {
+        padding: Ink.panel-inset(root.width);
+        spacing: 12px;
+        @children
+    }
+}

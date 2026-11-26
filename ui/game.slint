@@ -1,0 +1,67 @@
+import { ModalLayer } from "modal-layer.slint";
+import {
+    Game,
+    GameStep,
+    NoteBlock,
+    VersionRow,
+} from "game-model.slint";
+import { FilesStep, WizardSteps } from "build-files.slint";
+import { BuildProgress } from "build-progress.slint";
+import { VersionsPage } from "game-versions.slint";
+import { GameAction, PanelTitle, Note } from "game-controls.slint";
+import { Ink, Locale } from "widgets.slint";
+export { Game, GameStep, NoteBlock, VersionRow, WizardSteps }
+export component GamePage inherits Rectangle {
+    in property <bool> wizard;
+    background: Ink.page;
+    if !wizard: VersionsPage { }
+    if wizard && (Game.step == GameStep.welcome || Game.step == GameStep.files || Game.step == GameStep.settings): FilesStep { }
+    if wizard && (Game.step == GameStep.building || Game.step == GameStep.ready || Game.step == GameStep.problem): BuildProgress { }
+}
+
+export component RemoveVersionDialog inherits ModalLayer {
+    wrap-focus(backwards) => { if Game.busy { root.focus(); } else if backwards { remove.focus(); } else { cancel.focus(); } }
+    dismissed => { if !Game.busy { Game.confirming-removal = false; } }
+    Rectangle {
+        width: min(root.width - 32px,560px);
+        height: dialog.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Ink.black;
+        border-radius: 14px;
+
+        dialog := VerticalLayout {
+            padding: 24px;
+            spacing: 15px;
+
+            PanelTitle {
+                text: Locale.t("Remove") + " " + Game.current-tag + "?";
+            }
+
+            Note {
+                text: Locale.t("This removes the selected version and its built games. Your profile keeps its saves.");
+            }
+
+            if Game.status != "": Note {
+                text: Game.status;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+
+                cancel := GameAction {
+                    text: Locale.t("Cancel");
+                    enabled: !Game.busy;
+                    init => { self.focus(); }
+                    clicked => { Game.confirming-removal = false; }
+                }
+
+                remove := GameAction {
+                    text: Locale.t("Remove");
+                    enabled: !Game.busy;
+                    danger: true;
+                    clicked => { Game.confirm-remove(); }
+                }
+            }
+        }
+    }
+}

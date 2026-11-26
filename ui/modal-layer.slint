@@ -1,0 +1,28 @@
+// Window-sized input scope shared by blocking dialogs.
+export component ModalLayer inherits FocusScope {
+    callback dismissed();
+    callback wrap-focus(backwards: bool);
+    focus-on-tab-navigation: false;
+    in property <bool> dismiss-on-backdrop;
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape { root.dismissed(); return accept; }
+        reject
+    }
+    Rectangle {
+        background: #0d0a08b8;
+        TouchArea { clicked => { if root.dismiss-on-backdrop { root.dismissed(); } } }
+    }
+    // The window also contains tab stops behind the scrim. Wrap at either
+    // edge of the dialog so keyboard and controller navigation stay inside.
+    FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-gained => { root.wrap-focus(true); }
+    }
+    Rectangle { @children }
+    FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-gained => { root.wrap-focus(false); }
+    }
+}

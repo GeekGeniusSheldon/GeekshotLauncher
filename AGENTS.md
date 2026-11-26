@@ -2,20 +2,13 @@
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md): its rules apply to agents as to everyone, above all that no game files, saves or
 anything made from them leave the PC. [README.md](README.md) has the layout and the commands, [docs/releases.md](docs/releases.md)
-how releases are made and checked, and [docs/saves.md](docs/saves.md) the saves, with what is imported from Hookshot (its
-saves, and its compatible game settings).
+how releases are made and checked, and [docs/saves.md](docs/saves.md) the saves, including local Hookshot save imports.
 
 What agents trip on:
 
-- **Clean break.** Only Hookshot's saves (`Core/HookshotSaves.cs`) and the compatible game settings explicitly selected for
-  a Longshot build (`Core/HookshotSettings.cs`) are imported. Keep its launcher settings, channels, versions and caches
-  separate. Don't add compatibility with Hookshot's 2.x builders.
-- **Tests read the source.** Run `python -I tests/test_launcher_core.py` and Tooling's `tests/test_release.py` (`LAUNCHER=$PWD python -I ../Tooling/tests/test_release.py`) before a pull
-  request; update a check in the same pull request rather than weakening it.
-- **Two repositories, one release format.** `release.py` is Tooling's `scripts/release.py`, pinned by `.tooling-rev` (a
-  change to it is a Tooling pull request, then one here moving the pin); docs/releases.md is the same file in Longshot's
-  repository; a change to it goes to both. The trusted key is in `Core/ReleaseTrust.cs` and in Longshot's
-  `scripts/release_keys.json`.
+- **Native launcher.** Rust application code lives in `src/`, Slint views in `ui/`, and local artwork and catalogs in `assets/`. Use the current Longshot builder protocol. Hookshot saves can be imported locally.
+- **Test before opening a PR.** Run `python -I tests/test_launcher_core.py` and `LAUNCHER=$PWD python -I ../Tooling/tests/test_release.py`. Run the locked Clippy and formatting checks in `mise.toml`.
+- **Two repositories, one release format.** Tooling owns `scripts/release.py` and is pinned by `.tooling-rev`. The shared specification in `docs/releases.md` is also kept in Longshot. Launcher release commands select `--product launcher`. Rust and Tooling both read the public keyring in `assets/keys/release_keys.json`.
 - **Never make or commit a real signing key**, and never publish a release by hand: tags and the release workflow do it
   ([RELEASING.md](RELEASING.md)). Cutting one: Tooling's release skill (`/magicbean:release`, or
   `../Tooling/skills/release/SKILL.md`).

@@ -1,0 +1,149 @@
+import { Ink } from "widgets.slint";
+
+export component GameAction inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> constrain-width;
+    in property <bool> compact;
+    in property <bool> filled;
+    in property <bool> align-left;
+    in property <bool> quiet;
+    in property <bool> muted;
+    in property <bool> danger;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { if enabled { clicked(); } }
+    forward-focus: key;
+    min-width: root.constrain-width ? 0px : content.preferred-width;
+    preferred-height: quiet ? 36px : 44px;
+    min-height: self.preferred-height;
+    max-height: self.preferred-height;
+    border-radius: 10px;
+    opacity: enabled ? 1 : 0.46;
+    background: primary ? (mouse.has-hover ? Ink.primary-hover : Ink.primary) : mouse.has-hover ? Ink.selected : filled ? Ink.raised : transparent;
+    border-width: (Ink.focus-visible && key.has-focus) ? 3px : 2px;
+    border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : danger ? Ink.russet : primary || quiet ? transparent : Ink.button-outline;
+
+    if root.primary && (Ink.focus-visible && key.has-focus): Rectangle {
+        x: -5px; y: -5px;
+        width: parent.width + 10px; height: parent.height + 10px;
+        border-width: 3px; border-radius: 15px; border-color: Ink.mustard;
+    }
+    content := HorizontalLayout {
+        alignment: root.align-left ? start : center;
+        cross-axis-alignment: center;
+        spacing: 8px;
+        padding-left: root.compact ? 8px : root.quiet ? 12px : 14px;
+        padding-right: self.padding-left;
+        if root.icon.width > 0: Image {
+            width: 16px;
+            height: 16px;
+            source: root.icon;
+            colorize: root.primary ? Ink.on-primary : root.muted ? Ink.muted : Ink.text;
+        }
+        Text {
+            text: root.text;
+            overflow: elide;
+            color: root.primary ? Ink.on-primary : root.muted ? Ink.muted : root.quiet ? Ink.mustard : Ink.text;
+            font-size: root.compact ? 13px : root.quiet ? 14px : 15px;
+            font-weight: root.primary ? 800 : 600;
+            vertical-alignment: center;
+        }
+    }
+
+    key := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: true;
+        key-pressed(e) => { if e.text == Key.Return || e.text == " " { root.clicked(); return accept; } reject }
+
+        mouse := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { Ink.focus-visible = false; key.focus(); root.clicked(); }
+        }
+    }
+}
+
+export component FooterAction inherits GameAction {
+    constrain-width: true;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+}
+
+export component PosterTitle inherits Text {
+    font-family: "Inter";
+    color: Ink.text;
+    font-weight: 900;
+    font-size: 58px;
+    letter-spacing: -2.5px;
+    wrap: word-wrap;
+}
+
+export component PanelTitle inherits Text {
+    color: Ink.text;
+    font-weight: 800;
+    font-size: 24px;
+    letter-spacing: -0.6px;
+    wrap: word-wrap;
+}
+
+export component Label inherits Text {
+    color: Ink.text;
+    font-weight: 700;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+export component Note inherits Text {
+    color: Ink.muted;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+export component Kicker inherits Text {
+    color: Ink.sand;
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 1px;
+}
+
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Ink.line;
+}
+
+export { SidePanel } from "widgets.slint";
+
+export component Fact inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Ink.sand;
+    height: max(44px, line.preferred-height + 12px);
+
+    line := HorizontalLayout {
+        height: root.height - 1px;
+        spacing: 8px;
+        alignment: stretch;
+        cross-axis-alignment: center;
+
+        Label {
+            text: root.label;
+            horizontal-stretch: 1;
+        }
+
+        Note {
+            text: root.value;
+            color: root.value-color;
+            horizontal-alignment: right;
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Ink.line;
+    }
+}

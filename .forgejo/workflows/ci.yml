@@ -1,17 +1,4 @@
-# The checks of every pull request to main and every push to it (docs/ci.md, Forgejo Actions; the same structure as
-# MagicBeanDev/Longshot's ci.yml): lint (actionlint, ShellCheck, gitleaks, the JSON files); the launcher compiled with
-# warnings as errors from the packages its lock files pin, the core's tests (against the Longshot commit tests/longshot.ref
-# pins) and Tooling's release script's tests on this repository; and, when the change touches what the published programs
-# are made from, scripts/package.sh's three files with the Windows program started under Wine. The title is pr-title.yml's.
-# No game data is involved, and no secret.
-#
-# The tools are no CI image: the jobs run on the runners' own image (Ubuntu 24.04 with Python, git and curl), and what
-# they add is downloaded from pinned addresses, each file checked by its hash every time it is used (scripts/ci_dotnet.sh:
-# the .NET SDK by Microsoft's SHA-512; scripts/ci_lint_tools.sh: mise.lock's actionlint, ShellCheck and gitleaks).
-# Caches are read by every run and written only by a push to main, so a pull request never writes what another reads
-# (docs/ci.md, Caches): those downloads, NuGet's packages, the pinned Longshot checkout, the AppImage tools. A pull
-# request that changes only the docs skips build-test and package (job changes, scripts/ci_changes.py, the base's); a push
-# to main runs every job. A pull request's newer push cancels its older run.
+# Rust launcher checks, release packaging and a game-free upgrade from the previous stable.
 name: CI
 
 on:
@@ -31,10 +18,6 @@ concurrency:
 defaults:
   run:
     shell: bash
-
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_NOLOGO: '1'
 
 jobs:
   # (whether build-test and package are needed: on a pull request, not when it changes only the docs, and package only
@@ -72,7 +55,7 @@ jobs:
           fi
 
   # (`mise run lint`'s checks and the workflows': actionlint (.actionlint.yml), ShellCheck on every script under scripts/,
-  # gitleaks on the tree (.circleci/gitleaks.toml), and the JSON files parse. Always run: they read the whole tree)
+  # gitleaks on the tree (.gitleaks.toml), and the JSON files parse. Always run: they read the whole tree)
   lint:
     name: Lint (actionlint, ShellCheck, gitleaks)
     runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
@@ -101,7 +84,7 @@ jobs:
           shellcheck -x "${files[@]}"
       - name: gitleaks
         if: ${{ !cancelled() }}
-        run: gitleaks dir . --config .circleci/gitleaks.toml --redact --no-banner
+        run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
       - name: The JSON files parse
         if: ${{ !cancelled() }}
         run: |
@@ -117,180 +100,75 @@ jobs:
           path: ${{ runner.temp }}/lint-downloads
           key: lint-tools-${{ hashFiles('mise.lock') }}
 
-  # (the launcher compiled with warnings as errors, from the packages its lock files pin (locked mode); the core's tests,
-  # their C# checks and the app-level ones (--strict), against the Longshot commit tests/longshot.ref pins (--pinned:
-  # make_game.py's languages, the SDK licence commits, the builder's codes); Tooling's tests/test_release.py, at the
-  # commit .tooling-rev names, on this checkout)
   build-test:
-    name: Compile and test
+    name: Rust formatting, lint and tests
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
-      - name: Check out source
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # (the SDK's archive, checked by its SHA-512 when used (scripts/ci_dotnet.sh): read by every run, written by a push
-      # to main when missing)
-      - name: Restore the .NET SDK's download
-        id: sdk-cache
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/dotnet-download
-          key: dotnet-sdk-${{ hashFiles('global.json', 'scripts/ci_dotnet.sh') }}
-      - name: The .NET SDK (global.json's)
-        run: scripts/ci_dotnet.sh "$RUNNER_TEMP/dotnet-download" "$RUNNER_TEMP/dotnet"
-      # (NuGet's packages folder, for the lock files: the restore checks each package against its lock file's hash. One
-      # entry per set of locks, the newest restored when they change; written by a push to main)
-      - name: NuGet's packages folder
-        run: echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
-      - name: Restore NuGet's packages
-        id: nuget-cache
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nuget
-          key: nuget-${{ hashFiles('global.json', 'Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: nuget-
-      # (the commit tests/longshot.ref pins, only the folders the core's tests read, without history or other files'
-      # contents: one entry per pin)
-      - name: Restore the pinned Longshot checkout
-        id: longshot-cache
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/longshot
-          key: longshot-${{ hashFiles('tests/longshot.ref') }}
-      - name: Longshot at tests/longshot.ref
+      - name: Install pinned Rust
         run: |
-          set -euo pipefail
-          pin=$(grep -vE '^[[:space:]]*(#|$)' tests/longshot.ref | head -1 | tr -d '[:space:]')
-          [[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tests/longshot.ref names no commit: '$pin'"; exit 1; }
-          dest=$RUNNER_TEMP/longshot
-          if [[ $(git -C "$dest" rev-parse HEAD 2> /dev/null) == "$pin" ]]; then
-            echo "Longshot $pin from the cache"
-            exit 0
-          fi
-          rm -rf "$dest"
-          git init -q "$dest"
-          git -C "$dest" remote add origin https://git.magicbean.dev/MagicBeanDev/Longshot.git
-          git -C "$dest" sparse-checkout set --no-cone /nx2/ /scripts/ /host/ /tests/ /builder/crates/build-driver/ \
-            /docs/dev/reference/ /tools.lock
-          git -C "$dest" fetch -q --depth 1 --filter=blob:none origin "$pin"
-          git -C "$dest" checkout -q FETCH_HEAD
-          echo "Longshot at $(git -C "$dest" rev-parse HEAD)"
-      - name: Tooling at .tooling-rev
+          scripts/ci-rust-toolchain.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup component add rustfmt clippy
+      - name: Restore registry downloads
+        id: crates
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/registry
+          key: launcher-crates-1.99.1-${{ hashFiles('Cargo.lock') }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Verify the release key and release-tool contract
         run: |
-          set -euo pipefail
           git init -q "$RUNNER_TEMP/tooling"
           git -C "$RUNNER_TEMP/tooling" fetch -q --depth 1 https://git.magicbean.dev/MagicBeanDev/Tooling.git "$(cat .tooling-rev)"
-          git -C "$RUNNER_TEMP/tooling" checkout -q FETCH_HEAD
-      - name: Compile
-        run: dotnet build LongshotLauncher.slnx --configuration Release -p:RestoreLockedMode=true
-      - name: The core's tests (test_launcher_core.py --strict --pinned)
-        run: python3 -I -B tests/test_launcher_core.py --strict --longshot "$RUNNER_TEMP/longshot" --pinned
-      - name: The release script's tests (Tooling's test_release.py, on this repository)
-        if: ${{ !cancelled() }}
-        run: LAUNCHER="$PWD" python3 -I -B "$RUNNER_TEMP/tooling/tests/test_release.py"
-      - name: Save the .NET SDK's download
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true' }}
-        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          git -C "$RUNNER_TEMP/tooling" checkout -q --detach FETCH_HEAD
+          for stable in v1.3.0 v1.3.1; do
+            python3 -I "$RUNNER_TEMP/tooling/scripts/release.py" --product launcher verify "tests/fixtures/release/$stable/SHA256SUMS"
+          done
+          LAUNCHER="$PWD" python3 -I "$RUNNER_TEMP/tooling/tests/test_release.py"
+      - name: Cache registry downloads
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.crates.outputs.cache-hit != 'true' }}
+        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ${{ runner.temp }}/dotnet-download
-          key: dotnet-sdk-${{ hashFiles('global.json', 'scripts/ci_dotnet.sh') }}
-      - name: Save NuGet's packages
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nuget-cache.outputs.cache-hit != 'true' }}
-        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nuget
-          key: nuget-${{ hashFiles('global.json', 'Directory.Packages.props', '**/packages.lock.json') }}
-      - name: Save the pinned Longshot checkout
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.longshot-cache.outputs.cache-hit != 'true' }}
-        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/longshot
-          key: longshot-${{ hashFiles('tests/longshot.ref') }}
+          path: ~/.cargo/registry
+          key: launcher-crates-1.99.1-${{ hashFiles('Cargo.lock') }}
 
-  # (scripts/package.sh as a release runs it, with a version name of its own: the Windows setup, the portable zip and the
-  # AppImage (whose Linux program it starts with --self-check), then the Windows program started under Wine, as
-  # release.yml's build does. Only when a packaging file changes (scripts/ci_changes.py's PACKAGE); a push to main runs
-  # it. Nothing is uploaded: the files are this check's alone)
   package:
-    name: Package (setup, portable zip, AppImage; Wine self-check)
+    name: Release packages and stable upgrades
     needs: changes
     if: needs.changes.outputs.package == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
-      TAG: ci-check
+      RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
-      - name: Check out source
-        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # (Wine for the check below, about 20 s of apt, installed in the background while package.sh builds; the check
-      # waits for it. Detached (setsid, every descriptor elsewhere), so this step ends at once; its status is written
-      # last, by mv)
-      - name: Wine (installed in the background)
+      - name: Install release tools and the test desktop
         run: |
+          scripts/ci-rust-toolchain.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           sudo=; [[ $(id -u) == 0 ]] || sudo=sudo
-          # shellcheck disable=SC2016   # (the inner script's $0 and $1 are its own arguments, expanded there)
-          DEBIAN_FRONTEND=noninteractive setsid nohup bash -c '$0 dpkg --add-architecture i386 || true
-            $0 apt-get update -qq && $0 apt-get install -y -qq --no-install-recommends wine wine64
-            echo $? > "$1.tmp" && mv "$1.tmp" "$1.status"' "${sudo:-env}" "$RUNNER_TEMP/wine-apt" \
-            > "$RUNNER_TEMP/wine-apt.log" 2>&1 < /dev/null &
-      - name: Restore the .NET SDK's download
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/dotnet-download
-          key: dotnet-sdk-${{ hashFiles('global.json', 'scripts/ci_dotnet.sh') }}
-      - name: The .NET SDK (global.json's)
-        run: scripts/ci_dotnet.sh "$RUNNER_TEMP/dotnet-download" "$RUNNER_TEMP/dotnet"
-      # (the single-file publishes add the runtime packs to build-test's packages: this job keeps its own entry, starting
-      # from build-test's when it has none; written by a push to main)
-      - name: NuGet's packages folder
-        run: echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
-      - name: Restore NuGet's packages (with the runtime packs)
-        id: nuget-cache
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/nuget
-          key: nuget-package-${{ hashFiles('global.json', 'Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-package-
-            nuget-
-      # (package.sh's pinned appimagetool and runtime, which it checks by their SHA-256)
-      - name: Restore the AppImage tools
-        id: appimage-cache
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .appimagetool
-          key: appimagetool-${{ hashFiles('scripts/package.sh') }}
-      - name: The Windows setup, the portable zip and the AppImage
-        env:
-          WINE_CHECK_EXE: ${{ runner.temp }}/wine-check/LongshotLauncher.exe
-        run: scripts/package.sh "$TAG" dist
-      - name: The Windows program starts (--self-check, under Wine)
+          $sudo apt-get install -y -qq --no-install-recommends xvfb xauth xdotool fonts-dejavu-core libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6
+          scripts/ci-wine.sh
+      - name: Package the test release and start its Linux window
         run: |
-          echo "waiting for Wine's background install to end (at most 10 minutes)"
-          for _ in $(seq 600); do [[ -f $RUNNER_TEMP/wine-apt.status ]] && break; sleep 1; done
-          status=$(cat "$RUNNER_TEMP/wine-apt.status" 2>/dev/null || echo "no end in 10 minutes")
-          [[ $status == 0 ]] || { cat "$RUNNER_TEMP/wine-apt.log"; echo "::error::Wine's install failed ($status)"; exit 1; }
-          wine=$(command -v wine64 || command -v wine)
-          export WINEDEBUG=-all WINEPREFIX="$RUNNER_TEMP/wine"
-          "$wine" wineboot --init >/dev/null 2>&1 || true
-          out=$("$wine" "$RUNNER_TEMP/wine-check/LongshotLauncher.exe" --self-check | tr -d '\r')
-          echo "$out"
-          grep -qxF "LongshotLauncher $TAG" <<<"$out" || { echo "::error::the Windows launcher does not answer --self-check with $TAG"; exit 1; }
-      - name: Save NuGet's packages (with the runtime packs)
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nuget-cache.outputs.cache-hit != 'true' }}
-        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          scripts/package.sh v2.0.0 dist
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s '-screen 0 1400x900x24' python3 -I tests/test_rust_window.py "$PWD/dist/LongshotLauncher-v2.0.0-x86_64.AppImage"
+      - name: SDK for the stable updater test fixture
+        uses: https://github.com/actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          path: ${{ runner.temp }}/nuget
-          key: nuget-package-${{ hashFiles('global.json', 'Directory.Packages.props', '**/packages.lock.json') }}
-      - name: Save the AppImage tools
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.appimage-cache.outputs.cache-hit != 'true' }}
-        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .appimagetool
-          key: appimagetool-${{ hashFiles('scripts/package.sh') }}
+          dotnet-version: '10.0.x'
+      - name: Run the v1.3.0/v1.3.1 updater on Linux and Windows
+        run: tests/update_handoff/run.sh v2.0.0 dist "$RUNNER_TEMP/handoff"

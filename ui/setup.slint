@@ -1,0 +1,72 @@
+import { CheckBox } from "check-box.slint";
+import { ScrollView } from "scroll-view.slint";
+import { Ink, Action, Locale } from "widgets.slint";
+export component SetupWindow inherits Window {
+    in property <bool> removing;
+    in-out property <bool> cleanup;
+    in property <string> removal-list;
+    in property <string> description;
+    callback accept();
+    callback secondary();
+
+    title: "Longshot Launcher";
+    icon: @image-url("../assets/longshot.png");
+    preferred-width: 520px;
+    background: Ink.page;
+    default-font-family: "Inter";
+    default-font-size: 13px;
+
+    VerticalLayout {
+        padding: 26px;
+        spacing: 12px;
+
+        Text {
+            text: root.removing ? Locale.t("Uninstall the Longshot Launcher?") : Locale.t("Install the Longshot Launcher?");
+            color: Ink.text;
+            font-weight: 600;
+            font-size: 20px;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.description;
+            color: Ink.muted;
+            wrap: word-wrap;
+        }
+
+        if root.removing && root.removal-list == "": CheckBox {
+            text: Locale.t("Also remove launcher data");
+            checked <=> root.cleanup;
+        }
+        if root.removal-list != "": ScrollView {
+            height: 160px;
+
+            Text {
+                text: root.removal-list;
+                color: Ink.muted;
+                wrap: word-wrap;
+            }
+        }
+        if !root.removing: Text {
+            text: Locale.t("Run portable keeps it where it is: everything it saves goes in a LongshotLauncher-data folder beside it, and nothing is written anywhere else (no shortcut, no registry). A file named portable beside it remembers the choice.");
+            color: Ink.muted;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: 12px;
+            spacing: 10px;
+            alignment: end;
+
+            Action {
+                label: root.removing ? Locale.t("Cancel") : Locale.t("Run portable");
+                clicked => { root.secondary(); }
+            }
+
+            Action {
+                label: root.cleanup ? Locale.t("Review") : root.removing ? Locale.t("Uninstall") : Locale.t("Install");
+                primary: true;
+                clicked => { root.accept(); }
+            }
+        }
+    }
+}

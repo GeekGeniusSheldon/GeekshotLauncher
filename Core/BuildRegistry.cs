@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace LongshotLauncher.Core;
 
@@ -53,6 +54,10 @@ public sealed class BuildRegistry
     readonly Func<DateTimeOffset> now;
     readonly string? savedHome;
 
+    /// The rows of the nightly launcher's versions (longshot-builder's: NightlyRow), as they are in the file: never shown, played or
+    /// changed here, written back as they were on every Save (this launcher's BuildEntry does not know all their fields)
+    readonly List<JsonObject> nightly = new();
+
     BuildRegistry(string path, List<BuildEntry> builds, Func<DateTimeOffset>? now, bool existed, string? problem, string? savedHome = null)
     {
         this.path = path;
@@ -82,13 +87,31 @@ public sealed class BuildRegistry
             var file = JsonSerializer.Deserialize(File.ReadAllText(path), CoreJson.Default.RegistryFile)
                        ?? throw new JsonException("builds.json is empty");
             if (file.Format != 1) throw new JsonException($"builds.json has format {file.Format}, which this launcher does not know");
-            var list = file.Builds.Where(b => b != null && b.Folder.Length > 0).ToList();
+            // (the nightly launcher's rows set aside whole, from the file's own text: NightlyRow)
+            var home = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            var raw = (JsonNode.Parse(File.ReadAllText(path)) as JsonObject)?["builds"] as JsonArray;
+            var nightlyRows = new List<JsonObject>();
+            var nightlyIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in raw?.OfType<JsonObject>() ?? [])
+                if (NightlyRow(row, home))
+                {
+                    nightlyRows.Add((JsonObject)row.DeepClone());
+                    if (row["id"]?.GetValueKind() == JsonValueKind.String) nightlyIds.Add(row["id"]!.GetValue<string>());
+                }
+            var nightlyFolders = nightlyRows.Select(r => r["folder"]?.GetValueKind() == JsonValueKind.String ? r["folder"]!.GetValue<string>() : null)
+                .OfType<string>().ToList();
+            var list = file.Builds.Where(b => b != null && b.Folder.Length > 0 && !nightlyIds.Contains(b.Id)
+                                              && !nightlyFolders.Any(f => SameFolder(f, b.Folder))).ToList();
             foreach (var b in list)
             {
                 if (b.Id.Length == 0) b.Id = NewId();
                 if (!Versions.IsChannel(b.Channel)) b.Channel = Versions.TrackOf(b.Version);
             }
-            return new BuildRegistry(path, list, now, true, null, file.Home);
+            var registry = new BuildRegistry(path, list, now, true, null, file.Home);
+            registry.nightly.AddRange(nightlyRows);
+            if (nightlyRows.Count > 0)
+                LauncherLog.Add($"builds.json: {nightlyRows.Count} of the nightly launcher's versions (longshot-builder's) not listed here; kept in the file as they are");
+            return registry;
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -400,6 +423,35 @@ public sealed class BuildRegistry
         (Find(id) ?? throw new KeyNotFoundException("No build " + id)).Channel = channel;
     }
 
+    /// Whether a row of builds.json is one of the nightly launcher's versions, built with longshot-builder, which this launcher
+    /// doesn't run: its row marked so (nupInPlace), its folder in the nightly's version folders (&lt;home&gt;/versions), or its game
+    /// folder holding longshot-builder's build record. Both launchers shared this file before the nightly kept its own
+    /// (versions.json); this one lists only its own versions, so it never offers to play, update or delete the nightly's
+    public static bool NightlyRow(JsonObject row, string home)
+    {
+        try
+        {
+            if (row["nupInPlace"]?.GetValueKind() == JsonValueKind.True) return true;
+            if (row["folder"]?.GetValueKind() != JsonValueKind.String) return false;
+            var folder = Path.GetFullPath(row["folder"]!.GetValue<string>());
+            var versions = Path.GetFullPath(Path.Combine(home, "versions"));
+            if (Holds(versions, folder)) return true;
+            return NightlyRecords.Any(f => File.Exists(Path.Combine(folder, f)));
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or InvalidOperationException
+                                      or FormatException or IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// longshot-builder's build records in a game folder it built (NeedsNightlyLauncher.BuildRecord, and the names it had before)
+    public static readonly IReadOnlyList<string> NightlyRecords = [NeedsNightlyLauncher.BuildRecord, "longshot_builder.json", "longshot.json"];
+
+    /// The nightly launcher's versions in the file, not listed here: their folders, which are never offered as leftovers, listed
+    /// again or deleted with another build, and their versions, whose tools are not pruned
+    public IReadOnlyList<string> NightlyFolders =>
+        nightly.Select(r => r["folder"]?.GetValueKind() == JsonValueKind.String ? r["folder"]!.GetValue<string>() : null).OfType<string>().ToList();
+    public IReadOnlyList<string> NightlyVersions =>
+        nightly.Select(r => r["version"]?.GetValueKind() == JsonValueKind.String ? r["version"]!.GetValue<string>() : null).OfType<string>().ToList();
+
     /// Exactly one default when the list is not empty: the first marked one, else the first
     void Normalize()
     {
@@ -410,7 +462,21 @@ public sealed class BuildRegistry
     public void Save()
     {
         Normalize();
-        AtomicFile.Write(path, JsonSerializer.Serialize(new RegistryFile { Home = Path.GetDirectoryName(Path.GetFullPath(path)), Builds = builds }, CoreJson.Default.RegistryFile));
+        var text = JsonSerializer.Serialize(new RegistryFile { Home = Path.GetDirectoryName(Path.GetFullPath(path)), Builds = builds }, CoreJson.Default.RegistryFile);
+        if (nightly.Count > 0)
+        {
+            // (the nightly launcher's rows after this one's, as they were read; never its default here: this list has its own)
+            var file = (JsonObject)JsonNode.Parse(text)!;
+            var array = (JsonArray)file["builds"]!;
+            foreach (var row in nightly)
+            {
+                var copy = (JsonObject)row.DeepClone();
+                if (builds.Count > 0 && copy.ContainsKey("default")) copy["default"] = false;
+                array.Add(copy);
+            }
+            text = file.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        }
+        AtomicFile.Write(path, text);
     }
 
     /// A build's game folder deleted from the disk: only a folder make_game.py made (its stamp or bin/longshot), never another

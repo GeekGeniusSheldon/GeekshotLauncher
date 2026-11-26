@@ -634,14 +634,18 @@ public sealed class LauncherService
         Registry.Save();
     }
 
+    /// Every folder the list names: this launcher's builds and the nightly launcher's versions it keeps in the file without listing
+    /// them (BuildRegistry.NightlyRow): none of them is offered as a leftover, listed again, or deleted with another
+    IEnumerable<string> Listed => Registry.Builds.Select(b => b.Folder).Concat(Registry.NightlyFolders);
+
     /// The old versions' folders an update left in the builds folder, with nothing of the player's in them (Leftovers.Find)
     public IReadOnlyList<Leftover> FindLeftovers() =>
-        Leftovers.Find(BuildsFolder, Registry.Builds.Select(b => b.Folder), Platform, Settings.KeptFolders, new[] { Home.Root }, SaveEnv);
+        Leftovers.Find(BuildsFolder, Listed, Platform, Settings.KeptFolders, new[] { Home.Root }, SaveEnv);
 
     /// Every game folder in the builds folder no row lists, for the Storage page (Leftovers.All): the ones Home offers, and the
     /// ones it does not (kept, holding mods, a channel's newest whose row went)
     public IReadOnlyList<Leftover> UnlistedGames() =>
-        Leftovers.All(BuildsFolder, Registry.Builds.Select(b => b.Folder), Platform, new[] { Home.Root }, SaveEnv)
+        Leftovers.All(BuildsFolder, Listed, Platform, new[] { Home.Root }, SaveEnv)
             .Select(l => Registry.Problem != null ? l with { HoldsYours = true } : l).ToList();
 
     /// The games in the builds folder a row should have, listed: first a row that lost the game its update built in a new folder
@@ -651,11 +655,12 @@ public sealed class LauncherService
     public IReadOnlyList<BuildEntry> Relist()
     {
         if (Registry.Problem != null) return Array.Empty<BuildEntry>();
-        var keep = new[] { Home.Root };
+        // (the nightly launcher's versions as homes: never taken for a lost update, nor listed again here)
+        var keep = Registry.NightlyFolders.Prepend(Home.Root).ToArray();
         var moved = new List<BuildEntry>();
         foreach (var b in Registry.Builds.ToList())
         {
-            if (Leftovers.LostUpdate(BuildsFolder, b, Registry.Builds.Select(x => x.Folder), Platform, keep) is not { } found) continue;
+            if (Leftovers.LostUpdate(BuildsFolder, b, Listed, Platform, keep) is not { } found) continue;
             LauncherLog.Add($"{b.Version} in {b.Folder} has no game; its update's {found.Version} in {found.Folder} is listed in its place");
             moved.Add(Registry.Replace(b.Id, found.Folder, found.Version, b.Channel));
         }
@@ -691,11 +696,12 @@ public sealed class LauncherService
     public string? DeleteLeftover(Leftover leftover)
     {
         if (Registry.Problem != null) throw new IOException("The builds list could not be read; the folder was not removed.");
-        return Leftovers.Delete(leftover.Folder, Platform, Registry.Builds.Select(b => b.Folder).Append(Home.Root).ToList(), SaveEnv);
+        return Leftovers.Delete(leftover.Folder, Platform, Listed.Append(Home.Root).ToList(), SaveEnv);
     }
 
     /// What deleting a build's folder must leave: the other builds' folders and the launcher's home (BuildRegistry.DeleteFolder)
-    public IReadOnlyList<string> KeepOf(BuildEntry b) => Registry.Builds.Where(x => x.Id != b.Id).Select(x => x.Folder).Append(Home.Root).ToList();
+    public IReadOnlyList<string> KeepOf(BuildEntry b) =>
+        Registry.Builds.Where(x => x.Id != b.Id).Select(x => x.Folder).Concat(Registry.NightlyFolders).Append(Home.Root).ToList();
 
     /// A build's game folder deleted as the home's Delete does it (BuildRegistry.DeleteGame): the save it holds itself brought
     /// into the shared one, or backed up, first. running: what runs now (Saves.Running)
@@ -737,7 +743,8 @@ public sealed class LauncherService
             // (the last fetch ended between the two looks, its Idle maybe before the flag: prune now)
             Interlocked.Exchange(ref pruneLater, 0);
         }
-        try { Tools.Prune(Registry.Builds.Select(x => x.Version).OfType<string>().Concat(Prefetch.Tags)); }
+        // (the nightly launcher's versions' tools too: they are in the same toolchains folder)
+        try { Tools.Prune(Registry.Builds.Select(x => x.Version).OfType<string>().Concat(Registry.NightlyVersions).Concat(Prefetch.Tags)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 

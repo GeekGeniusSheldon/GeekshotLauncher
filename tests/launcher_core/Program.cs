@@ -87,6 +87,7 @@ static partial class Program
         UpdatePolicyChecks();
         await PullRequestChecks(Path.GetFullPath(Path.Combine(fixtures, "..", "..")));
         await NewBuilderChecks();
+        NightlyRowChecks();
         CommandLineChecks();
         SavesChecks.Run(Folder("saves"));
         SaveArchiveChecks.Run(Folder("save-archive"));

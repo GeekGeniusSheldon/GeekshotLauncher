@@ -156,6 +156,8 @@ public static class Leftovers
     {
         var found = Unlisted(buildsFolder, registry.Builds.Select(b => b.Folder).ToList(), (keep ?? Array.Empty<string>()).ToList(), platform,
                              (kept ?? Array.Empty<string>()).ToList(), d => GameFolder.IsBuilt(d, platform))
+            // (never a game longshot-builder built: the nightly launcher's, which this one doesn't run)
+            .Where(f => !BuildRegistry.NightlyRecords.Any(r => File.Exists(Path.Combine(f.Dir, r))))
             .Where(f => f.Version is { } v && (Versions.IsRelease(v) || Versions.TrackOf(v) == Versions.Nightly))
             .Select(f => (f.Dir, Version: f.Version!, Channel: ChannelOf(f.Dir, f.Version!, buildsFolder)))
             // (the newest first within a channel, so that an older one meets the newer one already listed)

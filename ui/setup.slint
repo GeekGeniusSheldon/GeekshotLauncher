@@ -36,10 +36,13 @@ export component SetupWindow inherits Window {
                 wrap: word-wrap;
             }
 
-            if !root.removing: Text {
-                text: Locale.t("Install");
-                font-weight: 700;
-                color: Ink.text;
+            if !root.removing: VerticalLayout {
+                padding-top: 6px;
+                Text {
+                    text: Locale.t("Install (Recommended)");
+                    font-weight: 700;
+                    color: Ink.text;
+                }
             }
             Text {
                 text: root.description;
@@ -60,10 +63,13 @@ export component SetupWindow inherits Window {
                     wrap: word-wrap;
                 }
             }
-            if !root.removing: Text {
-                text: Locale.t("Run portable");
-                font-weight: 700;
-                color: Ink.text;
+            if !root.removing: VerticalLayout {
+                padding-top: 6px;
+                Text {
+                    text: Locale.t("Run portable");
+                    font-weight: 700;
+                    color: Ink.text;
+                }
             }
             if !root.removing: Text {
                 text: Locale.t("Keep the launcher here. Its data and cache go in the Longshot folder beside this download. Move them together to keep your portable setup.");

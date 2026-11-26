@@ -16,9 +16,9 @@ use std::{
     time::SystemTime,
 };
 
-#[derive(Debug, PartialEq, Eq)]
-struct File {
-    category: &'static str,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct File {
+    pub(super) category: &'static str,
     group: PathBuf,
     lock: Option<PathBuf>,
     identity: (u64, u64, u64),
@@ -35,9 +35,9 @@ enum Scope {
     Folder(PathBuf, String),
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
-struct Plan {
-    files: BTreeMap<PathBuf, File>,
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub(super) struct Plan {
+    pub(super) files: BTreeMap<PathBuf, File>,
     scope: Scope,
 }
 
@@ -151,7 +151,12 @@ impl Plan {
             .join("\n")
     }
 
+    #[cfg(test)]
     fn execute(&self, root: &Path) -> Result<()> {
+        self.execute_with_progress(root, |_| {})
+    }
+
+    fn execute_with_progress(&self, root: &Path, mut progress: impl FnMut(f32)) -> Result<()> {
         let _lease = game::move_lease(root)?;
         let groups: BTreeSet<_> = self
             .files
@@ -210,7 +215,7 @@ impl Plan {
                 }
             }
         }
-        for (path, file) in &self.files {
+        for (index, (path, file)) in self.files.iter().enumerate() {
             let meta = fs::symlink_metadata(path)?;
             ensure!(
                 direct(path)
@@ -223,17 +228,14 @@ impl Plan {
             );
             fs::remove_file(path)
                 .with_context(|| format!("Could not remove {}.", home::display(path)))?;
+            progress((index + 1) as f32 / self.files.len() as f32);
         }
         Ok(())
     }
 }
 
-pub(super) fn previous_files(root: &Path) -> Result<BTreeMap<PathBuf, &'static str>> {
-    Ok(scan::plan_for(root, &Scope::Previous)?
-        .files
-        .into_iter()
-        .map(|(path, file)| (path, file.category))
-        .collect())
+pub(super) fn previous_plan(root: &Path) -> Result<Plan> {
+    scan::plan_for(root, &Scope::Previous)
 }
 
 fn selected(prefs: &Preferences<'_>) -> BTreeSet<String> {
@@ -245,7 +247,7 @@ fn selected(prefs: &Preferences<'_>) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn bind(ui: &MainWindow, root: &Path) {
+pub(crate) fn bind(ui: &MainWindow, root: &Path, snapshot: Arc<Mutex<Option<super::Snapshot>>>) {
     let reviewed = Arc::new(Mutex::new(None::<Plan>));
     let weak = ui.as_weak();
     let choices = reviewed.clone();
@@ -281,11 +283,61 @@ pub(super) fn bind(ui: &MainWindow, root: &Path) {
             if prefs.get_cleaning() {
                 return;
             }
+            // Storage already inspected these files. Present that exact selection now.
+            // execute() checks it against the filesystem again after confirmation.
+            if !confirm && !previous.is_empty() {
+                let view = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(view) = view.as_ref() else { return };
+                let mut plan = if previous == "previous" {
+                    view.previous.clone()
+                } else {
+                    let folder = PathBuf::from(previous.as_str());
+                    let files = view
+                        .previous
+                        .files
+                        .range(folder.clone()..)
+                        .take_while(|(path, _)| path.starts_with(&folder))
+                        .filter(|(_, file)| file.category == category.as_str())
+                        .map(|(path, file)| (path.clone(), file.clone()))
+                        .collect();
+                    Plan {
+                        files,
+                        scope: Scope::Folder(folder, category.to_string()),
+                    }
+                };
+                plan.keep_shared();
+                prefs.set_status("".into());
+                prefs.set_reclaim_previous(true);
+                prefs.set_reclaim_selected(!plan.files.is_empty());
+                prefs.set_reclaim_categories(if plan.scope == Scope::Previous {
+                    slint::ModelRc::new(slint::VecModel::from(plan.categories()))
+                } else {
+                    Default::default()
+                });
+                prefs.set_reclaim_folder(match &plan.scope {
+                    Scope::Folder(folder, label) => {
+                        format!("{label} · {}", home::display(folder)).into()
+                    }
+                    _ => Default::default(),
+                });
+                prefs.set_reclaim_size(super::format_size(plan.size()).into());
+                prefs.set_reclaim_list(if plan.files.is_empty() {
+                    "No files to clean up.".into()
+                } else {
+                    plan.review().into()
+                });
+                *reviewed.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
+                return;
+            }
             let choices = selected(&prefs);
-            prefs.set_reclaim_categories(Default::default());
             prefs.set_cleaning(true);
-            prefs.set_reclaim_list("".into());
-            prefs.set_reclaim_size("".into());
+            prefs.set_reclaim_running(confirm);
+            prefs.set_reclaim_progress(0.);
+            if !confirm {
+                prefs.set_reclaim_categories(Default::default());
+                prefs.set_reclaim_list("".into());
+                prefs.set_reclaim_size("".into());
+            }
             prefs.set_status("".into());
             let (root, weak, reviewed) = (root.clone(), ui.as_weak(), reviewed.clone());
             std::thread::spawn(move || {
@@ -299,33 +351,34 @@ pub(super) fn bind(ui: &MainWindow, root: &Path) {
                             ensure!(!choices.is_empty(), "Select files to clean up.");
                             plan.select(choices);
                         }
-                        plan.execute(&root)?;
+                        let mut last_percent = 0;
+                        plan.execute_with_progress(&root, |fraction| {
+                            let percent = (fraction * 100.) as u32;
+                            if percent > last_percent {
+                                last_percent = percent;
+                                let _ = weak.upgrade_in_event_loop(move |ui| {
+                                    ui.global::<Preferences>().set_reclaim_progress(fraction)
+                                });
+                            }
+                        })?;
                         return Ok(None);
                     }
                     *last = None;
-                    let scope = match previous.as_str() {
-                        "" => Scope::All,
-                        "previous" => Scope::Previous,
-                        folder => Scope::Folder(folder.into(), category.to_string()),
-                    };
-                    Ok(Some(scan::plan_for(&root, &scope)?))
+                    Ok(Some(scan::plan_for(&root, &Scope::All)?))
                 })();
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let p = ui.global::<Preferences>();
                     p.set_cleaning(false);
+                    p.set_reclaim_running(false);
+                    if confirm {
+                        p.set_reclaim_list(Default::default());
+                        p.set_reclaim_categories(Default::default());
+                    }
                     match result {
                         Ok(Some(plan)) if !plan.files.is_empty() => {
                             p.set_reclaim_selected(true);
-                            if plan.scope == Scope::Previous {
-                                p.set_reclaim_categories(slint::ModelRc::new(
-                                    slint::VecModel::from(plan.categories()),
-                                ));
-                            }
-                            p.set_reclaim_previous(plan.scope != Scope::All);
-                            p.set_reclaim_folder(match &plan.scope {
-                                Scope::Folder(dir, _) => home::display(dir).into(),
-                                _ => Default::default(),
-                            });
+                            p.set_reclaim_previous(false);
+                            p.set_reclaim_folder(Default::default());
                             p.set_reclaim_size(super::format_size(plan.size()).into());
                             p.set_reclaim_list(plan.review().into());
                             *reviewed.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
@@ -335,7 +388,11 @@ pub(super) fn bind(ui: &MainWindow, root: &Path) {
                             p.invoke_measure();
                             p.set_status("Unused build files removed.".into());
                         }
-                        Err(e) => p.set_status(format!("{e:#}").into()),
+                        Err(e) => {
+                            p.set_reclaim_selected(false);
+                            p.set_reclaim_list(format!("{e:#}").into());
+                            p.invoke_measure();
+                        }
                     }
                 });
             });

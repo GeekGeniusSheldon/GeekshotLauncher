@@ -180,32 +180,37 @@ impl Scan {
                 continue;
             }
             self.category = category;
-            let mut folders = vec![dir];
-            while let Some(folder) = folders.pop() {
-                for path in children(&folder)? {
-                    let meta = fs::symlink_metadata(&path)?;
-                    if storage::is_link(&meta) {
-                        continue;
-                    }
-                    let name = path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_ascii_lowercase();
-                    if matches!(
-                        name.as_str(),
-                        "mods" | "profiles" | "user" | "save" | "saves" | "backups"
-                    ) || [".nup", ".nx", ".sav"]
-                        .iter()
-                        .any(|ext| name.ends_with(ext))
-                    {
-                        continue;
-                    }
-                    if meta.is_dir() {
-                        folders.push(path);
-                    } else if meta.is_file() {
-                        self.add(&path, game, None, Some(game))?;
-                    }
+            self.generated_tree(&dir, game, Some(game))?;
+        }
+        Ok(())
+    }
+
+    fn generated_tree(&mut self, dir: &Path, group: &Path, stable: Option<&Path>) -> Result<()> {
+        let mut folders = vec![dir.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for path in children(&folder)? {
+                let meta = fs::symlink_metadata(&path)?;
+                if storage::is_link(&meta) {
+                    continue;
+                }
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "mods" | "profiles" | "user" | "save" | "saves" | "backups"
+                ) || [".nup", ".nx", ".sav"]
+                    .iter()
+                    .any(|ext| name.ends_with(ext))
+                {
+                    continue;
+                }
+                if meta.is_dir() {
+                    folders.push(path);
+                } else if meta.is_file() {
+                    self.add(&path, group, None, stable)?;
                 }
             }
         }
@@ -227,6 +232,13 @@ impl Scan {
         }
         self.category = "Other generated files";
         for name in [
+            "longshot",
+            "longshot.exe",
+            "longshot.png",
+            "longshot_version.txt",
+            "bin/libSDL2-2.0.so.0",
+            "bin/SDL2.dll",
+            "mkw_vk_pipelines.stamp",
             "image.bin",
             "prompts/Common.blarc",
             "prompts/Common.blarc.key",
@@ -240,6 +252,33 @@ impl Scan {
             "prompts/rsizetable.zs",
         ] {
             self.add(&game.join(name), game, None, Some(game))?;
+        }
+        for device in ["keyboard", "ps4", "ps5", "switch", "steamdeck", "xbox"] {
+            for name in ["hint.bin", "textures.bin"] {
+                self.add(
+                    &game.join("prompts").join(device).join(name),
+                    game,
+                    None,
+                    Some(game),
+                )?;
+            }
+        }
+        for path in children(&game.join("ngx"))? {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && (matches!(name, "nvngx_dlss.dll" | "nvngx_dlssg.dll")
+                    || ["libnvidia-ngx-dlss.so.", "libnvidia-ngx-dlssg.so."]
+                        .iter()
+                        .any(|p| {
+                            name.strip_prefix(p).is_some_and(|v| {
+                                !v.is_empty()
+                                    && v.split('.').all(|n| {
+                                        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                                    })
+                            })
+                        }))
+            {
+                self.add(&path, game, None, Some(game))?;
+            }
         }
         Ok(())
     }
@@ -556,6 +595,15 @@ pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
             previous_folders.insert(previous.join("objcache"));
             previous_folders.insert(previous.join("obj-store"));
             let cache = previous.join("longshot-builder");
+            for (part, category) in storage::PREVIOUS_CACHES {
+                let dir = cache.join(part);
+                if scan.protected.iter().any(|p| overlap(p, &dir)) {
+                    continue;
+                }
+                scan.category = category;
+                scan.generated_tree(&dir, &dir, None)?;
+                previous_folders.insert(dir);
+            }
             for part in ["downloads", "work"] {
                 previous_folders.insert(cache.join(part));
             }

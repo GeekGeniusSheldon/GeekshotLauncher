@@ -1,3 +1,4 @@
+import { Preferences } from "settings-model.slint";
 import { Shell, Popup } from "shell-model.slint";
 import { ModuleCards } from "build-modules.slint";
 import { VersionEntry } from "version-entry.slint";
@@ -11,6 +12,7 @@ import {
     PanelTitle,
     Note,
     Kicker,
+    Label,
     Rule,
     SidePanel,
     Fact,
@@ -136,7 +138,7 @@ export component VersionsPage inherits Rectangle {
     private property <string> notes-tag;
     private property <VersionRow> entry: Game.version-rows[Game.selected];
     function open-notes(tag: string) { root.notes-tag = tag; Game.show-notes = true; }
-    init => { Game.inspect-library(); }
+    init => { Game.inspect-library(); Preferences.measure(); }
     if !Game.show-notes: HorizontalLayout {
         x: 0px;
         y: 0px;
@@ -241,6 +243,27 @@ export component VersionsPage inherits Rectangle {
                         for version[i] in Game.version-rows: Rectangle {
                             width: meter.width * version.share;
                             background: [Ink.sage, Ink.mustard, Ink.russet, Ink.sand][mod(i,4)];
+                        }
+                    }
+                }
+                if Preferences.previous-files-available: Rectangle {
+                    border-radius: 9px;
+                    background: Ink.selected;
+                    height: banner.preferred-height;
+                    banner := HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            Label { text: Locale.t("Previous launcher files"); }
+                            Note { text: Locale.t("Old builds and caches can be cleaned up. Your saves and mods are kept."); }
+                        }
+                        GameAction {
+                            text: Locale.t("Clean up");
+                            enabled: !Preferences.cleaning && !Game.busy && !Game.playing;
+                            clicked => { Preferences.reclaim-build-files(false, "previous", ""); }
                         }
                     }
                 }

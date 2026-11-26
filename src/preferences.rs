@@ -42,7 +42,7 @@ fn show_storage(ui: &MainWindow, view: &crate::storage::Snapshot, index: usize) 
     let rows = view.selected(index);
     let (total, groups) = crate::storage::groups(&rows);
     prefs.set_storage_total(total.into());
-    prefs.set_previous_files_available(view.previous_files);
+    prefs.set_previous_files_available(view.has_previous_files());
     prefs.set_drive_index(index as i32);
     prefs.set_drive_options(model(view.choices().into_iter().map(Into::into).collect()));
     prefs.set_drive_free(view.free_label(index).into());
@@ -282,6 +282,7 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
     });
     let (weak, path) = (ui.as_weak(), root.to_owned());
     let snapshot = std::sync::Arc::new(std::sync::Mutex::new(None::<crate::storage::Snapshot>));
+    crate::storage::bind_cleanup_review(ui, root, snapshot.clone());
     let cached = snapshot.clone();
     let drive_ui = ui.as_weak();
     p.on_choose_drive(move |index| {

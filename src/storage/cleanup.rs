@@ -156,7 +156,6 @@ pub fn plan(root: &Path, include_profiles: bool) -> Result<Plan> {
 
 pub fn bind(ui: &crate::MainWindow, root: &Path) {
     super::mods::bind(ui, root);
-    super::reclaim::bind(ui, root);
     use crate::Preferences;
     use slint::ComponentHandle;
     use std::{cell::RefCell, rc::Rc};

@@ -164,28 +164,6 @@ export component StorageSection inherits Rectangle {
             }
             Rule { }
 
-            if Preferences.previous-files-available: Rectangle {
-                border-radius: 9px;
-                background: Ink.selected;
-                height: banner.preferred-height;
-                banner := HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    cross-axis-alignment: center;
-                    VerticalLayout {
-                        spacing: 3px;
-                        horizontal-stretch: 1;
-                        Label { text: Locale.t("Previous launcher files"); }
-                        Note { text: Locale.t("Old builds and caches can be cleaned up. Your saves and mods are kept."); }
-                    }
-                    GameAction {
-                        text: Locale.t("Clean up");
-                        enabled: !Preferences.cleaning && !Game.busy && !Game.playing;
-                        clicked => { Preferences.reclaim-build-files(false, "previous", ""); }
-                    }
-                }
-            }
-
             tiles := FlexboxLayout {
                 property <length> available: root.width - 2 * root.inset;
                 property <int> count: max(1, Preferences.disk-groups.length);
@@ -309,9 +287,6 @@ export component StorageSection inherits Rectangle {
                                 enabled: !Preferences.cleaning;
                                 clicked => { Preferences.unused-mods(true); }
                             }
-                            if root.group == "Previous launcher" && item.cache == "": Note {
-                                text: Locale.t("Kept");
-                            }
                             if root.group == "Previous launcher" && item.cache != "": GameAction {
                                 text: Locale.t("Clean up");
                                 enabled: !Preferences.cleaning && !Game.busy && !Game.playing;
@@ -386,6 +361,7 @@ export component StorageReviewDialog inherits ModalLayer {
                             for category[index] in Preferences.reclaim-categories: CheckBox {
                                 text: category.label;
                                 checked: category.checked;
+                                enabled: !Preferences.cleaning;
                                 toggled => { Preferences.toggle-reclaim(index, self.checked); }
                             }
                         }
@@ -398,6 +374,22 @@ export component StorageReviewDialog inherits ModalLayer {
 
                 if Preferences.status != "": Note {
                     text: Preferences.status;
+                }
+                if Preferences.reclaim-running: VerticalLayout {
+                    height: self.preferred-height;
+                    spacing: 6px;
+                    Note { text: Locale.t("Cleaning up") + " · " + round(Preferences.reclaim-progress * 100) + "%"; }
+                    Rectangle {
+                        height: 6px;
+                        background: Ink.raised;
+                        border-radius: 3px;
+                        Rectangle {
+                            width: parent.width * Preferences.reclaim-progress;
+                            height: 100%;
+                            background: Ink.sage;
+                            border-radius: 3px;
+                        }
+                    }
                 }
                 Rule { }
 

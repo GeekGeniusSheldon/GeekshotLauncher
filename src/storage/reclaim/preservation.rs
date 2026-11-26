@@ -89,7 +89,7 @@ fn previous_build_review_removes_only_selected_outputs_after_confirmation() -> R
         &home,
         &json!({"work":current_cache, "earlierWork":[modern_cache]}),
     )?;
-    assert!(super::previous_files(&home)?.is_empty());
+    assert!(super::previous_plan(&home)?.files.is_empty());
     #[cfg(unix)]
     {
         fs::create_dir_all(&current_cache)?;
@@ -178,8 +178,24 @@ fn previous_build_review_removes_only_selected_outputs_after_confirmation() -> R
         first.to_string_lossy().as_bytes(),
     )?;
     write(&stable_work.join("build.log"), b"old builder log")?;
+    let runtime = old_cache.join("longshot-builder/runtimes/v1/runtime.dll");
+    write(&runtime, b"old runtime")?;
+    let snapshot = crate::storage::measure(&home)?;
+    assert!(
+        snapshot
+            .rows
+            .iter()
+            .filter(|row| row.group == "Previous launcher")
+            .all(|row| row.cache.is_some())
+    );
+    assert!(
+        snapshot
+            .rows
+            .iter()
+            .any(|row| row.group == "Previous launcher" && row.label == "Previous upscalers")
+    );
     write(&stable_work.join("something-else.txt"), b"keep me")?;
-    assert!(!super::previous_files(&home)?.is_empty());
+    assert!(!super::previous_plan(&home)?.files.is_empty());
     let plan = scan::plan_for(&home, &super::Scope::Folder(first.clone(), String::new()))?;
     assert_eq!(plan.files.len(), 2);
     assert!(plan.review().contains("longshot_programs.bin"));
@@ -216,13 +232,14 @@ fn previous_build_review_removes_only_selected_outputs_after_confirmation() -> R
     assert!(second.join("mkw_vk_pipelines_play_custom.bin").is_file());
     assert!(stable_work.join("build.log").is_file());
     scan::plan_for(&home, &super::Scope::Previous)?.execute(&home)?;
-    assert!(super::previous_files(&home)?.is_empty());
+    assert!(super::previous_plan(&home)?.files.is_empty());
     for store in [&standalone, &earlier] {
         assert!(store.join("spirv.pack").is_file());
         assert!(store.join("spirv.idx").is_file());
     }
     assert_eq!(fs::read(download.join("Longshot.x86_64"))?, b"123");
     assert!(!stable_work.join("build.log").exists());
+    assert!(!runtime.exists());
     assert_eq!(
         fs::read(stable_work.join("something-else.txt"))?,
         b"keep me"

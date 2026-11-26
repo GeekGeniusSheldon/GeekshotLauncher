@@ -57,6 +57,8 @@ export global Preferences {
     callback measure();
     callback reclaim-build-files(bool, string, string);
     in property <[SettingToggle]> reclaim-categories;
+    in property <bool> reclaim-running;
+    in property <float> reclaim-progress;
     in property <bool> reclaim-selected: true;
     callback toggle-reclaim(int, bool);
     in property <string> reclaim-folder;

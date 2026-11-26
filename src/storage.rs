@@ -5,6 +5,7 @@ pub mod cleanup;
 mod drives;
 pub mod mods;
 mod reclaim;
+pub(crate) use reclaim::bind as bind_cleanup_review;
 mod shaders;
 pub use drives::Snapshot;
 pub(crate) use drives::volume;
@@ -16,6 +17,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+const PREVIOUS_CACHES: &[(&str, &str)] = &[
+    ("store", "Previous compiled code and translations"),
+    ("tools", "Previous build tools"),
+    ("sources", "Previous builder sources"),
+    ("runtimes", "Previous upscalers"),
+];
 
 #[derive(Clone, Copy)]
 struct CachePart {
@@ -158,7 +166,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             });
         }
     }
-    let previous_files = reclaim::previous_files(root)?;
+    let previous = reclaim::previous_plan(root)?;
     let mut add =
         |path: PathBuf, label: String, group: &'static str, cache: Option<&'static str>| {
             if !path.exists() || fs::symlink_metadata(&path).is_ok_and(|m| is_link(&m)) {
@@ -170,20 +178,21 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             }
             if cache == Some("previous-build") {
                 let mut parts = std::collections::BTreeMap::new();
-                for (file, &category) in previous_files
+                for (file, entry) in previous
+                    .files
                     .range(actual.clone()..)
                     .take_while(|(p, _)| p.starts_with(&actual))
                 {
                     if !file.ancestors().any(|p| measured.roots.contains(p))
                         && let Ok(bytes) = measured.size(file)
                     {
-                        *parts.entry(category).or_insert(0u64) += bytes;
+                        *parts.entry(entry.category).or_insert(0u64) += bytes;
                     }
                 }
                 for (category, bytes) in parts {
                     rows.push(Row {
                         drive: volume(&actual),
-                        path: path.clone(),
+                        path: actual.clone(),
                         label: category.to_owned(),
                         group,
                         bytes: Some(bytes),
@@ -199,7 +208,11 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 drive: volume(&actual),
                 path,
                 label,
-                group,
+                group: if group == "Previous launcher" {
+                    "Your data"
+                } else {
+                    group
+                },
                 bytes,
                 cache: cache.filter(|key| *key != "previous-build"),
             });
@@ -341,12 +354,11 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
         for (subdir, label) in [
             ("downloads", "Previous builder downloads"),
             ("work", "Previous build files"),
-            ("store", "Previous compiled code and translations"),
-            ("tools", "Previous build tools"),
-            ("sources", "Previous builder sources"),
-            ("runtimes", "Previous upscalers"),
             ("shaders", "Previous prepared shaders"),
-        ] {
+        ]
+        .into_iter()
+        .chain(PREVIOUS_CACHES.iter().copied())
+        {
             add(
                 earlier.join("longshot-builder").join(subdir),
                 label.into(),
@@ -357,7 +369,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 } else {
                     "Faster updates"
                 },
-                (previous && matches!(subdir, "downloads" | "work")).then_some("previous-build"),
+                (previous && subdir != "shaders").then_some("previous-build"),
             );
         }
     }
@@ -382,13 +394,13 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
         if crate::players::is_dir(&folder) && folder.parent().is_some() && !name.is_empty() {
             add(
                 folder,
-                format!("Files kept · {name}"),
+                format!("Other files · {name}"),
                 "Previous launcher",
                 Some("previous-build"),
             );
         }
     }
-    Ok(Snapshot::new(root, rows, !previous_files.is_empty()))
+    Ok(Snapshot::new(root, rows, previous))
 }
 
 fn standalone_shader_store() -> Option<PathBuf> {

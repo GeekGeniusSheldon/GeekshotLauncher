@@ -39,12 +39,12 @@ pub struct Drive {
 }
 
 pub struct Snapshot {
-    pub previous_files: bool,
+    pub(super) previous: super::reclaim::Plan,
     pub(super) rows: Vec<Row>,
     drives: Vec<Drive>,
 }
 impl Snapshot {
-    pub(super) fn new(home: &Path, rows: Vec<Row>, previous_files: bool) -> Self {
+    pub(super) fn new(home: &Path, rows: Vec<Row>, previous: super::reclaim::Plan) -> Self {
         let mut paths: BTreeSet<_> = rows.iter().filter_map(|r| r.drive.clone()).collect();
         if let Some(system) = volume(home) {
             paths.insert(system);
@@ -72,9 +72,13 @@ impl Snapshot {
         Self {
             rows,
             drives,
-            previous_files,
+            previous,
         }
     }
+    pub fn has_previous_files(&self) -> bool {
+        !self.previous.files.is_empty()
+    }
+
     pub fn choices(&self) -> Vec<String> {
         if self.drives.len() <= 1 {
             return vec![];
@@ -132,7 +136,7 @@ mod tests {
             cache: None,
         };
         let view = Snapshot {
-            previous_files: false,
+            previous: Default::default(),
             rows: vec![row("first", 3), row("second", 9)],
             drives: vec![
                 Drive {

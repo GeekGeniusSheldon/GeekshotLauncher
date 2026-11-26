@@ -2,7 +2,7 @@
 use super::shortcuts;
 use super::{beside, own_tag};
 use crate::SetupWindow;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use slint::ComponentHandle;
 use std::{
     cell::Cell,
@@ -121,11 +121,15 @@ impl Places {
     }
 
     fn uninstall(&self, running: &Path) -> Result<()> {
+        ensure!(
+            same_file(running, &self.exe),
+            "Uninstall Longshot Launcher from Apps & features or from its installed executable."
+        );
         let choice = dialogue(Prompt::Uninstall)?;
         if !matches!(choice, Choice::Confirm | Choice::ReviewData) {
             return Ok(());
         }
-        let home = crate::home::resolve()?;
+        let home = crate::home::system_data_folder()?.join("LongshotLauncher");
         let _lock =
             crate::home::acquire(&home)?.context("Close the launcher before uninstalling it.")?;
         if choice == Choice::ReviewData {
@@ -158,9 +162,8 @@ impl Places {
         ] {
             remove_if_present(&beside(&self.exe, suffix))?;
         }
-        if same_file(running, &self.exe) {
-            self.powershell(
-                r#"
+        self.powershell(
+            r#"
 Wait-Process -Id $env:LONGSHOT_SETUP_PID -ErrorAction SilentlyContinue
 for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $env:LONGSHOT_SETUP_EXE); $i++) {
     Remove-Item -LiteralPath $env:LONGSHOT_SETUP_EXE -Force -ErrorAction SilentlyContinue
@@ -169,13 +172,9 @@ for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $env:LONGSHOT_SETUP_EXE); $i
 $dir = [IO.Path]::GetDirectoryName($env:LONGSHOT_SETUP_EXE)
 if (-not (Get-ChildItem -LiteralPath $dir -Force)) { [IO.Directory]::Delete($dir) }
 "#,
-            )?
-            .env("LONGSHOT_SETUP_PID", std::process::id().to_string())
-            .spawn()?;
-        } else {
-            remove_if_present(&self.exe)?;
-            let _ = fs::remove_dir(self.exe.parent().unwrap());
-        }
+        )?
+        .env("LONGSHOT_SETUP_PID", std::process::id().to_string())
+        .spawn()?;
         Ok(())
     }
 }
@@ -297,4 +296,25 @@ pub(super) fn startup(current: &Path, args: &[OsString]) -> Result<bool> {
         places.newer(),
         || places.install(current),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downloaded_copy_cannot_uninstall_the_installed_launcher() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let places = Places {
+            exe: temp.path().join("installed.exe"),
+            link: temp.path().join("Longshot Launcher.lnk"),
+        };
+        let downloaded = temp.path().join("downloaded.exe");
+        fs::write(&places.exe, b"installed launcher")?;
+        fs::write(&downloaded, b"downloaded launcher")?;
+        let error = places.uninstall(&downloaded).unwrap_err();
+        assert!(error.to_string().contains("installed executable"));
+        assert_eq!(fs::read(&places.exe)?, b"installed launcher");
+        Ok(())
+    }
 }

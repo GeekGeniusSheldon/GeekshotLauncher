@@ -22,23 +22,38 @@ pub fn variable(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+#[cfg(not(windows))]
+fn xdg_folder(variable_name: &str, fallback: &str) -> Option<PathBuf> {
+    variable(variable_name)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::home_dir()
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(fallback))
+        })
+}
+
+#[cfg(not(windows))]
+pub(crate) fn system_cache_folder() -> Option<PathBuf> {
+    xdg_folder("XDG_CACHE_HOME", ".cache")
+}
+
 /// The per-user application data folder used by both launcher generations.
 pub(crate) fn system_data_folder() -> Result<PathBuf> {
     #[cfg(windows)]
-    let data = match variable("LOCALAPPDATA") {
+    let data = match variable("LOCALAPPDATA").filter(|p| p.is_absolute()) {
         Some(folder) => folder,
         None => known_folder(&windows::Win32::UI::Shell::FOLDERID_LocalAppData)?,
     };
     #[cfg(not(windows))]
-    let data = variable("XDG_DATA_HOME")
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")))
+    let data = xdg_folder("XDG_DATA_HOME", ".local/share")
         .context("The application data folder is unavailable")?;
     Ok(std::path::absolute(data)?)
 }
 
 #[cfg(windows)]
 pub(crate) fn roaming_data_folder() -> Result<PathBuf> {
-    match variable("APPDATA") {
+    match variable("APPDATA").filter(|p| p.is_absolute()) {
         Some(path) => Ok(std::path::absolute(path)?),
         None => known_folder(&windows::Win32::UI::Shell::FOLDERID_RoamingAppData),
     }
@@ -75,28 +90,12 @@ pub fn resolve() -> Result<PathBuf> {
     }))
 }
 
-fn portable_home() -> Option<PathBuf> {
-    if cfg!(windows) {
-        let exe = std::env::current_exe().ok()?;
-        let parent = exe.parent()?;
-        return parent
-            .join("portable")
-            .is_file()
-            .then(|| parent.join("LongshotLauncher-data"));
-    }
-    let image = variable("APPIMAGE")?;
-    let mut name = image.canonicalize().unwrap_or(image).into_os_string();
-    name.push(".home");
-    let folder = PathBuf::from(name);
-    folder.is_dir().then_some(folder)
-}
+mod portable;
+use portable::portable_home;
+pub(crate) use portable::{enable_portable, is_portable, portable_at};
 
-pub fn is_portable(root: &Path) -> bool {
-    variable("LONGSHOT_LAUNCHER_HOME").is_none() && portable_home().as_deref() == Some(root)
-}
-
-/// Repair a relocated portable registry only if the original vanished and the
-/// same relative location is present. A copy of a working library stays a copy.
+/// Resolve owned versions within the current portable copy. Repair missing game
+/// inputs when the same relative path exists on the relocated drive.
 pub(crate) fn relocate(root: &Path, registry: &mut Value) -> Result<bool> {
     let old_root = registry["home"].as_str().map(PathBuf::from);
     if old_root.as_deref() == Some(root) || registry.get("builds").is_none() {
@@ -137,7 +136,11 @@ pub(crate) fn relocate(root: &Path, registry: &mut Value) -> Result<bool> {
             if relative
                 .components()
                 .all(|c| matches!(c, std::path::Component::Normal(_)))
-                && !old.try_exists()?
+                && (field == "folder"
+                    && old_root
+                        .as_deref()
+                        .is_some_and(|base| old.starts_with(base.join("versions")))
+                    || !old.try_exists()?)
             {
                 let candidate = here.join(relative);
                 if candidate.try_exists()? {
@@ -254,7 +257,7 @@ pub fn patch_settings(home: &Path, patch: &Value) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub type Instance = File;
+pub(crate) type Instance = FileLease;
 
 #[cfg(unix)]
 fn lock_instance(home: &Path) -> Result<Option<Instance>> {
@@ -266,7 +269,7 @@ fn lock_instance(home: &Path) -> Result<Option<Instance>> {
         .write(true)
         .open(home.join("launcher.lock"))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(FileLease(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -332,47 +335,58 @@ pub fn acquire(home: &Path) -> Result<Option<Instance>> {
     if !path.try_exists()? {
         write_json(&path, &initial)?;
     }
-    #[cfg(unix)]
-    preserve_linux_locations(home)?;
+    if is_portable(home) {
+        portable::relocate_state(home)?;
+    }
+    preserve_installed_locations(home)?;
     Ok(Some(guard))
 }
 
-/// Standard Linux installs keep the stable launcher's settings and upgrade registry
-/// in longshot/launcher, alongside the shared game data and separate XDG cache.
-fn linux_folders(control: &Path) -> Option<(PathBuf, PathBuf)> {
-    if !cfg!(target_os = "linux")
-        || variable("LONGSHOT_LAUNCHER_HOME").is_some()
-        || is_portable(control)
+/// Keep stable's launcher control directory for the single-instance lock and upgrade
+/// registry. Personal data and rebuildable cache each have their own default.
+fn installed_folders(control: &Path) -> Option<(PathBuf, PathBuf)> {
+    if variable("LONGSHOT_LAUNCHER_HOME").is_some() || is_portable(control) {
+        return None;
+    }
+    let base = system_data_folder().ok()?;
+    #[cfg(windows)]
     {
-        return None;
+        (base.join("LongshotLauncher") == control)
+            .then(|| (base.join("Longshot/data"), base.join("Longshot/cache")))
     }
-    let data = system_data_folder().ok()?.join("longshot");
-    if data.join("launcher") != control {
-        return None;
+    #[cfg(not(windows))]
+    {
+        let data = base.join("longshot");
+        if data.join("launcher") != control {
+            return None;
+        }
+        Some((data, system_cache_folder()?.join("longshot")))
     }
-    let cache =
-        variable("XDG_CACHE_HOME").or_else(|| std::env::home_dir().map(|p| p.join(".cache")))?;
-    Some((data, std::path::absolute(cache).ok()?.join("longshot")))
 }
 
 /// The prior default is still included when looking for old caches the player can clean.
 pub fn previous_work(control: &Path) -> PathBuf {
-    linux_folders(control).map_or_else(
-        || control.join("work"),
-        |(_, cache)| cache.join("launcher/work"),
-    )
+    #[cfg(not(windows))]
+    if let Some((_, cache)) = installed_folders(control) {
+        return cache.join("launcher/work");
+    }
+    control.join("work")
 }
 
-#[cfg(unix)]
-fn preserve_linux_locations(control: &Path) -> Result<()> {
-    let Some((_, cache)) = linux_folders(control) else {
-        return Ok(());
-    };
-    let settings = settings(control)?;
-    if settings["linuxFolderDefaults"] == 1 {
+fn preserve_installed_locations(control: &Path) -> Result<()> {
+    if installed_folders(control).is_none() {
         return Ok(());
     }
-    let mut patch = json!({"linuxFolderDefaults":1});
+    let settings = settings(control)?;
+    let migration = if cfg!(windows) {
+        "windowsFolderDefaults"
+    } else {
+        "linuxFolderDefaults"
+    };
+    if settings[migration] == 1 {
+        return Ok(());
+    }
+    let mut patch = json!({(migration):1});
     let populated = |dir: &Path| match fs::read_dir(dir) {
         Ok(mut entries) => entries.next().is_some(),
         Err(error) => error.kind() != ErrorKind::NotFound,
@@ -390,7 +404,7 @@ fn preserve_linux_locations(control: &Path) -> Result<()> {
     {
         patch["dataFolder"] = json!(control);
     }
-    let old_work = cache.join("launcher/work");
+    let old_work = previous_work(control);
     if settings["work"].as_str().is_none_or(str::is_empty) && populated(&old_work) {
         patch["work"] = json!(old_work);
     }
@@ -404,7 +418,9 @@ pub fn data_folder(root: &Path, settings: &Value) -> PathBuf {
         .map(Path::new)
         .filter(|path| path.is_absolute())
         .map(Path::to_owned)
-        .unwrap_or_else(|| linux_folders(root).map_or_else(|| root.to_owned(), |(data, _)| data))
+        .unwrap_or_else(|| {
+            installed_folders(root).map_or_else(|| root.to_owned(), |(data, _)| data)
+        })
 }
 
 /// Stable's builder licence receipts remain available when switching launcher versions.
@@ -413,7 +429,7 @@ pub(crate) fn builder_data(root: &Path) -> PathBuf {
     if original.exists() {
         return original;
     }
-    linux_folders(root).map_or(original, |(data, _)| data.join("builder-data"))
+    installed_folders(root).map_or(original, |(data, _)| data.join("builder-data"))
 }
 
 pub fn data_dir(root: &Path) -> Result<PathBuf> {
@@ -425,7 +441,14 @@ pub fn work(root: &Path, settings: &Value) -> PathBuf {
     if let Some(path) = settings["work"].as_str().filter(|s| !s.is_empty()) {
         return PathBuf::from(path);
     }
-    linux_folders(root).map_or_else(|| root.join("work"), |(_, cache)| cache)
+    if root.file_name().is_some_and(|name| name == "data")
+        && let Some(parent) = root.parent()
+        && crate::players::is_file(&parent.join(".portable"))
+        && is_portable(root)
+    {
+        return parent.join("cache");
+    }
+    installed_folders(root).map_or_else(|| root.join("work"), |(_, cache)| cache)
 }
 
 /// Preparation and play must use the same SPIR-V store. The engine treats "0"
@@ -465,13 +488,54 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_keeps_the_stable_control_folder_and_separates_fresh_data_and_cache() -> Result<()> {
+        const CHILD: &str = "LONGSHOT_TEST_WINDOWS_FOLDERS";
+        if let Ok(case) = std::env::var(CHILD) {
+            let base = system_data_folder()?;
+            let root = resolve()?;
+            assert_eq!(root, base.join("LongshotLauncher"));
+            if case == "existing" {
+                fs::create_dir_all(root.join("profiles/default"))?;
+                fs::create_dir_all(root.join("work/longshot-builder"))?;
+            }
+            let _guard = acquire(&root)?.context("Fixture is already running")?;
+            let settings = settings(&root)?;
+            let (data, cache) = if case == "existing" {
+                (root.clone(), root.join("work"))
+            } else {
+                (base.join("Longshot/data"), base.join("Longshot/cache"))
+            };
+            assert_eq!(data_folder(&root, &settings), data);
+            assert_eq!(work(&root, &settings), cache);
+        } else {
+            let temp = tempfile::tempdir()?;
+            for case in ["fresh", "existing"] {
+                let output = std::process::Command::new(std::env::current_exe()?)
+                    .args(["--exact", "home::tests::windows_keeps_the_stable_control_folder_and_separates_fresh_data_and_cache"])
+                    .env(CHILD, case)
+                    .env("LOCALAPPDATA", temp.path().join(case))
+                    .env_remove("LONGSHOT_LAUNCHER_HOME")
+                    .env_remove("LONGSHOT_LAUNCHER_EXE")
+                    .output()?;
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stdout)
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn stable_linux_home_uses_absolute_xdg_paths_and_the_account_home() -> Result<()> {
         // Isolate process-wide environment changes from the other launcher tests.
         const CHILD: &str = "LONGSHOT_TEST_LINUX_HOME";
         if let Ok(scenario) = std::env::var(CHILD) {
-            let (data, cache_dir) = if scenario != "account" {
+            let (data, cache_dir) = if scenario != "account" && scenario != "relative" {
                 (std::path::absolute("data")?, std::path::absolute("cache")?)
             } else {
                 let user = std::env::home_dir().context("Missing account home")?;
@@ -485,7 +549,7 @@ mod tests {
                 previous_work(&root),
                 cache_dir.join("longshot/launcher/work")
             );
-            if scenario == "account" {
+            if scenario == "account" || scenario == "relative" {
                 // With HOME unset this is the actual account home. Only resolve it.
                 return Ok(());
             }
@@ -541,18 +605,18 @@ mod tests {
                     b"keep"
                 );
                 patch_settings(&root, &json!({"dataFolder":null, "work":null}))?;
-                preserve_linux_locations(&root)?;
+                preserve_installed_locations(&root)?;
                 let config = settings(&root)?;
                 assert_eq!(data_folder(&root, &config), base_data);
                 assert_eq!(work(&root, &config), base_cache);
             }
         } else {
             let tmp = tempfile::tempdir()?;
-            for scenario in ["xdg", "legacy", "custom", "account"] {
+            for scenario in ["xdg", "legacy", "custom", "relative", "account"] {
                 let scenario_root = tmp.path().join(scenario);
                 fs::create_dir(&scenario_root)?;
                 let mut command = std::process::Command::new(std::env::current_exe()?);
-                command.current_dir(scenario_root)
+                command.current_dir(&scenario_root)
                     .args(["--exact", "home::tests::stable_linux_home_uses_absolute_xdg_paths_and_the_account_home"])
                     .env(CHILD, scenario)
                     .env_remove("LONGSHOT_LAUNCHER_HOME")
@@ -561,10 +625,15 @@ mod tests {
                     .env_remove("LONGSHOT_SHADER_STORE")
                     .env_remove("XDG_DATA_HOME")
                     .env_remove("XDG_CACHE_HOME");
-                if scenario != "account" {
+                if scenario == "relative" {
                     command
+                        .env("HOME", &scenario_root)
                         .env("XDG_DATA_HOME", "data")
                         .env("XDG_CACHE_HOME", "cache");
+                } else if scenario != "account" {
+                    command
+                        .env("XDG_DATA_HOME", scenario_root.join("data"))
+                        .env("XDG_CACHE_HOME", scenario_root.join("cache"));
                 }
                 let child = command.output()?;
                 assert!(
@@ -602,6 +671,18 @@ mod tests {
             assert_eq!(registry["builds"][0]["custom"], 42);
             assert_eq!(registry["custom"], true);
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_instance_releases_lock_even_with_an_inherited_descriptor() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let instance = acquire(temp.path())?.unwrap();
+        let _inherited = instance.0.try_clone()?;
+        assert!(acquire(temp.path())?.is_none());
+        drop(instance);
+        assert!(acquire(temp.path())?.is_some());
         Ok(())
     }
 

@@ -21,9 +21,10 @@ fn write_choice(path: &Path, text: &str) -> Result<()> {
 }
 
 fn reports(dir: &Path, clear: bool, backoff: bool) -> Result<bool> {
-    if dir.is_symlink() {
-        return Ok(false);
-    }
+    ensure!(
+        !crate::storage::linked_location(dir)?,
+        "Linked report folder"
+    );
     let files = match fs::read_dir(dir) {
         Ok(files) => files,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -49,6 +50,10 @@ fn reports(dir: &Path, clear: bool, backoff: bool) -> Result<bool> {
 
 impl Choices {
     fn apply(&self, folder: &Path) -> Result<bool> {
+        ensure!(
+            !crate::storage::linked_location(folder)?,
+            "Linked game folder"
+        );
         if !folder.is_dir() {
             return Ok(false);
         }
@@ -57,12 +62,12 @@ impl Choices {
         let sent = folder.join("perf_sent");
         let crash = folder.join("longshot_crash.ini");
         // A game must never interpret preferences or report queues from a linked directory.
-        ensure!(
-            [&perf, &pending, &sent, &crash]
-                .iter()
-                .all(|p| !p.is_symlink()),
-            "Report settings or queues in this build point outside their folder."
-        );
+        for path in [&perf, &pending, &sent, &crash] {
+            ensure!(
+                !crate::storage::linked_location(path)?,
+                "Report settings or queues in this build point outside their folder."
+            );
+        }
         if self.crash || crash.exists() {
             write_choice(&crash, if self.crash { "send=1\n" } else { "send=0\n" })?;
         }
@@ -87,6 +92,10 @@ impl Choices {
 }
 
 pub(super) fn before_play(ctx: &Context, exe: &Path, folder: &Path) -> Result<()> {
+    ensure!(
+        !crate::storage::linked_location(folder.parent().context("Missing builds folder")?)?,
+        "Linked builds folder"
+    );
     let answer = Choices {
         performance: ctx.statistics(),
         keep_copies: ctx.settings["keepSentPerformanceStatistics"] != false,
@@ -118,6 +127,27 @@ pub(super) fn before_play(ctx: &Context, exe: &Path, folder: &Path) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_report_queues_preserve_external_reports() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let game = temp.path().join("game");
+        let external = temp.path().join("external");
+        fs::create_dir(&game)?;
+        fs::create_dir(&external)?;
+        fs::write(external.join("report.json"), "{}")?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&external, game.join("perf_pending"))?;
+        #[cfg(windows)]
+        junction::create(&external, game.join("perf_pending"))?;
+        let choices = Choices {
+            performance: false,
+            keep_copies: false,
+            crash: false,
+        };
+        assert!(choices.apply(&game).is_err());
+        assert!(external.join("report.json").exists());
+        Ok(())
+    }
     #[test]
     fn sharing_choices_only_affect_the_build_report_files() -> Result<()> {
         let temp = tempfile::tempdir()?;

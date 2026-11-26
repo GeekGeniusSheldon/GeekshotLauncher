@@ -166,7 +166,12 @@ pub(crate) fn repoint(cache: &Path, old_data: &Path, new_data: &Path) -> Result<
         }
         return Ok(());
     }
-    let old_target = tree::absolute(old_data)?.join("mods");
+    // A portable drive can return with a different drive letter. Its previous
+    // absolute junction target can be verified even if that volume is offline.
+    let old_target = old_data
+        .canonicalize()
+        .unwrap_or_else(|_| old_data.to_owned())
+        .join("mods");
     let check = |path: &Path| -> Result<()> {
         ensure!(
             storage::is_link(&fs::symlink_metadata(path)?) && points_to(path, &old_target)?,

@@ -147,8 +147,8 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           scripts/package.sh "$TAG" dist
-          "dist/LongshotLauncher-$TAG-x86_64.AppImage" --self-check | grep -Fx "LongshotLauncher $TAG"
-          wine "dist/LongshotLauncher-$TAG-windows-x64-setup.exe" --self-check | tr -d '\r' | grep -Fx "LongshotLauncher $TAG"
+          "dist/LongshotLauncher-$TAG-linux-x64.AppImage" --self-check | grep -Fx "LongshotLauncher $TAG"
+          wine "dist/LongshotLauncher-$TAG-windows-x64.exe" --self-check | tr -d '\r' | grep -Fx "LongshotLauncher $TAG"
       - name: Cache verified downloads
         if: ${{ success() && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -260,6 +260,8 @@ jobs:
         run: |
           git fetch -q --tags origin
           ls -l files
+          cmp "files/LongshotLauncher-$TAG-windows-x64.exe" "files/LongshotLauncher-$TAG-windows-x64-setup.exe"
+          cmp "files/LongshotLauncher-$TAG-linux-x64.AppImage" "files/LongshotLauncher-$TAG-x86_64.AppImage"
           test -f "files/LongshotLauncher-$TAG-windows-x64-setup.exe" && test -f "files/LongshotLauncher-$TAG-windows-x64-portable.zip" \
             && test -f "files/LongshotLauncher-$TAG-x86_64.AppImage"
       - name: seal.key, from the seal broker (a run of main or a v* tag only)

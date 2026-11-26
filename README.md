@@ -19,7 +19,9 @@
 
 | Windows | Linux and Steam Deck |
 | --- | --- |
-| [Download the installer](https://longshot.magicbean.dev/download/launcher/windows) or [get the portable ZIP](https://longshot.magicbean.dev/download/launcher/windows-portable). | [Download the AppImage](https://longshot.magicbean.dev/download/launcher/linux), make it executable, then open it. |
+| [Download the Windows launcher](https://longshot.magicbean.dev/download/launcher/windows) and open it. | [Download the AppImage](https://longshot.magicbean.dev/download/launcher/linux), make it executable, then open it. |
+
+On first launch, choose **Install** to add Longshot to your account’s applications menu and use the usual data and cache locations. Choose **Run portable** to keep `Longshot/data` and `Longshot/cache` beside the download. On Linux, Install places the AppImage in `~/.local/share/longshot` (or `$XDG_DATA_HOME/longshot`). Move the whole portable `Longshot` folder with the executable when using portable mode. Its hidden `.portable` marker remembers the choice.
 
 The downloads above follow the published stable release. This branch shows the Rust/Slint redesign. To try it from this checkout, follow [Development](#development).
 
@@ -45,12 +47,12 @@ You can navigate the launcher with a mouse, keyboard or controller. Gamepad hint
 
 **Game updates** replace the installation you choose in Versions. **Launcher updates** follow the channel in **Settings → Launcher**. When an update is available, Home offers **View changelog** and **Update launcher**. Switching channels in Settings shows the installed and offered releases. Choose **Install and restart** to switch.
 
-When upgrading from the previous stable launcher, compatible installations are imported and saves and mods are copied into profiles. Returning to stable opens the original files. [Moving from stable](docs/saves.md#moving-from-the-stable-launcher)
+When upgrading from the previous stable launcher, compatible installations are imported and saves and mods are copied into profiles. Returning to stable opens the original files. Older stable releases understand the original portable layouts. To use one from a new `Longshot/.portable` setup, open an installed copy and switch its channel to Stable. [Moving from stable](docs/saves.md#moving-from-the-stable-launcher)
 
-| Folder | What it holds | Fresh Linux default |
-| --- | --- | --- |
-| Longshot data | Profiles, saves, mods and installed versions, including their builders | `~/.local/share/longshot` |
-| Cache | Downloaded tools, compiled objects and shared shader caches | `~/.cache/longshot` |
+| Folder | What it holds | Fresh Linux default | Fresh Windows default |
+| --- | --- | --- | --- |
+| Longshot data | Profiles, saves, mods and installed versions, including their builders | `~/.local/share/longshot` | `%LOCALAPPDATA%\Longshot\data` |
+| Cache | Downloaded tools, compiled objects and shared shader caches | `~/.cache/longshot` | `%LOCALAPPDATA%\Longshot\cache` |
 
 Linux respects `XDG_DATA_HOME` and `XDG_CACHE_HOME`. Existing installations keep their populated or custom locations. Use **Settings → Game** to move a folder. In **Settings → Storage**, **Clean up** previews removable build files and their sizes, including eligible files from the previous launcher. Open **Previous launcher** to clean up individual categories.
 

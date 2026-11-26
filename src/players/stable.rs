@@ -13,11 +13,22 @@ const PARTS: [&str; 2] = ["save", "save-work"];
 const MARKER: &str = "stable-saves-v1.json";
 
 pub(crate) fn user_folder(control: &Path) -> Result<PathBuf> {
+    if home::is_portable(control) {
+        #[cfg(unix)]
+        {
+            // Older AppImages used their own HOME for the game's shared user.
+            let old = control.join(".local/share/longshot");
+            if old.join("user").is_dir() {
+                return Ok(old.join("user"));
+            }
+            if old.join("save").is_dir() {
+                return Ok(old);
+            }
+        }
+        return Ok(control.join("user"));
+    }
     #[cfg(windows)]
     {
-        if home::is_portable(control) {
-            return Ok(control.join("user"));
-        }
         Ok(home::roaming_data_folder()?.join("Longshot"))
     }
     #[cfg(not(windows))]

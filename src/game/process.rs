@@ -163,6 +163,9 @@ impl Context {
             .env("LONGSHOT_CACHE", &self.cache)
             .env("LONGSHOT_STORE", self.cache.join("store"))
             .env("LONGSHOT_SHADER_STORE", home::shader_store(&self.cache)?);
+        if home::is_portable(&self.home) && home::variable("LONGSHOT_NFC_DIR").is_none() {
+            command.env("LONGSHOT_NFC_DIR", crate::players::nfc_folder(&self.home)?);
+        }
         if play {
             command
                 .env("LONGSHOT_NO_UPDATE_CHECK", "1")

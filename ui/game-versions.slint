@@ -194,6 +194,7 @@ export component VersionsPage inherits Rectangle {
 
                 PageList {
                     VerticalLayout {
+                        alignment: start;
                         spacing: 6px;
                         if Game.version-rows.length > 0: VersionEntry {
                             header: true;
@@ -203,6 +204,7 @@ export component VersionsPage inherits Rectangle {
                             index: i;
                         }
                         if Game.version-rows.length == 0: VerticalLayout {
+                            alignment: start;
                             spacing: 9px;
 
                             PanelTitle {

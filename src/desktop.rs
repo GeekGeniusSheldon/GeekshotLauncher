@@ -15,12 +15,11 @@ pub struct Menu {
 
 impl Menu {
     pub fn locate() -> Option<Self> {
-        let data = home::variable("XDG_DATA_HOME")
-            .or_else(|| home::variable("HOME").map(|p| p.join(".local/share")))?;
+        let data = home::system_data_folder().ok()?;
         Some(Self::in_directory(&data))
     }
 
-    fn in_directory(data: &Path) -> Self {
+    pub(crate) fn in_directory(data: &Path) -> Self {
         Self {
             entry: data.join("applications/longshot-launcher.desktop"),
             icon: data.join("icons/hicolor/512x512/apps/longshot-launcher.png"),
@@ -34,7 +33,22 @@ impl Menu {
             .map(PathBuf::from)
     }
 
-    fn install(&self, appimage: &Path) -> Result<()> {
+    #[cfg(not(windows))]
+    pub(crate) fn register_install(&self, program: &Path, prior_targets: &[&Path]) -> Result<()> {
+        if self.entry.try_exists()? {
+            let target = self.installed_target();
+            ensure!(
+                target
+                    .as_deref()
+                    .is_some_and(|p| p == program || prior_targets.contains(&p)),
+                "The applications-menu entry points elsewhere. Remove or rename {} before installing.",
+                home::display(&self.entry)
+            );
+        }
+        self.install(program)
+    }
+
+    pub(crate) fn install(&self, appimage: &Path) -> Result<()> {
         let quoted = quote_desktop(appimage)?;
         let image = appimage.to_str().context("Invalid AppImage path")?;
         let icon = self.icon.to_str().context("Invalid icon path")?;
@@ -57,7 +71,7 @@ impl Menu {
     }
 }
 
-fn write(path: &Path, bytes: &[u8], _executable: bool) -> Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8], _executable: bool) -> Result<()> {
     let dir = path.parent().context("No parent directory")?;
     fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;

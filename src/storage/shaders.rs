@@ -259,6 +259,20 @@ pub(super) fn clear(
         .find(|c| c.path == reviewed)
         .context("The shader cache location changed. Refresh Storage and try again.")?;
     let files = cache.files()?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut protected = protected_inputs(root, true)?;
+    protected.extend(player_data_paths(root)?);
+    if !cache.kinds.contains(&Kind::Instance) {
+        protected.extend(game::managed_folders(root)?);
+    }
+    for file in &files {
+        ensure!(
+            direct(file) && !protected.iter().any(|p| overlaps(file, p)),
+            "A shader file is linked or overlaps protected player data."
+        );
+    }
     let mut lock_paths = BTreeSet::new();
     if cache.kinds.contains(&Kind::Global) {
         lock_paths.insert(cache.path.join("spirv.lock"));
@@ -276,31 +290,26 @@ pub(super) fn clear(
     }
     let mut locks = Vec::new();
     for lock in lock_paths {
-        if lock.try_exists()? {
-            ensure!(
-                direct(&lock) && players::is_file(&lock),
-                "The shader cache lock is linked."
-            );
-            let file = fs::OpenOptions::new().read(true).write(true).open(lock)?;
-            file.try_lock().context("The shader cache is busy.")?;
-            locks.push(file);
-        }
+        // A restored cache can contain artifacts before the first game opens its lock.
+        // Create the same lock a concurrently starting game will acquire.
+        let file = match fs::File::create_new(&lock) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                ensure!(
+                    direct(&lock) && players::is_file(&lock),
+                    "The shader cache lock is linked."
+                );
+                fs::OpenOptions::new().read(true).write(true).open(lock)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        file.try_lock().context("The shader cache is busy.")?;
+        locks.push(crate::home::FileLease(file));
     }
     ensure!(
         cache.files()? == files,
         "The shader cache changed. Refresh Storage and try again."
     );
-    let mut protected = protected_inputs(root, true)?;
-    protected.extend(player_data_paths(root)?);
-    if !cache.kinds.contains(&Kind::Instance) {
-        protected.extend(game::managed_folders(root)?);
-    }
-    for file in &files {
-        ensure!(
-            direct(file) && !protected.iter().any(|p| overlaps(file, p)),
-            "A shader file is linked or overlaps protected player data."
-        );
-    }
     for file in files {
         fs::remove_file(file)?;
     }
@@ -356,8 +365,11 @@ mod tests {
         lock.try_lock()?;
         assert!(clear(t.path(), &work, Some(&folder), &folder).is_err());
         assert!(folder.join("spirv.pack").is_file());
+        lock.unlock()?;
         drop(lock);
+        fs::remove_file(folder.join("spirv.lock"))?;
         clear(t.path(), &work, Some(&folder), &folder)?;
+        assert!(folder.join("spirv.lock").is_file());
         assert!(!folder.join("spirv.pack").exists());
         assert_eq!(fs::read(other)?, b"personal");
         fs::write(folder.join("spirv.pack"), b"private document")?;

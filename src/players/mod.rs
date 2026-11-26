@@ -90,6 +90,11 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
         return Ok(());
     };
     let id = profile_id(&dir);
+    if players.get_profile_id() != id {
+        // Never leave the previous player's saves visible if this store fails to load.
+        players.set_slots(Default::default());
+        players.set_slot_index(-1);
+    }
     let locale = ui.global::<crate::Locale>().get_language();
     let rows = profiles::list(home)?
         .into_iter()
@@ -386,14 +391,6 @@ fn rename_result(ui: &MainWindow, result: Result<()>) -> bool {
 }
 
 pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<()> {
-    initialize(&home)?;
-    let migration = migrate_stable(&home);
-    refresh(ui, &home)?;
-    if let Err(error) = migration {
-        ui.set_notice(
-            format!("Could not import saves and mods from the stable launcher. {error:#}").into(),
-        );
-    }
     let players = ui.global::<Players>();
     players.set_colours(model(
         profiles::COLORS
@@ -525,16 +522,25 @@ pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<()> {
         }
     });
     let weak = ui.as_weak();
+    let slot_home = home.clone();
     players.on_pick_slot(move |i| {
         if let Some(ui) = weak.upgrade() {
             let p = ui.global::<Players>();
             if let Some(slot) = p.get_slots().row_data(i as usize)
-                && let Err(e) = start_slot(&ui, &home, slot.id.as_str())
+                && let Err(e) = start_slot(&ui, &slot_home, slot.id.as_str())
             {
                 p.set_message(format!("{e:#}").into());
             }
         }
     });
+    initialize(&home)?;
+    let migration = migrate_stable(&home);
+    refresh(ui, &home)?;
+    if let Err(error) = migration {
+        ui.set_notice(
+            format!("Could not import saves and mods from the stable launcher. {error:#}").into(),
+        );
+    }
     Ok(())
 }
 

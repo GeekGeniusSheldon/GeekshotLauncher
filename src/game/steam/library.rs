@@ -23,10 +23,12 @@ fn homes() -> Vec<PathBuf> {
 }
 #[cfg(not(windows))]
 fn homes() -> Vec<PathBuf> {
-    let Some(user) = home::variable("HOME") else {
+    let Some(user) = std::env::home_dir() else {
         return vec![];
     };
-    let data = home::variable("XDG_DATA_HOME").unwrap_or_else(|| user.join(".local/share"));
+    let Ok(data) = home::system_data_folder() else {
+        return vec![];
+    };
     vec![
         data.join("Steam"),
         user.join(".steam/steam"),

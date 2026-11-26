@@ -13,6 +13,10 @@ if (!testedPredecessors.Contains(originalTag)) throw new ArgumentException("Unkn
 var channel = tag.StartsWith("nightly-", StringComparison.Ordinal) ? "nightly" : "stable";
 var keys = ReleaseManifest.LauncherKeys;
 var files = keys.Select(key => ReleaseManifest.LauncherFile(tag, key)).ToList();
+// Include the entire release in its signed fixture. Stable clients select their
+// legacy names even when the new canonical downloads are also available.
+files.Add($"LongshotLauncher-{tag}-windows-x64.exe");
+files.Add($"LongshotLauncher-{tag}-linux-x64.AppImage");
 var assets = new List<(string Name, string Url, long Size)>();
 var sums = new StringBuilder();
 foreach (var name in files)

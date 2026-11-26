@@ -13,6 +13,13 @@ pub fn folder(home: &Path) -> Result<PathBuf> {
         }
         return Ok(crate::game::selected_build(home)?.join(path));
     }
+    if crate::home::is_portable(home) {
+        let legacy = home.join(".local/share/longshot/nfc");
+        if cfg!(unix) && disk::is_dir(&legacy) {
+            return Ok(legacy);
+        }
+        return Ok(home.join("nfc"));
+    }
     Ok(profiles::data_root()?.join(if cfg!(windows) {
         "Longshot/nfc"
     } else {

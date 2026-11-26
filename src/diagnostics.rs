@@ -22,7 +22,7 @@ fn open(path: &Path, rotate: bool) -> Result<File> {
     let parent = path.parent().context("Log folder is unavailable")?;
     fs::create_dir_all(parent)?;
     ensure!(
-        !parent.is_symlink() && !path.is_symlink(),
+        !crate::storage::linked_location(parent)? && !crate::storage::linked_location(path)?,
         "Linked log location"
     );
     if rotate && path.try_exists()? {

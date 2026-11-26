@@ -6,6 +6,7 @@ Open **Settings → NFC tags** to manage dumps of figures you own. Longshot read
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\Longshot\nfc` |
 | Linux and Steam Deck | `$XDG_DATA_HOME/longshot/nfc` or `~/.local/share/longshot/nfc` |
+| Portable | `Longshot/data/nfc/` beside the launcher. Earlier portable layouts use their existing launcher data directory. |
 
 Set `LONGSHOT_NFC_DIR` to override the folder. An absolute path works across installed versions. A relative path is resolved against the selected version's `builds/default/` directory and needs an installed version. **Open the folder** opens the location in your file manager and creates it if needed. Rename a file there to change the tag's name in the game.
 

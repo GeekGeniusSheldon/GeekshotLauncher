@@ -8,7 +8,7 @@ channels, signing, `tools.lock`, how the launcher reads it) is in [docs/releases
 |---|---|---|
 | Repository | [MagicBeanDev/Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) | [MagicBeanDev/LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher) |
 | First version | `v3.0.0` | `v1.0.0` |
-| What a release ships | the Windows and Linux builders, `tools.lock` | the launcher: `LongshotLauncher-<v>-windows-x64-setup.exe` (installs itself or runs portable: docs/releases.md, *Installing the launcher*), `LongshotLauncher-<v>-windows-x64-portable.zip`, `LongshotLauncher-<v>-x86_64.AppImage` |
+| What a release ships | the Windows and Linux builders, `tools.lock` | `LongshotLauncher-<v>-windows-x64.exe`, `LongshotLauncher-<v>-linux-x64.AppImage` and the [compatibility downloads](docs/releases.md#installing-the-launcher) |
 | Nightly count | commits since the fork, e2a4d45 | commits since the first commit |
 
 Both have the same two channels: **stable** and **nightly**. In the launcher, players pick a channel for their

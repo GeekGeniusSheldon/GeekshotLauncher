@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the three launcher downloads from an x86_64 Linux host.
+# Build the launcher downloads and legacy updater aliases from an x86_64 Linux host.
 #   scripts/package.sh <tag> <out folder>
 # The Windows setup and portable zip contain the same self-contained executable.
 # Windows uses Longshot's pinned LLVM-MinGW and the x86_64-pc-windows-gnullvm Rust target.
@@ -21,8 +21,8 @@ WORK=$(mktemp -d "$OUT/../.launcher-package.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 TOOLS="$OUT/../.appimagetool"
 
-# Only archives are cached. Verify their bytes again before each extraction.
-unpack() {
+# Publish downloads to the cache only after checking their contents.
+verified_download() {
     local archive=$1 url=$2 digest=$3
     mkdir -p "$TOOLS"
     if ! [[ -f "$TOOLS/$archive" ]] || ! echo "$digest  $TOOLS/$archive" | sha256sum --quiet -c -; then
@@ -30,7 +30,11 @@ unpack() {
         echo "$digest  $WORK/$archive" | sha256sum -c - >&2
         mv "$WORK/$archive" "$TOOLS/$archive"
     fi
-    tar -C "$WORK" -xf "$TOOLS/$archive"
+}
+
+unpack() {
+    verified_download "$@"
+    tar -C "$WORK" -xf "$TOOLS/$1"
 }
 
 # Use the same Windows compiler as Longshot's Linux builder (scripts/builder_package.py).
@@ -98,23 +102,20 @@ publish() {
 }
 
 publish win-x64 "$WORK/win-x64"
-cp "$WORK/win-x64/LongshotLauncher.exe" "$OUT/LongshotLauncher-$TAG-windows-x64-setup.exe"
-# (the portable zip: the program under its own name and the "portable" file beside it; the same dates in every build)
-mkdir -p "$WORK/portable"
-cp "$WORK/win-x64/LongshotLauncher.exe" "$WORK/portable/LongshotLauncher.exe"
-printf 'This file makes the Longshot Launcher beside it portable: its data stays in the LongshotLauncher-data folder here.\r\n' \
-    > "$WORK/portable/portable"
-python3 -I - "$WORK/portable" "$OUT/LongshotLauncher-$TAG-windows-x64-portable.zip" <<'PY'
+cp "$WORK/win-x64/LongshotLauncher.exe" "$OUT/LongshotLauncher-$TAG-windows-x64.exe"
+cp "$OUT/LongshotLauncher-$TAG-windows-x64.exe" "$OUT/LongshotLauncher-$TAG-windows-x64-setup.exe"
+# Older portable launchers extract the executable and retain their existing marker.
+python3 -I - "$WORK/win-x64" "$OUT/LongshotLauncher-$TAG-windows-x64-portable.zip" <<'PYZIP'
 import sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for name in ("LongshotLauncher.exe", "portable"):
-        info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-        info.compress_type = zipfile.ZIP_DEFLATED
-        info.external_attr = 0o100644 << 16
-        with open(src + "/" + name, "rb") as f:
-            z.writestr(info, f.read())
-PY
+    name = "LongshotLauncher.exe"
+    info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o100644 << 16
+    with open(src + "/" + name, "rb") as f:
+        z.writestr(info, f.read())
+PYZIP
 
 publish linux-x64 "$WORK/linux-x64"
 app="$WORK/AppDir"
@@ -143,20 +144,22 @@ chmod 755 "$app/AppRun" "$app/usr/bin/LongshotLauncher"
 
 tool=${APPIMAGETOOL:-}
 runtime=${APPIMAGE_RUNTIME:-}
-if [ -z "$tool" ] || [ -z "$runtime" ]; then
-    tools="$OUT/../.appimagetool"
-    mkdir -p "$tools"
-    tool="$tools/appimagetool-$APPIMAGETOOL_VERSION"
-    runtime="$tools/runtime-x86_64-$APPIMAGE_RUNTIME_VERSION"
-    [ -f "$tool" ] || curl -fsSL --retry 5 -o "$tool" \
-        "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
-    [ -f "$runtime" ] || curl -fsSL --retry 5 -o "$runtime" \
-        "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-x86_64"
-    printf '%s  %s\n%s  %s\n' "$APPIMAGETOOL_SHA256" "$tool" "$APPIMAGE_RUNTIME_SHA256" "$runtime" | sha256sum -c - >&2
+if [[ -z "$tool" ]]; then
+    name="appimagetool-$APPIMAGETOOL_VERSION"
+    verified_download "$name" \
+        "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" "$APPIMAGETOOL_SHA256"
+    tool="$TOOLS/$name"
     chmod 755 "$tool"
+fi
+if [[ -z "$runtime" ]]; then
+    name="runtime-x86_64-$APPIMAGE_RUNTIME_VERSION"
+    verified_download "$name" \
+        "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-x86_64" "$APPIMAGE_RUNTIME_SHA256"
+    runtime="$TOOLS/$name"
 fi
 # (no update information: the launcher updates itself from the signed release files, not with AppImageUpdate)
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream --runtime-file "$runtime" "$app" \
-    "$OUT/LongshotLauncher-$TAG-x86_64.AppImage" >&2
-chmod 755 "$OUT/LongshotLauncher-$TAG-x86_64.AppImage"
+    "$OUT/LongshotLauncher-$TAG-linux-x64.AppImage" >&2
+chmod 755 "$OUT/LongshotLauncher-$TAG-linux-x64.AppImage"
+cp -p "$OUT/LongshotLauncher-$TAG-linux-x64.AppImage" "$OUT/LongshotLauncher-$TAG-x86_64.AppImage"
 ls -l "$OUT"

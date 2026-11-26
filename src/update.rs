@@ -35,6 +35,23 @@ pub fn current_file() -> Option<PathBuf> {
     app.is_absolute().then(|| app.canonicalize().unwrap_or(app))
 }
 
+pub(crate) fn externally_managed() -> bool {
+    env::args_os().any(|arg| arg == "--no-self-update")
+        || env::var_os("LONGSHOT_LAUNCHER_NO_SELF_UPDATE")
+            .is_some_and(|value| !value.is_empty() && value != "0")
+        || crate::home::variable("FLATPAK_ID").is_some()
+        || crate::home::variable("SNAP").is_some()
+        || Path::new("/.flatpak-info").is_file()
+}
+
+fn installed_is_newer(installed: &str) -> bool {
+    ["stable", "nightly"].iter().any(|channel| {
+        let installed = channel_order(installed, channel, 1);
+        let running = channel_order(own_tag(), channel, 1);
+        matches!((installed, running), (Some(a), Some(b)) if a > b)
+    })
+}
+
 fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
@@ -115,36 +132,61 @@ fn check_listed(
             format!("Update found: {tag} ({track}). Open the packaged launcher to install it.")
         }
         (Some(_), Some(path)) => {
-            offer = Some(platform_offer(releases::open_release(release)?, path)?);
-            format!("Update found: {tag} ({track}).")
+            offer = platform_offer(releases::open_release(release)?, path)?;
+            if offer.is_some() {
+                format!("Update found: {tag} ({track}).")
+            } else {
+                format!(
+                    "Launcher {tag} predates this portable data folder. Open an installed copy of the launcher to switch to {track}."
+                )
+            }
         }
     };
     Ok(CheckResult { status, offer, tag })
 }
 
-fn platform_offer(mut release: releases::Release, current: &Path) -> Result<Offer> {
-    let portable_zip = cfg!(windows) && current.with_file_name("portable").is_file();
-    let ending = if !cfg!(windows) {
-        "x86_64.AppImage"
-    } else if portable_zip {
-        "windows-x64-portable.zip"
+fn platform_offer(mut release: releases::Release, current: &Path) -> Result<Option<Offer>> {
+    let prefix = format!("LongshotLauncher-{}-", release.tag);
+    let standard = if cfg!(windows) {
+        "windows-x64.exe"
     } else {
-        "windows-x64-setup.exe"
+        "linux-x64.AppImage"
     };
-    let name = format!("LongshotLauncher-{}-{ending}", release.tag);
-    let file = release
-        .assets
-        .remove(&name)
-        .with_context(|| format!("The {} release has no {ending} package.", release.tag))?;
+    let (file, portable_zip) =
+        if let Some(file) = release.assets.remove(&format!("{prefix}{standard}")) {
+            (file, false)
+        } else {
+            let old_portable = if cfg!(windows) {
+                current.with_file_name("portable").is_file()
+            } else {
+                beside(current, ".home").is_dir()
+            };
+            if !old_portable && crate::home::portable_at(current) {
+                return Ok(None);
+            }
+            let zipped = cfg!(windows) && old_portable;
+            let legacy = if zipped {
+                "windows-x64-portable.zip"
+            } else if cfg!(windows) {
+                "windows-x64-setup.exe"
+            } else {
+                "x86_64.AppImage"
+            };
+            let file = release
+                .assets
+                .remove(&format!("{prefix}{legacy}"))
+                .with_context(|| format!("The {} release has no {legacy} package.", release.tag))?;
+            (file, zipped)
+        };
     ensure!(
         file.sha256.is_some(),
         "The available launcher is missing a signed checksum."
     );
-    Ok(Offer {
+    Ok(Some(Offer {
         tag: release.tag,
         file,
         portable_zip,
-    })
+    }))
 }
 
 // The inode being replaced cannot guard two concurrent updates. The small lock file stays
@@ -332,10 +374,61 @@ fn apply_to(current: &Path, offer: &Offer, progress: impl FnMut(u64)) -> Result<
     op
 }
 
+/// An installed copy remembers the install choice even if the original download is opened again.
+fn first_launch(
+    current: &Path,
+    destination: &Path,
+    args: &[OsString],
+    installed: bool,
+    installed_newer: bool,
+    install: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    let explicit = args.iter().any(|a| a == "--install");
+    if !explicit
+        && (own_tag() == "dev"
+            || args.iter().any(|a| a == "--play")
+            || crate::home::variable("LONGSHOT_LAUNCHER_HOME").is_some()
+            || crate::home::portable_at(current))
+    {
+        return Ok(false);
+    }
+    let start_existing = installed && (!explicit || installed_newer);
+    if !start_existing {
+        if !explicit {
+            match crate::choose_install(destination)? {
+                Some(true) => {}
+                Some(false) => {
+                    crate::home::enable_portable(current)?;
+                    return Ok(false);
+                }
+                None => return Ok(true),
+            }
+        }
+        install()?;
+    }
+    launcher_command(destination)
+        .args(args.iter().filter(|arg| *arg != "--install"))
+        .spawn()
+        .context("Could not start the installed launcher.")?;
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+mod linux;
+
 pub fn startup(args: &[OsString]) -> Result<bool> {
     if args.len() == 1 && args[0] == "--self-check" {
         println!("LongshotLauncher {}", own_tag());
         return Ok(true);
+    }
+    if externally_managed() {
+        ensure!(
+            !args
+                .iter()
+                .any(|arg| arg == "--install" || arg == "--rollback"),
+            "Your package manager installs and updates this launcher."
+        );
+        return Ok(false);
     }
     let current = current_file();
     if args.len() == 1 && args[0] == "--rollback" {
@@ -367,13 +460,19 @@ pub fn startup(args: &[OsString]) -> Result<bool> {
         {
             return windows::startup(path, args);
         }
+        #[cfg(not(windows))]
+        {
+            return linux::startup(path, args);
+        }
     }
     Ok(false)
 }
 
 /// Only the process holding the instance lock may clear another launcher's staged files.
 pub fn recover_after_lock() -> Result<()> {
-    if let Some(current) = current_file() {
+    if !externally_managed()
+        && let Some(current) = current_file()
+    {
         recover(&current)?;
     }
     Ok(())
@@ -414,8 +513,20 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
             .to_owned();
         let result = list_releases("LongshotLauncher").map(|listed| {
             let notes = launcher_notes(&listed);
-            let checked = settings
-                .and_then(|_| check_listed(own_tag(), &channel, current_file().as_deref(), listed));
+            let checked = settings.and_then(|_| {
+                if externally_managed() {
+                    Ok(CheckResult {
+                        status: "Your package manager updates this launcher.".to_owned(),
+                        tag: notes
+                            .first()
+                            .map(|(tag, _)| tag.clone())
+                            .unwrap_or_default(),
+                        offer: None,
+                    })
+                } else {
+                    check_listed(own_tag(), &channel, current_file().as_deref(), listed)
+                }
+            });
             (notes, checked)
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -528,7 +639,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
             });
         });
     });
-    if automatic && own_tag() != "dev" && current_file().is_some() {
+    if automatic && !externally_managed() && own_tag() != "dev" && current_file().is_some() {
         ui.global::<Updates>().invoke_check();
     }
 }
@@ -536,6 +647,41 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_updates_preserve_the_recognized_data_layout() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let exe = directory.path().join("launcher");
+        fs::write(&exe, b"launcher")?;
+        let modern = if cfg!(windows) {
+            "windows-x64.exe"
+        } else {
+            "linux-x64.AppImage"
+        };
+        let legacy = if cfg!(windows) {
+            "windows-x64-setup.exe"
+        } else {
+            "x86_64.AppImage"
+        };
+        let release = |suffix: &str| releases::Release {
+            tag: "v2.0.0".into(),
+            assets: [(
+                format!("LongshotLauncher-v2.0.0-{suffix}"),
+                Asset {
+                    url: "https://example.invalid/launcher".into(),
+                    size: 1,
+                    sha256: Some("ab".repeat(32)),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        assert!(platform_offer(release(legacy), &exe)?.is_some());
+        crate::home::enable_portable(&exe)?;
+        assert!(platform_offer(release(legacy), &exe)?.is_none());
+        assert!(!platform_offer(release(modern), &exe)?.unwrap().portable_zip);
+        Ok(())
+    }
+
     #[test]
     fn explicit_channel_switch_can_return_to_published_stable() {
         fn listed() -> Vec<releases::ListedRelease> {
@@ -610,7 +756,8 @@ mod tests {
             if portable {
                 fs::write(&marker, b"portable")?;
             }
-            let offered = platform_offer(release()?, &current)?;
+            let offered = platform_offer(release()?, &current)?
+                .context("Expected a compatible stable package")?;
             assert_eq!(offered.portable_zip, portable);
             apply_to(&current, &offered, |_| {})?;
             self_check(&current, &offered.tag, Duration::from_secs(60))?;

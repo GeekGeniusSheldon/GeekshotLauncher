@@ -1,6 +1,6 @@
 //! Per-user setup and removal. Only the installed launcher owns its uninstall entry.
 use super::shortcuts;
-use super::{beside, channel_order, launcher_command, own_tag};
+use super::{beside, own_tag};
 use crate::SetupWindow;
 use anyhow::{Context, Result};
 use slint::ComponentHandle;
@@ -44,9 +44,8 @@ impl Places {
             .open_subkey(ENTRY)
             .ok()
             .and_then(|key| key.get_value("DisplayVersion").ok());
-        if !installing && before.is_none() {
-            return Ok(());
-        }
+        // An interrupted install can leave the program in place before its
+        // shortcuts or uninstall entry exist. Its next start completes registration.
         if installing || before.as_deref() != Some(value) {
             shortcuts::write(&self.link, &self.exe, "", DISPLAY, shortcuts::LAUNCHER_ID)?;
             shortcuts::refresh_game(&self.exe, true)?;
@@ -106,11 +105,7 @@ impl Places {
         } else {
             format!("v{stored}")
         };
-        ["stable", "nightly"].iter().any(|channel| {
-            let installed = channel_order(&tag, channel, 1);
-            let running = channel_order(own_tag(), channel, 1);
-            matches!((installed, running), (Some(a), Some(b)) if a > b)
-        })
+        super::installed_is_newer(&tag)
     }
 
     fn install(&self, source: &Path) -> Result<()> {
@@ -126,7 +121,7 @@ impl Places {
     }
 
     fn uninstall(&self, running: &Path) -> Result<()> {
-        let choice = dialogue(Prompt::Uninstall, &self.exe)?;
+        let choice = dialogue(Prompt::Uninstall)?;
         if !matches!(choice, Choice::Confirm | Choice::ReviewData) {
             return Ok(());
         }
@@ -137,7 +132,7 @@ impl Places {
             let plan = crate::storage::cleanup::plan(&home, false)?;
             let paths = plan.review();
             if !paths.is_empty() {
-                if dialogue(Prompt::Review(&paths), &self.exe)? != Choice::Confirm {
+                if dialogue(Prompt::Review(&paths))? != Choice::Confirm {
                     return Ok(());
                 }
                 plan.execute()?;
@@ -208,17 +203,15 @@ pub(super) fn same_file(a: &Path, b: &Path) -> bool {
 enum Choice {
     Close,
     Confirm,
-    Secondary,
     ReviewData,
 }
 
 enum Prompt<'a> {
-    Install,
     Uninstall,
     Review(&'a str),
 }
 
-fn dialogue(prompt: Prompt<'_>, dest: &Path) -> Result<Choice> {
+fn dialogue(prompt: Prompt<'_>) -> Result<Choice> {
     use slint::winit_030::{EventResult, WinitWindowAccessor};
 
     let window = SetupWindow::new()?;
@@ -232,7 +225,7 @@ fn dialogue(prompt: Prompt<'_>, dest: &Path) -> Result<Choice> {
         }
         EventResult::Propagate
     });
-    window.set_removing(!matches!(prompt, Prompt::Install));
+    window.set_removing(true);
     if let Prompt::Review(paths) = prompt {
         window.set_removal_list(paths.into());
     }
@@ -255,11 +248,6 @@ fn dialogue(prompt: Prompt<'_>, dest: &Path) -> Result<Choice> {
             lang,
             "This removes the launcher, its Start menu shortcut, the Longshot shortcuts it made, and its entry in Apps & features. Your builds (the game folders) and your saves stay where they are.",
         ),
-        Prompt::Install => {
-            let folder = dest.parent().context("Missing installation folder.")?;
-            crate::i18n::lookup(lang, "Install puts it in {0}, with a Start menu shortcut and an entry in Apps & features to uninstall it. It is for you alone: no administrator rights are needed.")
-                .replace("{0}", &crate::home::display(folder))
-        }
     };
     window.set_description(description.into());
     let choice = Rc::new(Cell::new(Choice::Close));
@@ -273,8 +261,8 @@ fn dialogue(prompt: Prompt<'_>, dest: &Path) -> Result<Choice> {
             }
         }
     };
-    window.on_accept(answer(Choice::Confirm));
-    window.on_secondary(answer(Choice::Secondary));
+    window.on_confirmed(answer(Choice::Confirm));
+    window.on_secondary(answer(Choice::Close));
     window.run()?;
     if matches!(prompt, Prompt::Uninstall)
         && choice.get() == Choice::Confirm
@@ -297,43 +285,16 @@ pub(super) fn startup(current: &Path, args: &[OsString]) -> Result<bool> {
         return Ok(true);
     }
     let install = args.iter().any(|s| s == "--install");
-    if !install && (args.iter().any(|s| s == "--play") || own_tag() == "dev") {
-        return Ok(false);
-    }
-    let portable = current.with_file_name("portable");
-    if !install && portable.is_file() {
-        return Ok(false);
-    }
     if same_file(current, &places.exe) {
         places.register(install)?;
         return Ok(false);
     }
-    if !install && env::var_os("LONGSHOT_LAUNCHER_HOME").is_some_and(|s| !s.is_empty()) {
-        return Ok(false);
-    }
-    if places.exe.is_file() && places.newer() {
-        launcher_command(&places.exe)
-            .args(args.iter().filter(|s| *s != "--install"))
-            .spawn()?;
-        return Ok(true);
-    }
-    if !install {
-        match dialogue(Prompt::Install, &places.exe)? {
-            Choice::Confirm => {}
-            Choice::Secondary => {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(portable)?
-                    .sync_all()?;
-                return Ok(false);
-            }
-            _ => return Ok(true),
-        }
-    }
-    places.install(current)?;
-    launcher_command(&places.exe)
-        .args(args.iter().filter(|s| *s != "--install"))
-        .spawn()?;
-    Ok(true)
+    super::first_launch(
+        current,
+        &places.exe,
+        args,
+        places.exe.is_file(),
+        places.newer(),
+        || places.install(current),
+    )
 }

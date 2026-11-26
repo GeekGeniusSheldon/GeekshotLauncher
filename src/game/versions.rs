@@ -345,16 +345,17 @@ pub(super) fn start_for(
     builder.prepare_mod_store()?;
     prepare_profile(&builder)?;
     let exe = version.folder.join(executable());
-    super::sharing::before_play(
-        &builder,
-        &exe,
-        &super::info::folder(&version.folder, &builder.profile),
-    )?;
+    // A busy or unwritable profile must not turn a successful spawn into another Play request.
+    let remember_play = || {
+        if let Err(e) = remember_for(profile, &version, true) {
+            eprintln!("Could not remember the last played version: {e}");
+        }
+    };
     if mode != LaunchMode::PinnedShortcut
         && let Some(opener) = super::steam::route(&builder, &exe)
     {
         crate::diagnostics::event("Game launched through Steam");
-        remember_for(profile, &version, true)?;
+        remember_play();
         return Ok(Session {
             child: opener,
             steam_opener: true,
@@ -362,6 +363,11 @@ pub(super) fn start_for(
             profile: builder.profile,
         });
     }
+    super::sharing::before_play(
+        &builder,
+        &exe,
+        &super::info::launch_folder(&builder, &version.folder)?,
+    )?;
     let enabled = version.modules()?;
     modules::prepare_licenses(&builder, &enabled)?;
     let mut cmd = builder.command(&exe, true)?;
@@ -392,10 +398,7 @@ pub(super) fn start_for(
     cmd.stdin(Stdio::null());
     let child = super::process::spawn_builder(&mut cmd).context("Longshot could not start")?;
     crate::diagnostics::event("Game builder started");
-    // A busy or unwritable profile must not turn a successful spawn into another Play request.
-    if let Err(e) = remember_for(profile, &version, true) {
-        eprintln!("Could not remember the last played version: {e}");
-    }
+    remember_play();
     Ok(Session {
         child,
         steam_opener: false,

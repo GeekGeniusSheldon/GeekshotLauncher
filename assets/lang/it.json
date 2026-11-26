@@ -1,4 +1,6 @@
 {
+  "Install for your account in {0} and open Longshot from your applications menu.": "Installa Longshot per il tuo account in {0} e aprilo dal menu delle applicazioni.",
+  "Keep the launcher here. Its data and cache go in the Longshot folder beside this download. Move them together to keep your portable setup.": "Lascia qui il launcher. I dati e la cache vengono salvati nella cartella Longshot accanto al file scaricato. Spostali insieme per mantenere la configurazione portatile.",
   "{0} checked · {1} with updates": "Versioni controllate: {0} · Con aggiornamenti: {1}",
   "@language": "Italian",
   "Checking that the new launcher starts…": "Verifica dell'avvio del nuovo launcher…",

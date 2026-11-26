@@ -1,8 +1,7 @@
 # Releases and updates
 
 How Longshot and the Longshot Launcher are released on git.magicbean.dev, and how the launcher finds, checks and installs
-them. This document is the same in both repositories, [MagicBeanDev/Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/releases.md)
-and [MagicBeanDev/LongshotLauncher](https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/src/branch/main/docs/releases.md).
+them. Longshot maintains its builder-specific [release guide](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/reference/releases.md).
 How to make a release, step by step, is in each repository's **RELEASING.md**.
 
 Longshot's numbers start at **v3.0.0**; the launcher's are its own and start at **v1.0.0**. Nothing here reads or writes
@@ -26,8 +25,8 @@ Each version is one Forgejo release, made by `.forgejo/workflows/release.yml`:
 
 | Longshot (MagicBeanDev/Longshot) | The launcher (MagicBeanDev/LongshotLauncher) |
 |---|---|
-| `LongshotBuilder-<v>-windows-x64.zip`: the Windows builder (its setup as `LongshotBuilder.exe`, the builder and Longshot's sources in `LongshotBuilder\`, the third-party code's objects in `LongshotBuilder\tools\third_party_objects`, `tools.lock`, `VERSION`, and `recomplauncher.json` at the top) | `LongshotLauncher-<v>-windows-x64-setup.exe`: one self-contained program that installs itself (below); `LongshotLauncher-<v>-windows-x64-portable.zip`: the same program as `LongshotLauncher.exe` with its `portable` file |
-| `Longshot-<v>-x86_64.AppImage`: the Linux builder (the builder, its Python, Longshot's sources, the third-party code's objects in `usr/share/longshot/third_party_objects`, its `tools.lock` and `recomplauncher.json`; the player's build compiles the Vulkan back end); its build tools are not inside | `LongshotLauncher-<v>-x86_64.AppImage` |
+| `LongshotBuilder-<v>-windows-x64.zip`: the Windows builder (its setup as `LongshotBuilder.exe`, the builder and Longshot's sources in `LongshotBuilder\`, the third-party code's objects in `LongshotBuilder\tools\third_party_objects`, `tools.lock`, `VERSION`, and `recomplauncher.json` at the top) | `LongshotLauncher-<v>-windows-x64.exe` |
+| `Longshot-<v>-x86_64.AppImage`: the Linux builder (the builder, its Python, Longshot's sources, the third-party code's objects in `usr/share/longshot/third_party_objects`, its `tools.lock` and `recomplauncher.json`; the player's build compiles the Vulkan back end); its build tools are not inside | `LongshotLauncher-<v>-linux-x64.AppImage` |
 | `tools.lock`: the tools the builders download | |
 | `SHA256SUMS`, `SHA256SUMS.sig` | `SHA256SUMS`, `SHA256SUMS.sig` |
 
@@ -188,21 +187,28 @@ tool llvm-mingw 20261104 windows-x64 5521…40f 191037046 LongshotBuilder/tools/
 
 ### Installing the launcher
 
-There is no installer program: the launcher installs itself (the launcher's README, *Installing*; `Core/Installer.cs`,
-`LauncherLayout.cs`).
+The Rust launcher ships one program per platform. Download `LongshotLauncher-<v>-windows-x64.exe` on Windows or
+`LongshotLauncher-<v>-linux-x64.AppImage` on Linux. On first launch, choose where the program and its data should live.
 
-- **Windows, the setup file.** Its first start asks: **Install** copies it to
-  `%LOCALAPPDATA%\Programs\LongshotLauncher\LongshotLauncher.exe` for the user (no administrator rights), with a Start
-  menu shortcut and an *Apps & features* entry, its data in `%LOCALAPPDATA%\LongshotLauncher`; **Run portable** puts a
-  file named `portable` beside the program and keeps everything in `LongshotLauncher-data` beside it, with no registry
-  or shortcut. `--install` installs without asking; `--uninstall` (what *Apps & features* runs) removes the program, its
-  shortcuts and its entry, and asks before deleting its data (never a build's game folder or the saves).
-- **Windows, the portable zip.** `LongshotLauncher.exe` with the `portable` marker already beside it, so it never asks.
-- **Linux.** The AppImage needs no installing. *Settings > Applications menu > Add to applications menu* writes a
-  `.desktop` entry that starts the AppImage where it is. Portable is the AppImage convention: a folder named
-  `<AppImage>.home` beside it holds its data.
-- **Updates keep the kind.** An installed launcher updates from the release's setup file, a portable one from the
-  portable zip, in place beside its `portable` file; the file keeps its name.
+| Choice | Where files go |
+| --- | --- |
+| Install on Windows | The program goes in `%LOCALAPPDATA%\Programs\LongshotLauncher`, with a Start menu shortcut and an Apps & features entry. |
+| Install on Linux | The AppImage goes in `$XDG_DATA_HOME/longshot`, normally `~/.local/share/longshot/LongshotLauncher.AppImage`. The installer adds an applications menu entry. |
+| Use the download portably | A `Longshot` folder beside the program contains `.portable`, `data/` for profiles, saves, mods and versions, and `cache/` for generated build files. Move the program and this folder together. |
+
+Existing portable installations keep their data location. Windows recognizes the `portable` file beside the executable
+and its `LongshotLauncher-data` folder. Linux recognizes an existing `<AppImage>.home` folder. Package-managed copies
+receive launcher updates through their package manager.
+
+**Compatibility downloads.** Releases also publish the Windows executable under its old `-windows-x64-setup.exe`
+name, a `-windows-x64-portable.zip` containing that same executable, and the AppImage under its old `-x86_64.AppImage`
+name. Older launchers and permanent download links can continue using these assets. Extracting the ZIP into a fresh
+folder opens the same install choice.
+
+**Switching tracks.** Choose Stable or Nightly in Settings → Launcher to check that channel. When a compatible version
+is available, choose **Install and restart**. An installed copy or a legacy portable copy can switch to an older release
+using its original asset name. A new portable copy checks whether the target release understands its data layout. When a
+stable release predates that layout, Settings explains the limitation and directs the player to an installed copy.
 
 `LONGSHOT_LAUNCHER_TRUST=<public key .pem>` trusts one more key, to try a release signed with a test key.
 
@@ -256,7 +262,7 @@ NotRexed/Hookshot).
 right thing:
 
 - **The launcher's releases** start with big download links to that release's own files: *Download for Windows* (the
-  installer), *Download for Linux* (the AppImage), and a small link to the portable zip, all through git-cdn.magicbean.dev
+  launcher), *Download for Linux* (the AppImage), and a small link to the portable zip, all through git-cdn.magicbean.dev
   (the same paths as git.magicbean.dev, from Cloudflare's edge).
 - **Longshot's releases** start with "To play, get the Longshot Launcher": the same big links, to the newest launcher of
   the **same channel** (a nightly to the launcher's nightly, a stable to its stable) through the links
@@ -274,7 +280,7 @@ the newest launcher of each channel, read from LongshotLauncher's release list b
 | `https://longshot.magicbean.dev/download/launcher/<channel>` | the channel's newest release page |
 | `https://longshot.magicbean.dev/download/launcher/<channel>/<os>` | that file of the channel's newest release |
 
-`<channel>` is `stable` or `nightly`; `<os>` is `windows` (the setup), `windows-portable` (the zip) or `linux` (the
+`<channel>` is `stable` or `nightly`; `<os>` is `windows` (the executable), `windows-portable` (the zip) or `linux` (the
 AppImage). A channel with no release yet answers with a page that says so and offers the newest there is. The READMEs'
 download buttons and Longshot's release pages use these links; there are none for Longshot's builder files, which only
 the launcher downloads.

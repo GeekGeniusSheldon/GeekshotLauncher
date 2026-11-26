@@ -127,7 +127,16 @@ fn navigate(ui: &MainWindow, root: &Path, page: Page) {
 
 fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     let Some(instance) = home::acquire(&root)? else {
-        fs::write(root.join("launcher.show"), chrono::Utc::now().to_rfc3339())?;
+        let signal = root.join("launcher.show");
+        if let Some(folder) = folder {
+            // Resolve a relative argument in the caller's working directory.
+            let folder = std::path::absolute(folder)?;
+            home::write_json(&signal, &serde_json::to_value(folder)?)?;
+        } else if let Err(error) = fs::File::create_new(&signal)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(error.into());
+        }
         return Ok(());
     };
     diagnostics::start(&root, false);
@@ -144,7 +153,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
         ui.set_notice(format!("{e:#}").into());
     }
     let choose_profile = ui.global::<Players>().get_profiles().row_count() != 1;
-    let pending_folder = std::cell::RefCell::new(folder);
+    let pending_folder = std::rc::Rc::new(std::cell::RefCell::new(folder));
     if choose_profile {
         ui.set_page(Page::ChoosePlayer);
     } else if let Some(folder) = pending_folder.take()
@@ -161,11 +170,12 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     let poke = root.join("launcher.show");
     let weak = ui.as_weak();
     let nav_root = root.clone();
+    let chooser_folder = pending_folder.clone();
     ui.on_navigate(move |page| {
         if let Some(ui) = weak.upgrade() {
             let leaving_chooser = ui.get_page() == Page::ChoosePlayer && page == Page::Home;
             if leaving_chooser
-                && let Some(folder) = pending_folder.take()
+                && let Some(folder) = chooser_folder.take()
                 && let Err(error) = game::select_folder(&nav_root, &folder)
             {
                 ui.set_notice(format!("{error:#}").into());
@@ -308,6 +318,8 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     });
     let weak = ui.as_weak();
     let notifications = Timer::default();
+    let claimed = root.join("launcher.show.claimed");
+    let signal_root = root.clone();
     notifications.start(TimerMode::Repeated, Duration::from_millis(500), move || {
         if let Some(ui) = weak.upgrade()
             && !ui.global::<Game>().get_busy()
@@ -320,11 +332,28 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 ui.invoke_request_exit();
             }
         }
-        if fs::remove_file(&poke).is_ok()
-            && let Some(ui) = weak.upgrade()
-        {
-            ui.window().set_minimized(false);
-            ui.window().with_winit_window(|w| w.focus_window());
+        if let Some(ui) = weak.upgrade() {
+            // Claim the complete request before reading so a later click stays queued.
+            if fs::rename(&poke, &claimed).is_ok() {
+                if let Ok(bytes) = fs::read(&claimed)
+                    && let Ok(folder) = serde_json::from_slice::<PathBuf>(&bytes)
+                {
+                    pending_folder.replace(Some(folder));
+                }
+                let _ = fs::remove_file(&claimed);
+                ui.window().set_minimized(false);
+                ui.window().with_winit_window(|w| w.focus_window());
+            }
+            if ui.get_page() != Page::ChoosePlayer
+                && !busy(&ui)
+                && !ui.get_modal_open()
+                && let Some(folder) = pending_folder.take()
+            {
+                match game::select_folder(&signal_root, &folder) {
+                    Ok(()) => ui.invoke_navigate(Page::Home),
+                    Err(error) => ui.set_notice(format!("{error:#}").into()),
+                }
+            }
         }
     });
     let _controller = controller::listen(&ui);
@@ -389,6 +418,51 @@ fn review_shortcut_grant(root: &Path, grant: &mods::trust::Grant) -> Result<bool
         .run()
         .context("A graphical session is required to review mod permissions.")?;
     Ok(allowed.get())
+}
+
+/// Closing the first-run chooser leaves the downloaded launcher untouched.
+fn choose_install(dest: &Path) -> Result<Option<bool>> {
+    let window = SetupWindow::new()?;
+    let settings = home::resolve()
+        .and_then(|root| home::settings(&root))
+        .unwrap_or_default();
+    let language = settings["uiLanguage"]
+        .as_str()
+        .and_then(i18n::pick)
+        .unwrap_or_else(i18n::system);
+    let locale = window.global::<Locale>();
+    locale.set_language(language.into());
+    locale.on_lookup(|lang, key| i18n::lookup(&lang, &key).into());
+    let parent = dest.parent().context("Missing installation folder")?;
+    window.set_description(
+        i18n::lookup(
+            language,
+            "Install for your account in {0} and open Longshot from your applications menu.",
+        )
+        .replace("{0}", &home::display(parent))
+        .into(),
+    );
+    let choice = std::rc::Rc::new(std::cell::Cell::new(None));
+    let answer = |install| {
+        let choice = choice.clone();
+        let weak = window.as_weak();
+        move || {
+            choice.set(Some(install));
+            if let Some(window) = weak.upgrade() {
+                let _ = window.hide();
+            }
+        }
+    };
+    let weak = window.as_weak();
+    window.on_cancel(move || {
+        if let Some(window) = weak.upgrade() {
+            let _ = window.hide();
+        }
+    });
+    window.on_confirmed(answer(true));
+    window.on_secondary(answer(false));
+    window.run()?;
+    Ok(choice.get())
 }
 
 fn run() -> Result<()> {

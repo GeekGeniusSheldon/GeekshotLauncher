@@ -810,6 +810,10 @@ printf '{\"v\":1,\"type\":\"done\",\"folder\":\"%s/builds/default\"}\n' \"$PWD\"
 set -eu
 if [ "$1" = mod ] && [ "$8" = installed ]; then
     echo '{"ok":true,"result":{"mods":[]}}'
+elif [ "$1" = info ]; then
+    test "$2" = --profile
+    test -f "$3/profile.json"
+    printf '{"v":1,"type":"info","capabilities":{},"build":{"present":true,"folder":"%s/builds/code-mod"}}\n' "$PWD"
 elif [ "$1" = build ]; then
     printf '%s\n' "$@" >build.args
     test -d "$3"
@@ -877,11 +881,28 @@ fi
         home::patch_settings(root, &json!({"dlssLicense":true}))?;
         assert_eq!(home::read_json(&profile.join("profile.json"))?, state);
         assert!(!version.join("play.args").exists());
+        // A shortcut starts without the GUI capability cache. A reporting opt-out
+        // must reach the profile-specific build that will actually run.
+        let mod_build = version.join("builds/code-mod");
+        fs::create_dir_all(&mod_build)?;
+        fs::write(mod_build.join("longshot_crash.ini"), "send=1\n")?;
+        fs::write(
+            version.join("builds/default/longshot_crash.ini"),
+            "send=1\n",
+        )?;
         let mut child = versions::play(root, Some(&version.join("builds/default")), None, |_| {
             anyhow::bail!("A profile without mods should start directly.")
         })?
         .expect("the fixture requested no approvals");
         assert!(child.wait()?.success());
+        assert_eq!(
+            fs::read_to_string(mod_build.join("longshot_crash.ini"))?,
+            "send=0\n"
+        );
+        assert_eq!(
+            fs::read_to_string(version.join("builds/default/longshot_crash.ini"))?,
+            "send=1\n"
+        );
         let play = fs::read_to_string(version.join("play.args"))?;
         assert!(play.lines().any(|arg| arg == profile.to_str().unwrap()));
         assert!(play.lines().any(|arg| arg == "--no-self-update"));

@@ -137,7 +137,10 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
     let mut previous_work = work_folders(root, &settings);
     previous_work.insert(home::previous_work(root));
     previous_work.extend(stable_work.iter().flatten().cloned());
-    for path in standalone_shader_store().into_iter().chain(
+    let standalone = (!home::is_portable(root))
+        .then(standalone_shader_store)
+        .flatten();
+    for path in standalone.into_iter().chain(
         previous_work
             .iter()
             .map(|p| p.join("longshot-builder/shader-store")),
@@ -404,16 +407,15 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
 }
 
 fn standalone_shader_store() -> Option<PathBuf> {
-    if cfg!(windows) {
-        Some(home::variable("LOCALAPPDATA")?.join("Longshot/shaders"))
+    #[cfg(windows)]
+    let base = home::system_data_folder().ok()?;
+    #[cfg(not(windows))]
+    let base = home::system_cache_folder()?;
+    Some(base.join(if cfg!(windows) {
+        "Longshot/shaders"
     } else {
-        Some(
-            home::variable("XDG_CACHE_HOME")
-                .filter(|p| p.is_absolute())
-                .or_else(|| home::variable("HOME").map(|p| p.join(".cache")))?
-                .join("longshot/shaders"),
-        )
-    }
+        "longshot/shaders"
+    }))
 }
 
 fn field_path(row: &Value, name: &str) -> Option<PathBuf> {
@@ -448,6 +450,14 @@ pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
     #[cfg(not(windows))]
     {
         meta.is_symlink()
+    }
+}
+
+pub(crate) fn linked_location(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(is_link(&meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
     }
 }
 

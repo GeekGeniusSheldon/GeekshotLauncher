@@ -33,6 +33,7 @@ fn current_profile_store_and_save_transfers_preserve_data() -> Result<()> {
         return Ok(());
     };
     let scratch = Path::new(&scratch);
+    switch_after_save_store_error(&scratch.join("recovery"))?;
     stable_save_upgrade(scratch)?;
     let home = scratch.join("launcher");
     let moved_control = scratch.join("moved-launcher");
@@ -478,5 +479,40 @@ fn stable_save_upgrade(scratch: &Path) -> Result<()> {
         b"stable progress"
     );
     assert!(other.join("slot_01/progress.sav").is_file());
+    Ok(())
+}
+
+fn switch_after_save_store_error(home: &Path) -> Result<()> {
+    use slint::platform::{
+        Platform, WindowAdapter,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+    struct TestDisplay;
+    impl Platform for TestDisplay {
+        fn create_window_adapter(
+            &self,
+        ) -> Result<std::rc::Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+    slint::platform::set_platform(Box::new(TestDisplay)).unwrap();
+    initialize(home)?;
+    profiles::new_or_rename(home, "new", "", "Healthy")?;
+    let healthy = profiles::list(home)?
+        .into_iter()
+        .find(|p| p.id != "default")
+        .unwrap();
+    fs::write(
+        home.join("profiles/default/saves/save"),
+        "bad save directory",
+    )?;
+    home::patch_settings(home, &json!({"currentProfile":"default"}))?;
+    let ui = MainWindow::new()?;
+    assert!(bind(&ui, home.to_owned()).is_err());
+    let players = ui.global::<Players>();
+    assert_eq!(players.get_profiles().row_count(), 2);
+    players.invoke_action("switch".into(), healthy.id.clone().into());
+    assert_eq!(players.get_profile_id(), healthy.id);
+    assert_eq!(current_dir(home)?, healthy.dir);
     Ok(())
 }

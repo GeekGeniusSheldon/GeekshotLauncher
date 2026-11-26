@@ -6,7 +6,7 @@
 #                        and none when the commits since the nightly before put nothing on its page (ci:, chore:)
 #   a tag vX.Y.Z         a stable (the stable channel). The launcher's first is v1.0.0
 #
-# 1. version: the version's name; a tag is checked first (Tooling's scripts/release.py check-tag: its form, on main, above every
+# 1. version: the version's name; a tag is checked first (Tooling's scripts/release.py check-tag: its form, on main (a patch on its line's release/vX.Y, from there), above every
 #    release, and as high as the commits since the last stable call for). A refused tag builds nothing.
 # 2. build: LongshotLauncher-<v>-windows-x64-setup.exe (the program, which offers to install itself), LongshotLauncher-<v>-
 #    windows-x64-portable.zip (the same program and its "portable" file) and LongshotLauncher-<v>-x86_64.AppImage
@@ -69,7 +69,15 @@ jobs:
           ref=$(git rev-parse HEAD)
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             tag=${GITHUB_REF#refs/tags/}
-            python3 -I "$RELEASE_PY" check-tag "$tag" --main origin/main
+            # (a stable's patch cut from its line's release branch, release/vX.Y, as v1.3.1 is: checked against that branch;
+            # every other tag against main. Its number still has to be above every release, and as high as its commits call for)
+            line=$(sed -nE 's#^(v[0-9]+\.[0-9]+)\.[0-9]+$#release/\1#p' <<< "$tag")
+            base=origin/main
+            if [[ -n $line ]] && git fetch -q origin "$line" 2>/dev/null && git merge-base --is-ancestor "$ref" "origin/$line"; then
+              base=origin/$line
+              echo "::notice::$tag is on $line: checked against it, not main"
+            fi
+            python3 -I "$RELEASE_PY" check-tag "$tag" --main "$base"
           else
             # (merges in a row build one nightly: the release runs queue one at a time, and a nightly whose commit is still
             # main's waits 5 minutes for more. One whose commit is no longer main's, then or before, skips: the newer one

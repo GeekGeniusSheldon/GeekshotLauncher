@@ -1886,6 +1886,8 @@
   "STONES": "КИРПИЧИ",
   "STORED ON THIS PC": "ХРАНИТСЯ НА ЭТОМ КОМПЬЮТЕРЕ",
   "Save a copy": "Сохранить копию",
+  "Save all logs": "Сохранить все логи",
+  "Attach the zip to a bug report.": "Приложите zip-файл к отчёту об ошибке.",
   "Save a local text report you can review before sharing.": "Сохранить локальный текстовый отчет, который можно просмотреть перед обменом.",
   "Save details": "Сохранить детали",
   "Save local diagnostics": "Сохранить локальные диагностики",

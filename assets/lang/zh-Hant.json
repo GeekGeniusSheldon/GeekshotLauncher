@@ -1743,6 +1743,8 @@
   "STONES": "石頭",
   "STORED ON THIS PC": "儲存在本機電腦",
   "Save a copy": "儲存副本",
+  "Save all logs": "儲存所有記錄檔",
+  "Attach the zip to a bug report.": "將此 zip 檔附加到錯誤回報中。",
   "Save a local text report you can review before sharing.": "儲存一份本地文字報告，您可在分享前檢視。",
   "Save details": "儲存詳細資料",
   "Save local diagnostics": "儲存本機診斷",

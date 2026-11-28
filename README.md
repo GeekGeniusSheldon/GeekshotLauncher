@@ -43,7 +43,7 @@ The launcher downloads the [Longshot builder](https://git.magicbean.dev/MagicBea
 | **Saves** | Choose where to continue, rename or duplicate a slot, or import and export saves. [Profiles and saves](docs/saves.md) |
 | **Versions** | Add a separate installation, check all installations for updates, or change one installation’s optional upscaling modules. Updated modules take effect on its next launch. [Pull request builds](docs/pull-requests.md) |
 | **Mods** | Import a local mod or browse the selected builder’s catalog. Review permissions before building with a new or changed ExeFS patch. Builders with limited mod support can still use extracted RomFS and ExeFS folders. |
-| **Settings** | Choose data and cache locations, add your own DLSS 5 files (Windows), manage launcher updates, review logs, or add local figure dumps. [NFC tags](docs/nfc.md) |
+| **Settings** | Choose data and cache locations, add your own DLSS 5 files (Windows), manage launcher updates, review logs (**Save all logs** puts them in one zip, on this PC, to attach to a bug report), or add local figure dumps. [NFC tags](docs/nfc.md) |
 
 You can navigate the launcher with a mouse, keyboard or controller. Gamepad hints appear along the bottom while you use a controller, including inside dialogs. [Controller navigation](docs/controller.md)
 

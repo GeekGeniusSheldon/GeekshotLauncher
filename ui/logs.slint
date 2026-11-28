@@ -17,6 +17,20 @@ export component LogsPage inherits HorizontalLayout {
             font-size: 42px;
         }
 
+        Action {
+            primary: true;
+            label: Locale.t("Save all logs");
+            enabled: Logbook.sessions.length > 0;
+            clicked => { Logbook.save-all(); }
+        }
+
+        Text {
+            text: Locale.t("Attach the zip to a bug report.");
+            color: Ink.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
         Kicker {
             text: Locale.t("LOCAL SESSIONS");
         }

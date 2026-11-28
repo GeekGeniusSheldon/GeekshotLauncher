@@ -12,6 +12,20 @@ const TOTAL: u64 = 512 << 20;
 const FILE: u64 = 64 << 20;
 const ENTRIES: usize = 10_000;
 
+/// A file's modification time as a zip entry stores it: local time, within the years zip can hold.
+pub(crate) fn zip_time(modified: std::time::SystemTime) -> zip::DateTime {
+    let t = chrono::DateTime::<chrono::Local>::from(modified);
+    zip::DateTime::from_date_and_time(
+        t.year().clamp(1980, 2107) as u16,
+        t.month() as u8,
+        t.day() as u8,
+        t.hour() as u8,
+        t.minute() as u8,
+        t.second() as u8,
+    )
+    .unwrap_or_default()
+}
+
 fn junk(name: &str) -> bool {
     name.split('/')
         .any(|p| matches!(p, "__MACOSX" | ".DS_Store" | "Thumbs.db" | "desktop.ini"))
@@ -67,18 +81,8 @@ pub fn export(root: &Path, out: &Path) -> Result<()> {
             "A save file name cannot be stored in a portable zip."
         );
         let meta = fs::symlink_metadata(&path)?;
-        let t = chrono::DateTime::<chrono::Local>::from(meta.modified()?);
-        let time = zip::DateTime::from_date_and_time(
-            t.year().clamp(1980, 2107) as u16,
-            t.month() as u8,
-            t.day() as u8,
-            t.hour() as u8,
-            t.minute() as u8,
-            t.second() as u8,
-        )
-        .unwrap_or_default();
         let opt = SimpleFileOptions::default()
-            .last_modified_time(time)
+            .last_modified_time(zip_time(meta.modified()?))
             .compression_method(zip::CompressionMethod::Deflated);
         if disk::is_dir(&path) {
             zip.add_directory(name, opt)?;

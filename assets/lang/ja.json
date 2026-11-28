@@ -1745,6 +1745,8 @@
   "STONES": "ストーン",
   "STORED ON THIS PC": "このPCに保存されています",
   "Save a copy": "コピーを保存",
+  "Save all logs": "すべてのログを保存",
+  "Attach the zip to a bug report.": "zip ファイルをバグ報告に添付してください。",
   "Save a local text report you can review before sharing.": "共有前に確認できるローカルテキストレポートを保存します。",
   "Save details": "詳細を保存",
   "Save local diagnostics": "ローカル診断を保存",

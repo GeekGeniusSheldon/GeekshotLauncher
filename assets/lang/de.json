@@ -1792,6 +1792,8 @@
   "STONES": "STEINE",
   "STORED ON THIS PC": "GESPEICHERT AUF DIESEM PC",
   "Save a copy": "Kopie speichern",
+  "Save all logs": "Alle Protokolle speichern",
+  "Attach the zip to a bug report.": "Hängen Sie die ZIP-Datei an einen Fehlerbericht an.",
   "Save a local text report you can review before sharing.": "Speichern Sie einen lokalen Textbericht, den Sie vor dem Teilen überprüfen können.",
   "Save details": "Details speichern",
   "Save local diagnostics": "Lokale Diagnose speichern",

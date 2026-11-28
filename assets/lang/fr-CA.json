@@ -4,6 +4,7 @@
   "@language": "French (Canada)",
   "@note": "Only what differs from fr.json: Québec and Microsoft Canadian French terms (bogue, nuanceur, téléverser).",
   "Copy for a bug report": "Copier pour un rapport de bogue",
+  "Attach the zip to a bug report.": "Joignez le fichier zip à un rapport de bogue.",
   "Prepare shaders": "Préparer les nuanceurs",
   "{0} on this PC, shaders included": "{0} sur ce PC, nuanceurs compris",
   "Mesh shaders available": "Nuanceurs de maillage disponibles",

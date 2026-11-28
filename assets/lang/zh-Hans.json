@@ -1745,6 +1745,8 @@
   "STONES": "石头",
   "STORED ON THIS PC": "存储在此电脑上",
   "Save a copy": "保存副本",
+  "Save all logs": "保存所有日志",
+  "Attach the zip to a bug report.": "将该 zip 文件附加到错误报告中。",
   "Save a local text report you can review before sharing.": "保存本地文本报告，以便在共享前查看。",
   "Save details": "保存详情",
   "Save local diagnostics": "保存本地诊断",

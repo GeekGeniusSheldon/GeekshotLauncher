@@ -1839,6 +1839,8 @@
   "STONES": "PIÈCES",
   "STORED ON THIS PC": "STOCKÉ SUR CETTE MACHINE",
   "Save a copy": "Enregistrer une copie",
+  "Save all logs": "Enregistrer les journaux",
+  "Attach the zip to a bug report.": "Joignez le fichier zip à un rapport de bug.",
   "Save a local text report you can review before sharing.": "Enregistrer un rapport texte local que vous pouvez examiner avant de partager.",
   "Save details": "Enregistrer les détails",
   "Save local diagnostics": "Enregistrer les diagnostics locaux",

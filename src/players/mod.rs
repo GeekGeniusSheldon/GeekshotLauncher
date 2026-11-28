@@ -1,4 +1,5 @@
 mod archive;
+pub(crate) use archive::zip_time;
 mod caption;
 mod dialogs;
 mod disk;

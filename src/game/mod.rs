@@ -122,6 +122,13 @@ pub fn selected_build(home: &Path) -> Result<std::path::PathBuf> {
     Ok(output)
 }
 
+/// The selected version's tag, for a log bundle's index: no folder name or path.
+pub(crate) fn selected_tag(home: &Path) -> Option<String> {
+    versions::selected(home, None)
+        .ok()
+        .map(|version| version.tag)
+}
+
 pub fn mod_command(home: &Path) -> Result<std::process::Command> {
     let version = versions::selected(home, None)?;
     let ctx = process::Context::load(home)?;

@@ -1839,6 +1839,8 @@
   "STONES": "PIEDRAS",
   "STORED ON THIS PC": "GUARDADO EN ESTE PC",
   "Save a copy": "Guardar una copia",
+  "Save all logs": "Guardar los registros",
+  "Attach the zip to a bug report.": "Adjunte el archivo zip a un informe de errores.",
   "Save a local text report you can review before sharing.": "Guardar un informe de texto local que puede revisar antes de compartir.",
   "Save details": "Guardar detalles",
   "Save local diagnostics": "Guardar diagnósticos locales",

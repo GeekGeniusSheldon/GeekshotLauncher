@@ -12,6 +12,7 @@ export global Logbook {
     callback select(int);
     callback reload();
     callback save();
+    callback save-all();
     callback raw() -> string;
     callback folder();
     pure callback filter([LogEntry], string, string) -> [LogEntry];

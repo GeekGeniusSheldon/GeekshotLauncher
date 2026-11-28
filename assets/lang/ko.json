@@ -1743,6 +1743,8 @@
   "STONES": "돌",
   "STORED ON THIS PC": "이 PC에 저장됨",
   "Save a copy": "사본 저장",
+  "Save all logs": "모든 로그 저장",
+  "Attach the zip to a bug report.": "zip 파일을 버그 신고에 첨부하세요.",
   "Save a local text report you can review before sharing.": "공유하기 전에 검토할 수 있는 로컬 텍스트 보고서 저장",
   "Save details": "세부 정보 저장",
   "Save local diagnostics": "로컬 진단 저장",

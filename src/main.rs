@@ -27,6 +27,7 @@ mod logbook;
 mod mods;
 mod players;
 mod preferences;
+mod renderer;
 mod shell;
 mod storage;
 mod update;
@@ -171,7 +172,18 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     };
     diagnostics::start(&root, false);
     folders::resume_move(&root)?;
-    let ui = MainWindow::new()?;
+    renderer::choose();
+    let ui = match MainWindow::new() {
+        Ok(ui) => ui,
+        Err(error) if renderer::can_retry() => {
+            // The OpenGL window could not be made: the CPU renderer may. The lock goes first, the new process takes it.
+            let _ = error;
+            drop(instance);
+            return renderer::restart_in_software();
+        }
+        Err(error) => return Err(error.into()),
+    };
+    renderer::log_choice();
     slint::set_xdg_app_id("longshot-launcher")?;
     notice(&ui, update::recover_after_lock());
     notice(

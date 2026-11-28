@@ -78,7 +78,7 @@ The launcher is written in Rust with a Slint desktop interface. Install Rust and
 cargo run --locked
 ```
 
-Slint uses FemtoVG with OpenGL by default. Set `SLINT_BACKEND=winit-software` to use the CPU renderer, or `SLINT_DEBUG_PERFORMANCE=refresh_lazy,overlay` to display frame timing during interaction. Set `LONGSHOT_LAUNCHER_HOME` to use a separate launcher home for testing.
+Slint uses FemtoVG with OpenGL by default. If its window cannot be created, the launcher starts again once with the CPU renderer. A window that opens and shows nothing is not detected: start the launcher with `--software-renderer` (add it to the shortcut's target on Windows) or set `SLINT_BACKEND=winit-software` to use the CPU renderer, and look for the `Window:` line in `logs/launcher.log`, which says which renderer drew it. Set `SLINT_DEBUG_PERFORMANCE=refresh_lazy,overlay` to display frame timing during interaction. Set `LONGSHOT_LAUNCHER_HOME` to use a separate launcher home for testing.
 
 The executable also accepts `--self-check` to verify startup without opening a window, `--play` to start the selected build, and `--launch <folder>` to open the launcher with that installation selected.
 

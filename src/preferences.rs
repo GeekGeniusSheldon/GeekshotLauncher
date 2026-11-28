@@ -170,6 +170,7 @@ pub fn refresh(ui: &MainWindow, root: &Path) -> Result<()> {
         p.set_desktop_shortcut(crate::update::has_game_shortcut(true));
         p.set_start_shortcut(crate::update::has_game_shortcut(false));
     }
+    p.set_steam_tile(crate::game::launcher_tile_present());
     p.set_linux(cfg!(target_os = "linux"));
     p.set_keep_build_files(data["keepBuildFiles"].as_bool().unwrap_or(true));
     let menu = crate::desktop::Menu::locate();
@@ -301,6 +302,22 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
             }
         });
     }
+    let weak = ui.as_weak();
+    let path = root.to_owned();
+    p.on_steam_tile_toggled(move |enabled| {
+        if let Some(ui) = weak.upgrade() {
+            let status = match crate::game::set_launcher_tile(enabled) {
+                Ok(message) => message,
+                Err(error) => format!("{error:#}"),
+            };
+            let refreshed = refresh(&ui, &path);
+            let p = ui.global::<Preferences>();
+            p.set_status(status.into());
+            if let Err(error) = refreshed {
+                p.set_status(format!("{error:#}").into());
+            }
+        }
+    });
     let weak = ui.as_weak();
     p.on_save_diagnostics(move || {
         let Some(ui) = weak.upgrade() else { return };

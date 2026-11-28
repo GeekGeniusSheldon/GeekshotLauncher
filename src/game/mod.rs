@@ -14,7 +14,7 @@ pub(crate) use requirements::disk as available_bytes;
 mod process;
 mod recovery;
 pub(crate) use recovery::reconnect as reconnect_library;
-pub(crate) use steam::migrate_shortcuts;
+pub(crate) use steam::{launcher_tile_present, migrate_shortcuts, set_launcher_tile};
 pub(crate) mod registry;
 mod releases;
 mod report;
@@ -203,7 +203,12 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
             .iter()
             .map(|version| {
                 let update = catalog.as_ref().and_then(|c| c.update_for(&version.tag));
-                let status = if update.is_some() {
+                // A builder already found to speak another protocol plays only once updated.
+                let old = builder_cli::known_protocol(&version.folder.join(process::executable()))
+                    .is_some_and(|protocol| protocol != Some(builder_cli::PROTOCOL));
+                let status = if old {
+                    "Needs an update"
+                } else if update.is_some() {
                     "Update available"
                 } else if catalog.is_some() {
                     "Up to date"

@@ -362,9 +362,11 @@ pub(super) fn check(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
                 g.set_check_fraction(-1.);
             });
             progress("Checking your game files…", None);
-            let mut cmd = ctx.command(&exe, false)?;
-            cmd.args(["check", "--game"]).arg(&source);
-            ctx.configure(&mut cmd)?;
+            let cmd = super::builder_cli::invoke(
+                &ctx,
+                &exe,
+                super::builder_cli::Invoke::Check { game: &source },
+            )?;
             let check = run(cmd, "check", cancel, progress)?.require("Checking game files")?;
             ensure!(
                 check["ok"] == true,
@@ -636,7 +638,6 @@ fn build_and_register(
         let _ = std::fs::remove_file(destination.join(versions::INSTALLING));
     }
     let selected = versions::selected(&p.ctx.home, Some(&folder))?;
-    let managed = selected.configure_managed_play(&p.ctx.home)?;
     let instance_id = if selected.id.is_empty() {
         &p.tag
     } else {
@@ -645,9 +646,6 @@ fn build_and_register(
     players::patch_profile(&p.ctx.profile, |o| {
         o.insert("version".into(), json!(instance_id));
         o.insert("game".into(), json!(p.game));
-        if !managed {
-            o.insert("upscalers".into(), json!(upscalers));
-        }
     })?;
     let mut patch = json!({"dlss": options.dlss, "fsr": options.fsr, "xess": options.xess, "language": options.language});
     for (key, value) in super::source::fields(&p.game)? {
@@ -762,16 +760,16 @@ fn run_builder(
     record: &mut dyn FnMut(&str, &str),
 ) -> Result<PathBuf> {
     let available = thread::available_parallelism().map_or(1, usize::from) as u32;
-    let cmd = super::builder_cli::build(
+    let cmd = super::builder_cli::invoke(
         &p.ctx,
         &p.exe,
-        &super::builder_cli::Build {
+        super::builder_cli::Invoke::Build(super::builder_cli::Build {
             game: &p.game,
             language: &options.language,
             upscalers: &options.upscalers(),
             prepare_shaders: options.shaders,
             jobs: super::forecast::workers(settings["buildWorkers"].as_u64(), available),
-        },
+        }),
     )?;
     #[cfg(windows)]
     if options.shaders && super::nvidia::windows::adjust().unwrap_or(false) {
@@ -966,12 +964,12 @@ fi
             &exe,
             r#"#!/bin/sh
 set -eu
-if [ "$1" = mod ] && [ "$8" = installed ]; then
+if [ "$1" = mod ] && [ "$6" = installed ]; then
     echo '{"ok":true,"result":{"mods":[]}}'
 elif [ "$1" = info ]; then
     test "$2" = --profile
     test -f "$3/profile.json"
-    printf '{"v":1,"type":"info","capabilities":{},"build":{"present":true,"folder":"%s/builds/code-mod"}}\n' "$PWD"
+    printf '{"v":1,"type":"info","protocol":2,"capabilities":{},"build":{"present":true,"up_to_date":true,"folder":"%s/builds/code-mod"}}\n' "$PWD"
 elif [ "$1" = build ]; then
     printf '%s\n' "$@" >build.args
     test -d "$3"
@@ -1033,7 +1031,9 @@ fi
             args.windows(2)
                 .any(|w| w == ["--game", game.to_str().unwrap()])
         );
-        assert!(args.contains(&"--no-prepare-shaders"));
+        assert!(args.windows(2).any(|w| w == ["--prepare-shaders", "off"]));
+        assert!(args.windows(2).any(|w| w == ["--output", "json"]));
+        assert!(!args.contains(&"--cache") && !args.contains(&"--builder-exe"));
         assert!(!args.contains(&"--accept-licenses"));
         assert!(!args.contains(&"--send-build-statistics"));
         let catalog = versions::installed(root)?;
@@ -1070,10 +1070,18 @@ fi
         );
         let play = fs::read_to_string(version.join("play.args"))?;
         assert!(play.lines().any(|arg| arg == profile.to_str().unwrap()));
-        assert!(play.lines().any(|arg| arg == "--no-self-update"));
-        assert!(play.contains("--upscaler\ndlss\n"));
+        assert_eq!(play.lines().next(), Some("play"));
+        // A shortcut lets the builder show its own windows.
+        assert!(play.contains("--output\nuser\n"));
+        assert!(
+            !play
+                .lines()
+                .any(|arg| arg == "--no-self-update" || arg == "--upscaler")
+        );
         assert!(!play.contains("--accept-licenses"));
         let receipt = home::read_json(&profile.join("profile.json"))?;
+        // Play takes the version's upscalers from the profile.
+        assert_eq!(receipt["upscalers"], json!(["dlss"]));
         assert_eq!(
             receipt["licenses"]["nvidia"],
             "9981c6350dc58c0ce21f024fd65e31e851c31689"
@@ -1082,7 +1090,10 @@ fi
         let pinned = versions::play(root, Some(&version), Some(&profile), |_| Ok(false))?
             .expect("Steam entry with no mod approvals");
         crate::game::wait_shortcut(pinned)?;
-        assert!(fs::read_to_string(version.join("play.args"))?.contains("--upscaler\nnone\n"));
+        assert_eq!(
+            home::read_json(&profile.join("profile.json"))?["upscalers"],
+            json!([])
+        );
         assert!(fs::read_to_string(version.join("play.fsr"))?.is_empty());
         fs::write(
             version.join("amd_fidelityfx_upscaler_vk.so"),
@@ -1092,7 +1103,10 @@ fi
         let pinned = versions::play(root, Some(&version), Some(&profile), |_| Ok(false))?
             .expect("Steam entry with no mod approvals");
         crate::game::wait_shortcut(pinned)?;
-        assert!(fs::read_to_string(version.join("play.args"))?.contains("--upscaler\nfsr4\n"));
+        assert_eq!(
+            home::read_json(&profile.join("profile.json"))?["upscalers"],
+            json!(["fsr4"])
+        );
         assert_eq!(
             fs::read_to_string(version.join("play.fsr"))?,
             version.to_string_lossy()

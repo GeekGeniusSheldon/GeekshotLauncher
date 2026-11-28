@@ -118,11 +118,8 @@ pub(super) fn before_play(ctx: &Context, exe: &Path, folder: &Path) -> Result<()
     {
         return Ok(());
     }
-    let mut cmd = ctx.command(exe, false)?;
-    cmd.arg("perf-report")
-        .arg(folder)
-        .args(["--send", "--output", "json", "--cache"])
-        .arg(&ctx.cache);
+    let mut cmd =
+        super::builder_cli::invoke(ctx, exe, super::builder_cli::Invoke::PerfReport { folder })?;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

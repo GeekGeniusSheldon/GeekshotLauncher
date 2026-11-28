@@ -107,13 +107,14 @@ fn extract(
         .prefix(".export-romfs-")
         .tempdir_in(&out)?;
     let mut attempt = |exe: &Path| -> Result<process::Answer> {
-        let mut cmd = ctx.command(exe, false)?;
-        cmd.arg("extract-romfs")
-            .arg("--game")
-            .arg(source)
-            .arg("--out")
-            .arg(stage.path())
-            .args(["--output", "json"]);
+        let cmd = super::builder_cli::invoke(
+            ctx,
+            exe,
+            super::builder_cli::Invoke::ExtractRomfs {
+                game: source,
+                out: stage.path(),
+            },
+        )?;
         process::run_with_stages(
             cmd,
             "done",
@@ -157,30 +158,14 @@ fn extract(
     Ok(())
 }
 
-// An older builder under the installed game's filename treats an unknown
-// command as a game launch. Probe a command it already understands first.
+// Every builder of protocol 2 extracts RomFS; an older one is never called with its flags.
 fn supports_extraction(
     ctx: &process::Context,
     exe: &Path,
     cancel: &process::Cancel,
 ) -> Result<bool> {
-    let mut cmd = ctx.command(exe, false)?;
-    cmd.arg("--help");
-    let mut supported = false;
-    let answer = process::run_with_stages(
-        cmd,
-        "",
-        cancel,
-        &mut |_, _| {},
-        &mut |_| {},
-        &mut |stream, line| {
-            supported |= stream == "stdout"
-                && line
-                    .trim_start()
-                    .starts_with("longshot-builder extract-romfs ");
-        },
-    )?;
-    Ok(answer.status.success() && supported)
+    cancel.check()?;
+    Ok(super::builder_cli::speaks(ctx, exe))
 }
 
 #[cfg(all(test, unix))]

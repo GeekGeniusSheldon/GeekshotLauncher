@@ -394,6 +394,11 @@ export component SettingsPage inherits HorizontalLayout {
                                         clicked => { Preferences.menu(true); }
                                     }
                                 }
+                                CheckBox {
+                                    text: Locale.t("Add Longshot Launcher to Steam");
+                                    checked: Preferences.steam-tile;
+                                    toggled => { Preferences.steam-tile-toggled(self.checked); }
+                                }
                                 if !Preferences.linux: CheckBox {
                                     text: Locale.t("Desktop shortcut");
                                     checked: Preferences.desktop-shortcut;

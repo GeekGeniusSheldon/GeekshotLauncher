@@ -1,5 +1,6 @@
 mod library;
-use super::process::{Cancel, Context, executable, run};
+mod vdf;
+use super::process::{Cancel, Context, executable};
 use crate::home;
 use anyhow::{Context as _, Result, ensure};
 use std::{
@@ -71,6 +72,8 @@ pub(super) fn shortcut(
     write_shortcut(ctx, version, &title, remove, cancel, notify)
 }
 
+/// The tile `title` of this version and profile written (or `remove`d) by the launcher itself: it starts the
+/// launcher, which plays through the builder (no builder command writes Steam's library).
 fn write_shortcut(
     ctx: &Context,
     version: &Path,
@@ -80,43 +83,37 @@ fn write_shortcut(
     notify: &mut dyn FnMut(&str, Option<f32>),
 ) -> Result<String> {
     let _guard = LIBRARY_WRITE.lock().unwrap_or_else(|err| err.into_inner());
-    let mut cmd = ctx.command(&version.join(executable()), false)?;
-    cmd.arg("steam-shortcut").arg("--profile").arg(&ctx.profile);
-    cmd.arg("--name").arg(title);
-    if remove {
-        cmd.arg("--remove");
-    }
-    cmd.args(["--output", "json"]);
-    let result = run(cmd, "steam_shortcut", cancel, notify)?.require("Updating Steam")?;
-    let action = result["action"].as_str().unwrap_or_default();
-    if matches!(action, "added" | "updated" | "unchanged") {
-        let id = u32::try_from(
-            result["app_id"]
-                .as_u64()
-                .context("Steam shortcut has no app ID.")?,
-        )?;
-        let path = Path::new(
-            result["library"]
-                .as_str()
-                .context("Steam shortcut has no library path.")?,
-        );
-        ensure!(
-            library::library().and_then(|p| p.canonicalize().ok()) == Some(path.canonicalize()?),
-            "The signed-in Steam account changed."
-        );
-        library::use_instance_executable(
-            path,
-            title,
-            id,
-            &version.join(executable()),
-            &ctx.profile,
-            &ctx.home,
-        )?;
-        artwork(path, id)?;
-    }
+    cancel.check()?;
+    notify("Updating Steam…", None);
+    let path = library::library().context("Sign in to Steam before managing its shortcuts.")?;
+    let builder = version.join(executable());
+    let existing = library::Shortcuts::open(&path)
+        .context("Could not read Steam’s shortcuts. Its library was left untouched.")?
+        .owned_in(&ctx.home, &builder, &ctx.profile, title)
+        .into_iter()
+        .find(|(name, _)| name == title);
+    let action = match (remove, existing) {
+        (true, None) => "absent",
+        (true, Some((_, id))) => {
+            library::remove_tile(&path, title, id)?;
+            "removed"
+        }
+        (false, Some((_, id))) => {
+            let changed =
+                library::use_launcher(&path, title, id, &builder, &ctx.profile, &ctx.home)?;
+            artwork(&path, id)?;
+            if changed { "updated" } else { "unchanged" }
+        }
+        (false, None) => {
+            let (exe, options) = library::launcher_command(&builder, &ctx.profile, &ctx.home)?;
+            let id = library::add_tile(&path, title, &exe, &options)?;
+            artwork(&path, id)?;
+            "added"
+        }
+    };
     Ok(format!(
         "Steam shortcut {action}.{}",
-        if result["steam_running"] == true {
+        if !matches!(action, "absent" | "unchanged") && steam_running() {
             " Restart Steam to see the change."
         } else {
             ""
@@ -124,7 +121,73 @@ fn write_shortcut(
     ))
 }
 
-/// Upgrade the signed-in user's previously registered shortcuts in place. Unknown targets stay intact.
+/// The one tile that opens the launcher itself (Settings' "Add Longshot Launcher to Steam"): no `--play`.
+const LAUNCHER_TILE: &str = "Longshot Launcher";
+
+/// Whether the signed-in Steam account has the launcher's own tile.
+pub(crate) fn launcher_tile_present() -> bool {
+    library::library()
+        .and_then(|path| library::Shortcuts::open(&path))
+        .and_then(|shortcuts| shortcuts.claimed(LAUNCHER_TILE))
+        .is_some()
+}
+
+/// The launcher's own tile added (with its artwork) or removed: what to tell the player.
+pub(crate) fn set_launcher_tile(enabled: bool) -> Result<String> {
+    let _guard = LIBRARY_WRITE.lock().unwrap_or_else(|err| err.into_inner());
+    let path = library::library().context("Sign in to Steam before managing its shortcuts.")?;
+    let shortcuts = library::Shortcuts::open(&path)
+        .context("Could not read Steam’s shortcuts. Its library was left untouched.")?;
+    let exe = library::argument(&super::process::launcher_executable()?)?;
+    let existing = shortcuts.claimed(LAUNCHER_TILE);
+    let action = match (enabled, existing) {
+        (false, None) => "absent",
+        (false, Some((_, id))) => {
+            library::remove_tile(&path, LAUNCHER_TILE, id)?;
+            "removed"
+        }
+        (true, Some((tile_exe, id))) if tile_exe == exe => {
+            artwork(&path, id)?;
+            "unchanged"
+        }
+        (true, existing) => {
+            // The launcher moved: its tile follows (a new id, as Steam's own dialog would give it).
+            if let Some((_, id)) = existing {
+                library::remove_tile(&path, LAUNCHER_TILE, id)?;
+            }
+            let id = library::add_tile(&path, LAUNCHER_TILE, &exe, "")?;
+            artwork(&path, id)?;
+            "added"
+        }
+    };
+    Ok(format!(
+        "Steam shortcut {action}.{}",
+        if !matches!(action, "absent" | "unchanged") && steam_running() {
+            " Restart Steam to see the change."
+        } else {
+            ""
+        }
+    ))
+}
+
+/// Whether Steam runs now: it holds its library in memory and shows a change at its next start.
+fn steam_running() -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let Ok(mut system) = System::new() else {
+        return false;
+    };
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    system.processes().values().any(|process| {
+        let name = process.name().to_string_lossy().to_ascii_lowercase();
+        matches!(
+            name.as_str(),
+            "steam" | "steam.exe" | "steamwebhelper" | "steamwebhelper.exe"
+        )
+    })
+}
+
+/// Upgrade the signed-in user's previously registered shortcuts in place: each of ours, a builder's tile an earlier
+/// launcher wrote among them, now starts the launcher for its version and profile. Unknown targets stay intact.
 pub(crate) fn migrate_shortcuts(home: &Path) -> Result<()> {
     let Some(path) = library::library().filter(|path| path.is_file()) else {
         return Ok(());

@@ -1,7 +1,7 @@
 //! Most builders can describe the game that would launch for this profile. Showing the window
 //! only requires a disk lookup; the capability probe updates the picker when it finishes.
 use super::{
-    process::{Cancel, Context, executable, run},
+    process::{Context, executable},
     versions::Version,
 };
 use crate::{Game, MainWindow};
@@ -77,25 +77,30 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path, profile: &Path, version: &Versi
 }
 
 fn probe(context: &Context, version: &Path) -> anyhow::Result<(bool, PathBuf)> {
+    let found = describe(context, version)?;
+    Ok((found.present, found.folder))
+}
+
+/// What `info` says of a version's game folder for a profile.
+pub(super) struct Described {
+    pub present: bool,
+    /// Play's fast check finds it current: play starts the game with no build and no shader preparation.
+    pub up_to_date: bool,
+    pub folder: PathBuf,
+}
+
+/// `info --profile` of the version's builder, refused for a builder of another protocol
+/// (builder_cli::OldBuilder).
+pub(super) fn describe(context: &Context, version: &Path) -> anyhow::Result<Described> {
     use anyhow::Context as _;
-    let mut cmd = context.command(&version.join(executable()), false)?;
-    cmd.arg("info")
-        .arg("--profile")
-        .arg(&context.profile)
-        .args(["--output", "json"]);
-    let cancel = Cancel::default();
-    let runner = cancel.clone();
-    let (done, watch) = std::sync::mpsc::channel::<()>();
-    thread::spawn(move || {
-        if watch.recv_timeout(Duration::from_secs(4))
-            == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        {
-            runner.request();
+    let exe = version.join(executable());
+    let info = super::builder_cli::info(context, &exe, Duration::from_secs(4))?;
+    if super::builder_cli::info_protocol(&info) != Some(super::builder_cli::PROTOCOL) {
+        return Err(super::builder_cli::OldBuilder {
+            protocol: super::builder_cli::info_protocol(&info),
         }
-    });
-    let answer = run(cmd, "info", &cancel, &mut |_, _| {});
-    let _ = done.send(());
-    let info = answer?.require("Checking the build")?;
+        .into());
+    }
     anyhow::ensure!(
         info["capabilities"].is_object(),
         "No builder capability information."
@@ -116,28 +121,17 @@ fn probe(context: &Context, version: &Path) -> anyhow::Result<(bool, PathBuf)> {
         !super::versions::linked(&builds) && !super::versions::linked(&output),
         "Linked build folder"
     );
-    Ok((info["build"]["present"] == true, output))
+    Ok(Described {
+        present: info["build"]["present"] == true,
+        up_to_date: info["build"]["up_to_date"] == true,
+        folder: output,
+    })
 }
 
 /// Launches from Steam or desktop shortcuts have no window probe. Resolve the
 /// current profile again because enabling a code mod can change its build.
-pub(super) fn launch_folder(context: &Context, version: &Path) -> anyhow::Result<PathBuf> {
-    match probe(context, version) {
-        Ok((_, folder)) => Ok(folder),
-        Err(error) => {
-            // Older builders only had builds/default and did not implement info.
-            let builds = version.join("builds");
-            if builds.is_dir() {
-                for entry in std::fs::read_dir(&builds)? {
-                    let entry = entry?;
-                    if entry.file_name() != "default" && entry.path().is_dir() {
-                        return Err(error.context("Could not identify this profile's build before applying sharing settings"));
-                    }
-                }
-            }
-            Ok(builds.join("default"))
-        }
-    }
+pub(super) fn launch_folder(context: &Context, version: &Path) -> anyhow::Result<Described> {
+    describe(context, version)
 }
 
 /// The builder resolves code-mod profiles into their own build directory.

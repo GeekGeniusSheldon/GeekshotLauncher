@@ -1,4 +1,7 @@
-//! Identify the active Steam account and its shortcut using the builder's KeyValues ID and relocation note.
+//! Identify the active Steam account and its shortcuts using the KeyValues ID and the relocation note, and write
+//! them. Every tile the launcher writes starts the launcher (`--play <version> --profile <dir>`), never a builder:
+//! a tile an earlier launcher pointed at a builder is moved to the launcher, keeping its id (Steam's art, controller
+//! layout and play time stay with it).
 use crate::home;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -268,6 +271,15 @@ impl Shortcuts {
         })
     }
 
+    /// The tile the note claims as `title`, still starting the Exe the note wrote: its Exe and id.
+    pub fn claimed(&self, title: &str) -> Option<(String, u32)> {
+        let claim = self.claims.iter().find(|c| c.name == title)?;
+        self.tiles
+            .iter()
+            .find(|t| t.app == claim.app && t.exe == claim.exe)
+            .map(|t| (t.exe.clone(), t.app))
+    }
+
     /// The builder relocates by title. A new installation must never borrow a
     /// title Steam already has or the builder still claims for another installation.
     pub fn available_title(&self, base: &str) -> String {
@@ -393,7 +405,7 @@ pub(super) fn prepare_retarget(
 }
 
 // Steam passes launch options through a shell on Linux and a Windows command line on Windows.
-fn argument(path: &Path) -> Result<String> {
+pub(super) fn argument(path: &Path) -> Result<String> {
     let path = path.to_str().context("Steam requires a Unicode path.")?;
     ensure!(
         !path.contains(['\0', '\r', '\n', '\t']),
@@ -416,8 +428,8 @@ fn argument(path: &Path) -> Result<String> {
     Ok(format!("\"{path}\""))
 }
 
-// Match only our direct command with its exact quoted profile. The cache and modules
-// may have changed since the launcher last synchronized this owned Steam entry.
+// Match only an earlier launcher's direct builder command with its exact quoted profile, so it can be moved to the
+// launcher. The cache and modules may have changed since that launcher wrote it.
 fn direct_profile_matches(options: &str, profile: &Path) -> bool {
     if let Some(id) = options.strip_prefix("--profile-id ") {
         return crate::players::valid_id(id) && profile.file_name().is_some_and(|name| name == id);
@@ -441,33 +453,6 @@ fn direct_profile_matches(options: &str, profile: &Path) -> bool {
     options
         .strip_suffix(&format!(" --profile {quoted_profile}"))
         .is_some_and(|cache| cache.starts_with('"') && cache.ends_with('"'))
-}
-
-fn direct_options(home: &Path, builder: &Path, profile: &Path) -> Result<String> {
-    // A folder move publishes the new profile and installation before it updates the
-    // settings that name them. The caller already matched this profile to the tile.
-    let cache = home::work(home, &home::settings(home)?).join("longshot-builder");
-    let folder = builder.parent().context("Missing installation folder")?;
-    let instance = super::super::versions::selected(home, Some(folder))?;
-    if instance.configure_managed_play(home)? {
-        let id = profile
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|id| crate::players::valid_id(id))
-            .context("Missing launcher profile ID")?;
-        return Ok(format!("play --profile-id {id}"));
-    }
-    let modules = instance.modules()?;
-    let modules = if modules.is_empty() {
-        "none".into()
-    } else {
-        modules.join(",")
-    };
-    Ok(format!(
-        "play --no-self-update --upscaler {modules} --cache {} --profile {}",
-        argument(&cache)?,
-        argument(profile)?
-    ))
 }
 
 fn play_options(builder: &Path, profile: &Path) -> Result<String> {
@@ -517,7 +502,12 @@ pub(super) fn instance_id(home: &Path, builder: &Path) -> Result<Option<String>>
         .filter(|id| super::super::versions::valid_name(id)))
 }
 
-fn launcher_command(builder: &Path, profile: &Path, home: &Path) -> Result<(String, String)> {
+/// The tile's Exe and launch options: the launcher, playing the version of `builder` for `profile`.
+pub(super) fn launcher_command(
+    builder: &Path,
+    profile: &Path,
+    home: &Path,
+) -> Result<(String, String)> {
     let launcher = super::super::process::launcher_executable()?;
     let exe = argument(&launcher)?;
     let options = format!(
@@ -535,17 +525,19 @@ fn launcher_command(builder: &Path, profile: &Path, home: &Path) -> Result<(Stri
     Ok((exe, options))
 }
 
-pub(super) fn use_instance_executable(
+/// Our tile `title` (`id`) of `builder` and `profile` pointed at the launcher: whether it changed.
+pub(super) fn use_launcher(
     path: &Path,
     title: &str,
     id: u32,
     builder: &Path,
     profile: &Path,
     home: &Path,
-) -> Result<()> {
+) -> Result<bool> {
     retarget_executable(path, title, id, builder, builder, profile, home)
 }
 
+/// Our tile of `builder` pointed at the launcher playing `target_builder`'s version: whether it changed.
 pub(super) fn retarget_executable(
     path: &Path,
     title: &str,
@@ -554,9 +546,8 @@ pub(super) fn retarget_executable(
     target_builder: &Path,
     profile: &Path,
     home: &Path,
-) -> Result<()> {
-    let exe = argument(target_builder)?;
-    let options = direct_options(home, target_builder, profile)?;
+) -> Result<bool> {
+    let (exe, options) = launcher_command(target_builder, profile, home)?;
     let path = fs::canonicalize(path)?;
     let before = read(&path, 16 << 20).context("Could not read Steam’s library.")?;
     let entries = Shortcuts::open(&path).context("Could not identify Steam’s shortcuts.")?;
@@ -570,7 +561,7 @@ pub(super) fn retarget_executable(
     let tile = matching.next().context("Steam shortcut disappeared.")?;
     ensure!(matching.next().is_none(), "Steam shortcut ID is ambiguous.");
     if tile.exe == exe && tile.options == options {
-        return Ok(());
+        return Ok(false);
     }
     prepare_retarget(home, &path, title, builder, profile, id)?;
     let mut note = path.as_os_str().to_owned();
@@ -627,6 +618,171 @@ pub(super) fn retarget_executable(
     if let Err(err) = replace_if_unchanged(&path, &before, &patched) {
         replace_if_unchanged(note, records.as_bytes(), prior.as_bytes())?;
         return Err(err);
+    }
+    Ok(true)
+}
+
+/// The relocation note beside the library `path`, and what it holds ("" none yet).
+fn read_note(path: &Path) -> Result<(PathBuf, String)> {
+    let mut note = path.as_os_str().to_owned();
+    note.push(".longshot-builder");
+    let note = PathBuf::from(note);
+    match fs::symlink_metadata(&note) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && !crate::storage::is_link(&meta),
+                "The Steam relocation note must be a regular file."
+            );
+            let text = String::from_utf8(
+                read(&note, 1 << 20).context("Could not read Steam's relocation note.")?,
+            )?;
+            Ok((note, text))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((note, String::new())),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `bytes` written whole at `path` (a new file, or `before` replaced).
+fn publish(path: &Path, before: Option<&[u8]>, bytes: &[u8]) -> Result<()> {
+    match before {
+        Some(before) => replace_if_unchanged(path, before, bytes),
+        None => {
+            let directory = path
+                .parent()
+                .context("Missing Steam configuration folder.")?;
+            let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+            temp.write_all(bytes)?;
+            temp.as_file().sync_all()?;
+            temp.persist_noclobber(path).map_err(|e| e.error)?;
+            Ok(())
+        }
+    }
+}
+
+/// The library as it was before the launcher's first change, kept once beside it.
+fn back_up(path: &Path) {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".bak-longshot");
+    let backup = PathBuf::from(backup);
+    if path.is_file() && !backup.exists() {
+        let _ = fs::copy(path, backup);
+    }
+}
+
+/// A new tile `title` starting `exe` with `options` (as launcher_command makes them) added to the library at `path`,
+/// claimed in the relocation note: its id. `title` must be free (Shortcuts::available_title).
+pub(super) fn add_tile(path: &Path, title: &str, exe: &str, options: &str) -> Result<u32> {
+    use super::vdf::{Map, Value};
+    ensure!(
+        !title.contains(['\t', '\r', '\n']) && !exe.contains(['\t', '\r', '\n']),
+        "The shortcut name or location cannot be recorded in Steam's relocation note."
+    );
+    let path = if path.try_exists()? {
+        fs::canonicalize(path)?
+    } else {
+        path.to_owned()
+    };
+    let before = if path.try_exists()? {
+        Some(read(&path, 16 << 20).context("Could not read Steam's library.")?)
+    } else {
+        None
+    };
+    let mut root = super::vdf::parse(before.as_deref().unwrap_or_default())?;
+    let shortcuts = root.map_mut("shortcuts");
+    ensure!(
+        !shortcuts
+            .0
+            .iter()
+            .any(|(_, v)| matches!(v, Value::Map(t) if t.str("AppName") == title)),
+        "Steam already has a game called {title}."
+    );
+    let id = app_id(exe, title);
+    // The first free key, not the count: two tiles under one key would lose one when read back.
+    let key = (0..)
+        .map(|n: u32| n.to_string())
+        .find(|k| shortcuts.get(k).is_none())
+        .unwrap_or_default();
+    let start_dir = super::super::process::launcher_executable()?
+        .parent()
+        .map(argument)
+        .transpose()?
+        .unwrap_or_default();
+    let s = |v: &str| Value::Str(v.to_owned());
+    shortcuts.0.push((
+        key,
+        Value::Map(Map(vec![
+            ("appid".into(), Value::Int(id as i32)),
+            ("AppName".into(), s(title)),
+            ("Exe".into(), s(exe)),
+            ("StartDir".into(), s(&start_dir)),
+            ("icon".into(), s("")),
+            ("ShortcutPath".into(), s("")),
+            ("LaunchOptions".into(), s(options)),
+            ("IsHidden".into(), Value::Int(0)),
+            ("AllowDesktopConfig".into(), Value::Int(1)),
+            ("AllowOverlay".into(), Value::Int(1)),
+            ("OpenVR".into(), Value::Int(0)),
+            ("Devkit".into(), Value::Int(0)),
+            ("DevkitGameID".into(), s("")),
+            ("DevkitOverrideAppID".into(), Value::Int(0)),
+            ("LastPlayTime".into(), Value::Int(0)),
+            ("FlatpakAppID".into(), s("")),
+            ("sortas".into(), s("")),
+            ("tags".into(), Value::Map(Map::default())),
+        ])),
+    ));
+    let (note, prior) = read_note(&path)?;
+    let mut records: String = prior
+        .lines()
+        .filter(|line| line.split('\t').next() != Some(title))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    records.push_str(&format!("{title}\t{exe}\t{}\t{exe}\n", id as i32));
+    // The note first: a crash between leaves a claim that costs nothing, never a tile no note claims.
+    let prior_bytes = note.exists().then_some(prior.as_bytes());
+    publish(&note, prior_bytes, records.as_bytes())?;
+    back_up(&path);
+    if let Err(error) = publish(&path, before.as_deref(), &super::vdf::dump(&root)) {
+        let _ = match prior_bytes {
+            Some(prior) => replace_if_unchanged(&note, records.as_bytes(), prior),
+            None => fs::remove_file(&note).map_err(Into::into),
+        };
+        return Err(error);
+    }
+    Ok(id)
+}
+
+/// Our tile `title` (`id`) taken out of the library at `path` and its note (its art stays in the grid folder).
+pub(super) fn remove_tile(path: &Path, title: &str, id: u32) -> Result<()> {
+    use super::vdf::Value;
+    let path = fs::canonicalize(path)?;
+    let before = read(&path, 16 << 20).context("Could not read Steam's library.")?;
+    let mut root = super::vdf::parse(&before)?;
+    let shortcuts = root.map_mut("shortcuts");
+    let count = shortcuts.0.len();
+    shortcuts
+        .0
+        .retain(|(_, v)| !matches!(v, Value::Map(t) if t.int("appid") as u32 == id));
+    ensure!(
+        shortcuts.0.len() + 1 == count,
+        "Steam's shortcut changed; try again."
+    );
+    back_up(&path);
+    publish(&path, Some(&before), &super::vdf::dump(&root))?;
+    let (note, prior) = read_note(&path)?;
+    if !prior.is_empty() {
+        let records: String = prior
+            .lines()
+            .filter(|line| {
+                let columns: Vec<_> = line.split('\t').collect();
+                !(columns.len() == 4
+                    && columns[0] == title
+                    && columns[2].parse::<i32>().ok() == Some(id as i32))
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        publish(&note, Some(prior.as_bytes()), records.as_bytes())?;
     }
     Ok(())
 }
@@ -852,26 +1008,17 @@ mod tests {
     }
 
     #[test]
-    fn managed_shortcut_keeps_only_profile_id() -> Result<()> {
-        let home = tempfile::tempdir()?;
-        let instance = home.path().join("versions/1111222233334444");
-        crate::game::fake_version(&instance)?;
-        crate::home::write_json(
-            &instance.join("builds/default/longshot_build.json"),
-            &serde_json::json!({"features":["managed_profile_id"],"upscalers":["dlss"]}),
-        )?;
-        let profile = home.path().join("profiles/default");
-        let builder = instance.join(crate::game::process::executable());
-        let options = direct_options(home.path(), &builder, &profile)?;
-        assert_eq!(options, "play --profile-id default");
-        assert!(direct_profile_matches("--profile-id default", &profile));
+    fn an_earlier_launchers_builder_tiles_are_still_recognised() {
+        let profile = Path::new("/data/profiles/default");
+        assert!(direct_profile_matches("--profile-id default", profile));
         assert!(!direct_profile_matches(
             "--profile-id default",
-            &home.path().join("profiles/p-12345678")
+            Path::new("/data/profiles/p-12345678")
         ));
-        let settings = crate::home::read_json(&instance.join("launcher-instance.json"))?;
-        assert_eq!(settings["upscalers"], serde_json::json!(["dlss"]));
-        Ok(())
+        assert!(direct_profile_matches(
+            "--no-self-update --upscaler dlss --cache \"/c\" --profile \"/data/profiles/default\"",
+            profile
+        ));
     }
 
     #[test]
@@ -895,15 +1042,19 @@ mod tests {
             &path,
             shortcuts(&[("Longshot", &game, id, &opts), external]),
         )?;
-        use_instance_executable(&path, "Longshot", id, &builder, &profile, root.path())?;
-        let launch = direct_options(root.path(), &builder, &profile)?;
-        let moving_profile = root.path().join("new-library/profiles/default");
-        assert!(
-            direct_options(root.path(), &builder, &moving_profile)?
-                .ends_with(&argument(&moving_profile)?)
-        );
-        assert!(launch.starts_with("play --no-self-update --upscaler dlss --cache "));
-        let expected = shortcuts(&[("Longshot", &game, id, &launch), external]);
+        assert!(use_launcher(
+            &path,
+            "Longshot",
+            id,
+            &builder,
+            &profile,
+            root.path()
+        )?);
+        // The builder's tile now starts the launcher, its id kept.
+        let (launcher, launch) = launcher_command(&builder, &profile, root.path())?;
+        assert!(launch.starts_with("--play "));
+        assert!(launch.contains(&format!("--profile {}", argument(&profile)?)));
+        let expected = shortcuts(&[("Longshot", &launcher, id, &launch), external]);
         assert_eq!(fs::read(&path)?, expected);
         assert_eq!(
             installed_id(&path, "Longshot", &builder, &profile),
@@ -918,11 +1069,16 @@ mod tests {
             ),
             None
         );
-        use_instance_executable(&path, "Longshot", id, &builder, &profile, root.path())?;
+        assert!(!use_launcher(
+            &path,
+            "Longshot",
+            id,
+            &builder,
+            &profile,
+            root.path()
+        )?);
         assert_eq!(fs::read(&path)?, expected);
-        assert!(
-            use_instance_executable(&path, "Other", 42, &builder, &profile, root.path()).is_err()
-        );
+        assert!(use_launcher(&path, "Other", 42, &builder, &profile, root.path()).is_err());
         assert_eq!(fs::read(&path)?, expected);
         Ok(())
     }
@@ -947,13 +1103,16 @@ mod tests {
             &vdf,
             shortcut(&game, app, &format!("--profile {}", argument(&profile)?)),
         )?;
-        use_instance_executable(&vdf, "Longshot", app, &builder, &profile, root)?;
+        use_launcher(&vdf, "Longshot", app, &builder, &profile, root)?;
         let original = fs::read(&vdf)?;
         fs::write(&builder, b"replacement")?;
         let shortcuts = Shortcuts::open(&vdf).unwrap();
-        assert_eq!(shortcuts.tiles[0].exe, game);
         assert_eq!(
-            shortcuts.owned(&builder, &profile, "Longshot"),
+            shortcuts.tiles[0].exe,
+            launcher_command(&builder, &profile, root)?.0
+        );
+        assert_eq!(
+            shortcuts.owned_in(root, &builder, &profile, "Longshot"),
             vec![("Longshot".into(), app)]
         );
         assert_eq!(fs::read(vdf)?, original);
@@ -988,18 +1147,19 @@ mod tests {
             &vdf,
             shortcut(&game, app, &format!("--profile {}", argument(&profile)?)),
         )?;
-        use_instance_executable(&vdf, "Longshot", app, &builder, &profile, root)?;
+        use_launcher(&vdf, "Longshot", app, &builder, &profile, root)?;
         fs::rename(&active, &renamed)?;
         recovery::reconnect(root)?;
         super::super::migrate_library(root, &vdf)?;
         let shortcuts = Shortcuts::open(&vdf).unwrap();
         assert_eq!(shortcuts.tiles[0].app, app);
+        let (launcher, options) = launcher_command(&renamed.join(executable()), &profile, root)?;
         assert_eq!(
-            shortcuts.tiles[0].exe,
-            argument(&renamed.join(executable()))?
+            (&shortcuts.tiles[0].exe, &shortcuts.tiles[0].options),
+            (&launcher, &options)
         );
         assert_eq!(
-            shortcuts.owned(&renamed.join(executable()), &profile, "Longshot"),
+            shortcuts.owned_in(root, &renamed.join(executable()), &profile, "Longshot"),
             [("Longshot".into(), app)]
         );
         Ok(())
@@ -1095,6 +1255,58 @@ mod tests {
         assert_eq!(installed_id(&library, "Longshot", &build, &profile), None);
         fs::write(&library, b"\0shortcuts\0\x08")?;
         assert_eq!(installed_id(&library, "Longshot", &build, &profile), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_tile_starts_the_launcher_and_comes_out_again() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let builder = root
+            .join("versions/a")
+            .join(crate::game::process::executable());
+        let profile = root.join("profiles/default");
+        let vdf = root.join("shortcuts.vdf");
+        let external = ("Other", "/custom/game", 42, "custom --option");
+        fs::write(&vdf, shortcuts(&[external]))?;
+        let (exe, options) = launcher_command(&builder, &profile, root)?;
+        let id = add_tile(&vdf, "Longshot · a", &exe, &options)?;
+        assert_eq!(id, app_id(&exe, "Longshot · a"));
+        let library = Shortcuts::open(&vdf).unwrap();
+        assert_eq!(library.tiles.len(), 2);
+        assert_eq!(
+            library.tiles[0].app, 42,
+            "another program's tile stays first"
+        );
+        assert_eq!(
+            (&library.tiles[1].exe, &library.tiles[1].options),
+            (&exe, &options)
+        );
+        assert_eq!(
+            library.owned_in(root, &builder, &profile, "Longshot"),
+            [("Longshot · a".into(), id)]
+        );
+        assert!(
+            add_tile(&vdf, "Longshot · a", &exe, &options).is_err(),
+            "a name taken"
+        );
+        let launcher = add_tile(&vdf, "Longshot Launcher", &exe, "")?;
+        let library = Shortcuts::open(&vdf).unwrap();
+        assert_eq!(
+            library.claimed("Longshot Launcher"),
+            Some((exe.clone(), launcher))
+        );
+        remove_tile(&vdf, "Longshot Launcher", launcher)?;
+        assert_eq!(
+            Shortcuts::open(&vdf).unwrap().claimed("Longshot Launcher"),
+            None
+        );
+        remove_tile(&vdf, "Longshot · a", id)?;
+        assert_eq!(fs::read(&vdf)?, shortcuts(&[external]));
+        assert!(
+            !fs::read_to_string(root.join("shortcuts.vdf.longshot-builder"))?
+                .contains("Longshot · a")
+        );
         Ok(())
     }
 }

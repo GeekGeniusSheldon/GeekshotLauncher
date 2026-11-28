@@ -354,11 +354,16 @@ pub fn play(
     start_for(home_dir, &version.folder, &profile, launch).map(Some)
 }
 
+/// Where a play was asked from. Every one runs the same `play --profile <dir>`. The window reads its `--output json`
+/// events on its Launch page; a shortcut leaves the launcher out of sight and lets the builder show its own windows
+/// (`--output user`: its progress window for a build or a shader preparation, its message boxes for a failure).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LaunchMode {
+    /// The launcher's window: its Launch page shows the builder's events, and its Stop ends the builder.
     Window,
+    /// A shortcut without a profile: Steam may open its own tile for it.
     Shortcut,
-    /// A Steam entry for a specific profile must run directly to avoid reopening itself.
+    /// A Steam tile for a specific profile: never routed through Steam again, which would reopen itself.
     PinnedShortcut,
 }
 
@@ -373,13 +378,17 @@ pub(super) fn start_for(
     builder.prepare_mod_store()?;
     prepare_profile(&builder)?;
     let exe = version.folder.join(executable());
+    // Refuses a builder of another protocol before Steam or the builder is asked anything.
+    let found = super::info::launch_folder(&builder, &version.folder)?;
     // A busy or unwritable profile must not turn a successful spawn into another Play request.
     let remember_play = || {
         if let Err(e) = remember_for(profile, &version, true) {
             eprintln!("Could not remember the last played version: {e}");
         }
     };
+    // A play that must build or prepare shaders first shows its progress in the window, not behind Steam's tile.
     if mode != LaunchMode::PinnedShortcut
+        && found.up_to_date
         && let Some(opener) = super::steam::route(&builder, &exe)
     {
         crate::diagnostics::event("Game launched through Steam");
@@ -394,48 +403,24 @@ pub(super) fn start_for(
             profile: builder.profile,
         });
     }
-    super::sharing::before_play(
-        &builder,
-        &exe,
-        &super::info::launch_folder(&builder, &version.folder)?,
-    )?;
+    super::sharing::before_play(&builder, &exe, &found.folder)?;
     let enabled = version.modules()?;
     modules::prepare_licenses(&builder, &enabled)?;
-    let mut cmd = builder.command_for(&exe, true, mode == LaunchMode::Window)?;
+    modules::prepare_upscalers(&builder, &enabled)?;
+    let mut cmd = super::builder_cli::invoke_for(
+        &builder,
+        &exe,
+        super::builder_cli::Invoke::Play {
+            own_windows: mode != LaunchMode::Window,
+        },
+        mode == LaunchMode::Window,
+    )?;
     if !cfg!(windows)
         && enabled.contains(&"fsr4")
         && let Some(library) = super::upscaler::library_for(&version.folder)
         && let Some(dir) = library.parent()
     {
         cmd.env("RX_VK_FSR_DIR", dir);
-    }
-    let output = if cfg!(windows) && mode != LaunchMode::Window {
-        "user"
-    } else {
-        "json"
-    };
-    if version.configure_managed_play(home_dir)? {
-        cmd.arg("--profile-id")
-            .arg(builder.profile.file_name().context("Missing profile ID")?)
-            .args(["--output", output]);
-    } else {
-        cmd.arg("--profile")
-            .arg(&builder.profile)
-            .args(["--output", output, "--cache"])
-            .arg(&builder.cache)
-            .arg("--no-self-update")
-            .arg("--upscaler")
-            .arg(if enabled.is_empty() {
-                "none".into()
-            } else {
-                enabled.join(",")
-            });
-    }
-    if mode == LaunchMode::Window {
-        cmd.env("LONGSHOT_LAUNCHER_STARTUP", "1");
-    }
-    if builder.statistics() {
-        cmd.arg("--send-build-statistics");
     }
     cmd.stdin(Stdio::null());
     let output = Some(

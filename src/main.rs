@@ -514,6 +514,7 @@ fn run(show_error_dialog: &mut bool) -> Result<()> {
             let session = game::play(&root, folder.as_deref(), profile.as_deref(), |grant| {
                 review_shortcut_grants(&root, grant)
             })?;
+            // The launcher stays out of sight: the builder's own windows show a build or shader preparation.
             if let Some(session) = session {
                 game::wait_shortcut(session)?;
             }

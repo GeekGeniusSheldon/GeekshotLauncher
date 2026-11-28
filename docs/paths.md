@@ -38,10 +38,11 @@ On Linux, an in-place update keeps the AppImage filename. The updater writes `.n
 | `profiles/<id>/mods/`, `mods.json`, `trust.json` | Profile mods, switches and content approvals |
 | `profiles/<id>/settings.ini` | Game options |
 | `mods/` | Shared mod files |
-| `builder-data/` | Persistent builder metadata |
+| `builder-data/` | Builder metadata earlier builders kept. Builders of protocol 2 keep the licences a player accepted in `profiles/<id>/profile.json` instead, and the launcher no longer names this folder to them |
 | `versions/<instance>/` | Permanent installation folder named with a random 16-character hexadecimal ID. Contains the verified builder (`Longshot.exe` or `Longshot.x86_64`), `longshot_release.json`, and `version.json` |
 | `versions/<instance>/version.json` | The version's own description: its id, release tag, channel, game source, upscaling modules, earlier tags, and when it was created and updated. Written last when a build completes, so a folder without it holds no complete version. The Versions list is a scan of these folders. Copies of one release in several folders are separate versions, each with its own id |
 | `versions/<instance>/builds/<build>/` | The generated game executable, renderer, resources, build metadata and game logs. A build can also have local `cache/` and `mods/` folders |
+| `versions/<instance>/launcher-instance.json` | Written by earlier launchers for `--profile-id`. Nothing writes or reads it now; it is left where it is |
 
 ## Updating a version
 
@@ -53,7 +54,7 @@ Earlier launchers moved an updated version into a new folder and kept the old on
 
 ## Builder cache
 
-These folders are relative to the builder cache root. A standalone builder uses the platform defaults above, with `--cache` or `LONGSHOT_CACHE` available for an explicit root. `--work` can name a per-build directory. `--store` or `LONGSHOT_STORE` can name the shared store.
+These folders are relative to the builder cache root. The launcher names it to every builder command in the environment (`LONGSHOT_CACHE`, with `LONGSHOT_STORE` for `store/` and `LONGSHOT_SHADER_STORE` for the shader store), never as a flag. A standalone builder uses the platform defaults above, or the same variables when they are set.
 
 | Directory | Purpose |
 | --- | --- |
@@ -71,7 +72,7 @@ These folders are relative to the builder cache root. A standalone builder uses 
 - Windows portable releases can use a sibling `portable` marker and `LongshotLauncher-data/`. Linux portable releases can use an adjacent `<AppImage>.home/`. Those layouts continue to resolve their existing data.
 - Stable saves and mods can be read under `~/.local/share/longshot/user/` on Linux and `%APPDATA%\Longshot\` on Windows, and from older registered game folders. Save import also looks in the installed Hookshot, NX2navi, Lichii, Eden and Eglantine directories.
 - The builder reads the selected `.nup`, `.nx`, or extracted `romfs/` and `exefs/` input at the location you choose. Save archives and manually selected files use their chosen paths.
-- Steam integration reads or updates the selected Steam account's `config/shortcuts.vdf` and keeps its Longshot shortcut metadata beside it.
+- Steam integration reads or updates the selected Steam account's `config/shortcuts.vdf` itself and keeps its Longshot shortcut metadata beside it (`shortcuts.vdf.longshot-builder`, the note earlier builders wrote, in the same format). The library as it was before the launcher's first change is kept once as `shortcuts.vdf.bak-longshot`. Every Longshot tile starts the launcher (`--play <version> --profile <folder> --launcher-home <folder>`), never a builder: a tile that starts a builder, from an earlier launcher, is moved to the launcher with its Steam id the next time the launcher writes or checks its shortcuts.
 
 
 When a folder move is interrupted during metadata publication, the launcher finishes updating its settings on the next start. Each version's `version.json` moves with its folder. Storage lists leftover staging directories and parked originals under **Your data → Interrupted folder move**, with their locations. A parked original can hold the only copy of a profile, so these rows are excluded from cache cleanup.

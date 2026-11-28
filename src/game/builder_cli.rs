@@ -1,14 +1,27 @@
-//! The builder's command line, in one place. A new build, a rebuild and an update in
-//! place all run the same `build` in the version's own folder; an update first
-//! puts the new tools there with `fetch`. A later builder protocol changes these flags here.
-use super::process::Context;
-use anyhow::Result;
+//! The builder's command line, in one place: every builder the launcher starts is made by [`invoke`].
+//!
+//! The launcher speaks the builder's protocol 2 (Longshot's `docs/dev/reference/build.md`, "Protocol"): the player's
+//! commands take their places from the environment alone (`LONGSHOT_CACHE`, `LONGSHOT_STORE`,
+//! `LONGSHOT_SHADER_STORE`, set by `Context::command_for`, and `LONGSHOT_BUILDER_EXE`, set here), the profile as
+//! `--profile <dir>`, and `--output json` (a shortcut's play alone: `--output user`, the builder's own windows). No `--cache`, `--store`, `--work`, `--root`, `--profile-id`,
+//! `--no-self-update` or `--builder-exe` flag goes to a builder any more.
+//!
+//! A builder of another protocol is never called with these flags: [`protocol`] asks its `info` once (remembered by
+//! the program's size and time) and [`invoke`] refuses it with [`OldBuilder`], which says to update the version.
+use super::process::{Cancel, Context, run};
+use anyhow::{Result, ensure};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
+    time::{Duration, SystemTime},
 };
 
-/// What a `build` needs to know.
+/// The builder protocol this launcher speaks (`info`'s `protocol`).
+pub(super) const PROTOCOL: u64 = 2;
+
+/// What a `build --profile` writes into the profile and then builds.
 pub(super) struct Build<'a> {
     pub game: &'a Path,
     pub language: &'a str,
@@ -17,23 +30,156 @@ pub(super) struct Build<'a> {
     pub jobs: u32,
 }
 
-/// `build`, run by the builder in the version folder it belongs to. It builds the game
-/// there, or brings the game already there up to date, keeping the player's files.
-pub(super) fn build(ctx: &Context, exe: &Path, args: &Build) -> Result<Command> {
-    let mut cmd = ctx.command(exe, false)?;
-    cmd.arg("build")
-        .arg("--profile")
-        .arg(&ctx.profile)
-        .arg("--game")
+/// One builder command of protocol 2.
+pub(super) enum Invoke<'a> {
+    /// `check --game <file>`: whether the player's copy is the supported one.
+    Check { game: &'a Path },
+    /// `build --profile <dir>` with the settings it writes into the profile; it prepares the shaders itself.
+    Build(Build<'a>),
+    /// `play --profile <dir>`: built when it must be, then the game. `own_windows`: `--output user`, the builder's
+    /// progress window and message boxes, for a shortcut that leaves the launcher out of sight; else `--output json`,
+    /// its events for the launcher's Launch page.
+    Play { own_windows: bool },
+    /// `info --profile <dir>`: what the builder, the profile and its game folder are, the protocol among it.
+    Info,
+    /// `fetch <tag> --out <folder> [--from <folder> ...]`: another release's builder installed into `out`.
+    Fetch {
+        tag: &'a str,
+        out: &'a Path,
+        from: &'a [PathBuf],
+    },
+    /// `from-source --commit <sha> --out <folder> --name <version>`.
+    FromSource {
+        commit: &'a str,
+        out: &'a Path,
+        name: &'a str,
+    },
+    /// `verify --out <folder>`: a game folder's files checked against its record.
+    Verify { out: &'a Path },
+    /// `extract-romfs --game <file> --out <folder>`.
+    ExtractRomfs { game: &'a Path, out: &'a Path },
+    /// `perf-report <game folder> --send`.
+    PerfReport { folder: &'a Path },
+    /// `mod --profile <dir>`; the caller adds the mod command and its words. `cache` is the mod store's cache.
+    Mod { cache: &'a Path },
+}
+
+impl Invoke<'_> {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Check { .. } => "check",
+            Self::Build(_) => "build",
+            Self::Play { .. } => "play",
+            Self::Info => "info",
+            Self::Fetch { .. } => "fetch",
+            Self::FromSource { .. } => "from-source",
+            Self::Verify { .. } => "verify",
+            Self::ExtractRomfs { .. } => "extract-romfs",
+            Self::PerfReport { .. } => "perf-report",
+            Self::Mod { .. } => "mod",
+        }
+    }
+}
+
+/// The command for `kind`, run by the builder `exe` for the context's profile: the environment's places, the
+/// subcommand, its flags, and `--output json`. A builder of another protocol is refused ([`OldBuilder`]).
+pub(super) fn invoke(ctx: &Context, exe: &Path, kind: Invoke<'_>) -> Result<Command> {
+    invoke_for(ctx, exe, kind, false)
+}
+
+/// [`invoke`]; `independent`: a play that outlives the launcher (process::launch_program).
+pub(super) fn invoke_for(
+    ctx: &Context,
+    exe: &Path,
+    kind: Invoke<'_>,
+    independent: bool,
+) -> Result<Command> {
+    if !matches!(kind, Invoke::Info) {
+        require(ctx, exe)?;
+    }
+    let play = matches!(kind, Invoke::Play { .. });
+    let mut cmd = ctx.command_for(exe, play, independent)?;
+    // `longshot_version.txt` names the program that made the game folder: the launcher.
+    cmd.env(
+        "LONGSHOT_BUILDER_EXE",
+        super::process::launcher_executable()?,
+    );
+    cmd.arg(kind.name());
+    arguments(&mut cmd, ctx, &kind);
+    Ok(cmd)
+}
+
+/// `kind`'s flags after its subcommand, `--output json` last (`--output user` for a play with its own windows).
+fn arguments(cmd: &mut Command, ctx: &Context, kind: &Invoke<'_>) {
+    match kind {
+        Invoke::Check { game } => {
+            cmd.arg("--game").arg(game);
+        }
+        Invoke::Build(args) => {
+            cmd.arg("--profile").arg(&ctx.profile);
+            build_settings(cmd, args);
+            if ctx.statistics() {
+                cmd.arg("--send-build-statistics");
+            }
+        }
+        Invoke::Play { own_windows } => {
+            cmd.arg("--profile").arg(&ctx.profile);
+            if ctx.statistics() {
+                cmd.arg("--send-build-statistics");
+            }
+            if *own_windows {
+                // Named, not left to the builder's guess: Steam can give it a terminal-less stderr either way.
+                cmd.args(["--output", "user"]);
+                return;
+            }
+        }
+        Invoke::Info => {
+            cmd.arg("--profile").arg(&ctx.profile);
+        }
+        Invoke::Fetch { tag, out, from } => {
+            cmd.arg(tag).arg("--out").arg(out);
+            for folder in *from {
+                cmd.arg("--from").arg(folder);
+            }
+        }
+        Invoke::FromSource { commit, out, name } => {
+            cmd.arg("--commit")
+                .arg(commit)
+                .arg("--out")
+                .arg(out)
+                .arg("--name")
+                .arg(name);
+        }
+        Invoke::Verify { out } => {
+            cmd.arg("--out").arg(out);
+        }
+        Invoke::ExtractRomfs { game, out } => {
+            cmd.arg("--game").arg(game).arg("--out").arg(out);
+        }
+        Invoke::PerfReport { folder } => {
+            cmd.arg(folder).arg("--send");
+        }
+        Invoke::Mod { cache } => {
+            // The mod store may live apart from the build files (crate::mod_store).
+            cmd.env("LONGSHOT_CACHE", cache);
+            cmd.arg("--profile").arg(&ctx.profile);
+        }
+    }
+    cmd.args(["--output", "json"]);
+}
+
+/// `build --profile`'s settings: each written into the profile's profile.json by the builder.
+fn build_settings(cmd: &mut Command, args: &Build<'_>) {
+    cmd.arg("--game")
         .arg(args.game)
         .arg("--language")
-        .arg(args.language);
-    ctx.configure(&mut cmd)?;
-    cmd.arg("--upscaler").arg(if args.upscalers.is_empty() {
-        "none".to_string()
-    } else {
-        args.upscalers.join(",")
-    });
+        .arg(args.language)
+        .arg("--upscaler")
+        .arg(if args.upscalers.is_empty() {
+            "none".to_string()
+        } else {
+            args.upscalers.join(",")
+        });
     // The player accepted these vendors' terms before choosing their upscalers.
     let licenses: Vec<_> = args
         .upscalers
@@ -43,31 +189,107 @@ pub(super) fn build(ctx: &Context, exe: &Path, args: &Build) -> Result<Command> 
     if !licenses.is_empty() {
         cmd.arg("--accept-licenses").arg(licenses.join(","));
     }
-    if !args.prepare_shaders {
-        cmd.arg("--no-prepare-shaders");
-    }
-    cmd.arg("--jobs").arg(args.jobs.to_string());
-    if ctx.statistics() {
-        cmd.arg("--send-build-statistics");
-    }
-    Ok(cmd)
+    cmd.arg("--prepare-shaders")
+        .arg(if args.prepare_shaders { "on" } else { "off" })
+        .arg("--jobs")
+        .arg(args.jobs.to_string());
 }
 
-/// `fetch`: an installed builder downloads and verifies another release's tools into `out`.
-pub(super) fn fetch(
-    ctx: &Context,
-    exe: &Path,
-    tag: &str,
-    out: &Path,
-    from: &[PathBuf],
-) -> Result<Command> {
-    let mut cmd = ctx.command(exe, false)?;
-    cmd.arg("fetch").arg(tag).arg("--out").arg(out);
-    for folder in from {
-        cmd.arg("--from").arg(folder);
+/// A version whose builder speaks another protocol: it is updated, never called with this launcher's flags.
+#[derive(Debug)]
+pub(super) struct OldBuilder {
+    pub protocol: Option<u64>,
+}
+impl std::fmt::Display for OldBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.protocol {
+            Some(n) if n > PROTOCOL => write!(
+                f,
+                "This version is newer than this launcher (builder protocol {n}). Update the launcher to play it."
+            ),
+            _ => f.write_str(
+                "This version was made for an older launcher. Choose Update on the Versions page to play it.",
+            ),
+        }
     }
-    cmd.args(["--output", "json"]);
-    Ok(cmd)
+}
+impl std::error::Error for OldBuilder {}
+
+/// The protocols already asked, by program, its size and time (an update in place changes them).
+type Key = (PathBuf, u64, Option<SystemTime>);
+static PROTOCOLS: Mutex<Option<HashMap<Key, Option<u64>>>> = Mutex::new(None);
+
+fn key(exe: &Path) -> Option<Key> {
+    let meta = std::fs::metadata(exe).ok()?;
+    Some((exe.to_owned(), meta.len(), meta.modified().ok()))
+}
+
+/// The protocol the builder `exe` says in `info`; `None` for one that says none (before protocol 2).
+pub(super) fn protocol(ctx: &Context, exe: &Path) -> Result<Option<u64>> {
+    if let Some(known) = known_protocol(exe) {
+        return Ok(known);
+    }
+    let info = info(ctx, exe, Duration::from_secs(10))?;
+    Ok(info_protocol(&info))
+}
+
+/// The protocol already known for `exe`, without asking it.
+pub(super) fn known_protocol(exe: &Path) -> Option<Option<u64>> {
+    let key = key(exe)?;
+    PROTOCOLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .get(&key)
+        .copied()
+}
+
+/// `info`'s `protocol`.
+pub(super) fn info_protocol(info: &serde_json::Value) -> Option<u64> {
+    info["protocol"].as_u64()
+}
+
+/// Remember the protocol an `info` of `exe` said.
+fn note_info(exe: &Path, info: &serde_json::Value) {
+    if let Some(key) = key(exe) {
+        PROTOCOLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(key, info_protocol(info));
+    }
+}
+
+/// Refuse a builder of another protocol ([`OldBuilder`]).
+pub(super) fn require(ctx: &Context, exe: &Path) -> Result<()> {
+    match protocol(ctx, exe)? {
+        Some(PROTOCOL) => Ok(()),
+        protocol => Err(OldBuilder { protocol }.into()),
+    }
+}
+
+/// Whether the builder `exe` speaks this launcher's protocol (an unanswered `info`: no).
+pub(super) fn speaks(ctx: &Context, exe: &Path) -> bool {
+    protocol(ctx, exe).is_ok_and(|p| p == Some(PROTOCOL))
+}
+
+/// `info --profile` run, ended after `timeout`: its event (its protocol remembered).
+pub(super) fn info(ctx: &Context, exe: &Path, timeout: Duration) -> Result<serde_json::Value> {
+    let cmd = invoke(ctx, exe, Invoke::Info)?;
+    let cancel = Cancel::default();
+    let runner = cancel.clone();
+    let (done, watch) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if watch.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            runner.request();
+        }
+    });
+    let answer = run(cmd, "info", &cancel, &mut |_, _| {});
+    let _ = done.send(());
+    let info = answer?.require("Checking the builder")?;
+    ensure!(info.is_object(), "The builder's info is not an object.");
+    note_info(exe, &info);
+    Ok(info)
 }
 
 /// The language a version's game was built in, so a rebuild or update keeps it.
@@ -87,6 +309,140 @@ pub(super) fn built_language(folder: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
+
+    fn words(kind: Invoke<'_>, statistics: bool) -> Vec<String> {
+        let ctx = Context {
+            home: PathBuf::from("/home"),
+            cache: PathBuf::from("/cache"),
+            profile: PathBuf::from("/profiles/p1"),
+            settings: serde_json::json!({"sendPerformanceStatistics": statistics}),
+        };
+        let mut cmd = Command::new("builder");
+        cmd.arg(kind.name());
+        arguments(&mut cmd, &ctx, &kind);
+        cmd.get_args()
+            .map(OsStr::to_string_lossy)
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn every_command_says_json_and_names_no_place_as_a_flag() {
+        let out = Path::new("/v");
+        let game = Path::new("/g.nup");
+        let all = [
+            Invoke::Check { game },
+            Invoke::Build(Build {
+                game,
+                language: "en",
+                upscalers: &[],
+                prepare_shaders: true,
+                jobs: 4,
+            }),
+            Invoke::Play { own_windows: false },
+            Invoke::Info,
+            Invoke::Fetch {
+                tag: "nightly",
+                out,
+                from: &[],
+            },
+            Invoke::FromSource {
+                commit: "abc",
+                out,
+                name: "pr-1",
+            },
+            Invoke::Verify { out },
+            Invoke::ExtractRomfs { game, out },
+            Invoke::PerfReport { folder: out },
+            Invoke::Mod {
+                cache: Path::new("/mods"),
+            },
+        ];
+        for kind in all {
+            let name = kind.name();
+            let args = words(kind, false);
+            assert_eq!(args[0], name);
+            assert!(
+                args.ends_with(&["--output".into(), "json".into()]),
+                "{args:?}"
+            );
+            for flag in [
+                "--cache",
+                "--store",
+                "--work",
+                "--root",
+                "--profile-id",
+                "--no-self-update",
+                "--builder-exe",
+                "--no-prepare-shaders",
+            ] {
+                assert!(!args.iter().any(|a| a == flag), "{name}: {flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn play_and_build_name_the_profile_folder_and_the_players_yes() {
+        assert_eq!(
+            words(Invoke::Play { own_windows: false }, true),
+            [
+                "play",
+                "--profile",
+                "/profiles/p1",
+                "--send-build-statistics",
+                "--output",
+                "json"
+            ]
+        );
+        let build = words(
+            Invoke::Build(Build {
+                game: Path::new("/g.nup"),
+                language: "fr",
+                upscalers: &["dlss", "fsr4"],
+                prepare_shaders: false,
+                jobs: 6,
+            }),
+            false,
+        );
+        assert_eq!(
+            build[..9],
+            [
+                "build",
+                "--profile",
+                "/profiles/p1",
+                "--game",
+                "/g.nup",
+                "--language",
+                "fr",
+                "--upscaler",
+                "dlss,fsr4"
+            ]
+        );
+        let shaders = build.iter().position(|a| a == "--prepare-shaders").unwrap();
+        assert_eq!(build[shaders + 1], "off");
+        assert!(!build.iter().any(|a| a == "--send-build-statistics"));
+    }
+
+    #[test]
+    fn a_shortcuts_play_lets_the_builder_show_its_own_windows() {
+        assert_eq!(
+            words(Invoke::Play { own_windows: true }, false),
+            ["play", "--profile", "/profiles/p1", "--output", "user"]
+        );
+    }
+
+    #[test]
+    fn a_builder_of_another_protocol_is_old() {
+        assert_eq!(info_protocol(&serde_json::json!({"protocol": 2})), Some(2));
+        assert_eq!(info_protocol(&serde_json::json!({"type": "info"})), None);
+        assert!(OldBuilder { protocol: None }.to_string().contains("Update"));
+        assert!(
+            OldBuilder { protocol: Some(3) }
+                .to_string()
+                .contains("Update the launcher")
+        );
+    }
 
     #[test]
     fn a_rebuild_keeps_the_language_its_game_was_built_in() -> Result<()> {

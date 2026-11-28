@@ -538,18 +538,24 @@ fn release_into_with(
     bases.retain(|base| base.tag != tag);
     cancel.check()?;
     let mut fetch_error = None;
-    if let Some(base) = bases.first() {
+    // Only a builder of this launcher's protocol runs the fetch; any installed one can be its delta's base.
+    if let Some(base) = bases
+        .iter()
+        .find(|base| super::builder_cli::speaks(ctx, &base.folder.join(executable())))
+    {
         let fetch = (|| {
             // A failed or cancelled fetch must never leave an executable that
             // the next launch could mistake for a completed download.
             let staged = tempfile::tempdir_in(&dest)?;
             let from: Vec<_> = bases.iter().map(|b| b.folder.clone()).collect();
-            let fetch = super::builder_cli::fetch(
+            let fetch = super::builder_cli::invoke(
                 ctx,
                 &base.folder.join(executable()),
-                tag,
-                staged.path(),
-                &from,
+                super::builder_cli::Invoke::Fetch {
+                    tag,
+                    out: staged.path(),
+                    from: &from,
+                },
             )?;
             run(fetch, "fetched", cancel, notify)?.require("Fetching Longshot")?;
             ensure!(
@@ -746,16 +752,15 @@ fn install_builder(
             }
             let nightly = latest("nightly")?;
             let builder = release(ctx, &nightly, cancel, notify)?;
-            let mut cmd = ctx.command(&builder, false)?;
-            cmd.args(["from-source", "--commit"])
-                .arg(&s.sha)
-                .arg("--out")
-                .arg(&folder)
-                .arg("--name")
-                .arg(&s.tag)
-                .arg("--cache")
-                .arg(&ctx.cache)
-                .args(["--output", "json"]);
+            let cmd = super::builder_cli::invoke(
+                ctx,
+                &builder,
+                super::builder_cli::Invoke::FromSource {
+                    commit: &s.sha,
+                    out: &folder,
+                    name: &s.tag,
+                },
+            )?;
             let _stay_awake = super::awake::BuildInhibitor::acquire();
             let done = run(cmd, "from_source", cancel, notify)?
                 .require("Building the tools from source")?;

@@ -68,6 +68,8 @@ export global Preferences {
     in property <bool> desktop-shortcut;
     in property <bool> start-shortcut;
     callback shortcut(bool, bool);
+    in property <bool> steam-tile;
+    callback steam-tile-toggled(bool);
     in property <bool> menu-available;
     in property <string> menu-label;
     callback menu(bool);

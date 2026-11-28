@@ -383,8 +383,8 @@ impl LaunchOutput {
 
 pub(crate) fn wait_shortcut(mut session: Session) -> anyhow::Result<()> {
     let status = session.child.wait()?;
-    if cfg!(windows) && matches!(status.code(), Some(120 | 121 | 123)) {
-        // These play failures have their own dialog in the builder's user mode.
+    if matches!(status.code(), Some(120 | 121 | 123)) {
+        // The builder's own message box (`--output user`) said why.
         return Err(super::process::ShortcutReported(status).into());
     }
     if !status.success() {

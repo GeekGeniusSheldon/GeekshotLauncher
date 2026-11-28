@@ -78,15 +78,8 @@ impl Context {
     }
 
     pub(super) fn mod_command(&self, exe: &Path) -> Result<Command> {
-        let mut command = self.command(exe, false)?;
-        command
-            .arg("mod")
-            .arg("--profile")
-            .arg(&self.profile)
-            .arg("--cache")
-            .arg(self.mod_cache()?)
-            .args(["--output", "json"]);
-        Ok(command)
+        let cache = self.mod_cache()?;
+        super::builder_cli::invoke(self, exe, super::builder_cli::Invoke::Mod { cache: &cache })
     }
 
     pub fn prepare_mod_store(&self) -> Result<()> {
@@ -100,10 +93,9 @@ impl Context {
     pub fn statistics(&self) -> bool {
         self.settings["sendPerformanceStatistics"].as_bool() == Some(true)
     }
-    pub fn command(&self, exe: &Path, play: bool) -> Result<Command> {
-        self.command_for(exe, play, false)
-    }
-
+    /// The builder `exe`'s process with the environment every builder command gets: its places
+    /// (`LONGSHOT_CACHE`, `LONGSHOT_STORE`, `LONGSHOT_SHADER_STORE`) and the player's settings.
+    /// builder_cli alone adds the command.
     pub(super) fn command_for(&self, exe: &Path, play: bool, independent: bool) -> Result<Command> {
         let mut command = if cfg!(target_os = "linux") && play && self.settings["gamescope"] == true
         {
@@ -167,7 +159,6 @@ impl Context {
         }
         restore_host_environment(&mut command);
         command
-            .env("LONGSHOT_DATA", home::builder_data(&self.home))
             .env("LONGSHOT_CACHE", &self.cache)
             .env("LONGSHOT_STORE", self.cache.join("store"))
             .env("LONGSHOT_SHADER_STORE", home::shader_store(&self.cache)?);
@@ -204,15 +195,6 @@ impl Context {
             command.creation_flags(0x08000000);
         }
         Ok(command)
-    }
-    pub fn configure(&self, command: &mut Command) -> Result<()> {
-        let launcher = launcher_executable()?;
-        command
-            .args(["--output", "json", "--cache"])
-            .arg(&self.cache)
-            .arg("--builder-exe")
-            .arg(launcher);
-        Ok(())
     }
 }
 
@@ -471,6 +453,8 @@ fn builder_output(child: &mut Child) -> Option<OutputReaders> {
     })
 }
 
+/// A shortcut's play that stopped after the builder's own message box said why (`--output user`: exit status 120 no
+/// copy, 121 a build or start that failed, 123 the profile in use): the launcher shows no second dialog.
 #[derive(Debug)]
 pub(crate) struct ShortcutReported(pub(super) ExitStatus);
 
@@ -789,7 +773,7 @@ mod tests {
             settings: Value::Null,
         };
         for play in [false, true] {
-            let command = ctx.command(&root.join("versions/game"), play)?;
+            let command = ctx.command_for(&root.join("versions/game"), play, false)?;
             let env: std::collections::HashMap<_, _> = command.get_envs().collect();
             assert_eq!(
                 env.get(std::ffi::OsStr::new("HOS_MODS")).copied().flatten(),
@@ -801,10 +785,16 @@ mod tests {
                 ("LONGSHOT_STORE", cache.join("store")),
                 ("LONGSHOT_CACHE", cache.clone()),
                 ("LONGSHOT_SHADER_STORE", home::shader_store(&cache)?),
-                ("LONGSHOT_DATA", root.join("builder-data")),
             ] {
                 assert_eq!(env[std::ffi::OsStr::new(key)], Some(expected.as_os_str()));
             }
+            // Protocol 2 reads its licences from the profile, not a data folder.
+            assert!(
+                env.get(std::ffi::OsStr::new("LONGSHOT_DATA"))
+                    .copied()
+                    .flatten()
+                    .is_none()
+            );
         }
         Ok(())
     }

@@ -29,28 +29,6 @@ pub(super) fn write(row: &mut Value, enabled: &[&str]) {
 }
 
 impl Version {
-    pub(in crate::game) fn configure_managed_play(&self, home_dir: &Path) -> Result<bool> {
-        let record = home::read_json(&self.folder.join("builds/default/longshot_build.json"))?;
-        if !record["features"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|v| v == "managed_profile_id"))
-        {
-            return Ok(false);
-        }
-        let settings = home::settings(home_dir)?;
-        let config = json!({
-            "format": 1,
-            "profiles": home::data_folder(home_dir, &settings).join("profiles"),
-            "cache": home::work(home_dir, &settings).join("longshot-builder"),
-            "upscalers": self.modules()?,
-        });
-        let path = self.folder.join("launcher-instance.json");
-        if home::read_json(&path)? != config {
-            home::write_json(&path, &config)?;
-        }
-        Ok(true)
-    }
-
     pub(in crate::game) fn modules(&self) -> Result<Vec<&'static str>> {
         let mut modules = self.stored_modules()?;
         if !cfg!(windows) {
@@ -89,14 +67,30 @@ pub(in crate::game) fn set_modules(home_dir: &Path, folder: &Path, enabled: &[&s
         record["xess"] = json!(true);
     }
     registry::write_record(&selected.folder, &record)?;
-    by_folder(home_dir, folder)?.configure_managed_play(home_dir)?;
     Ok(())
 }
 
+/// `play --profile` takes its upscalers from the profile (protocol 2 has no `--upscaler` on play): the version's
+/// choice written there first, so each version plays with the upscalers it was set up with.
+pub(super) fn prepare_upscalers(ctx: &Builder, enabled: &[&str]) -> Result<()> {
+    let profile = home::read_json(&ctx.profile.join("profile.json"))?;
+    if same_set(&profile["upscalers"], enabled) {
+        return Ok(());
+    }
+    players::patch_profile(&ctx.profile, |object| {
+        object.insert("upscalers".into(), json!(enabled));
+    })
+}
+
+fn same_set(value: &serde_json::Value, wanted: &[&str]) -> bool {
+    value.as_array().is_some_and(|list| {
+        list.len() == wanted.len() && wanted.iter().all(|key| list.iter().any(|item| item == key))
+    }) || (value.is_null() && wanted.is_empty())
+}
+
 pub(super) fn prepare_licenses(ctx: &Builder, enabled: &[&str]) -> Result<()> {
-    // Play consumes --upscaler, but unlike the build subcommand it forwards
-    // --accept-licenses to the game. Write the builder's documented profile
-    // receipt for the exact SDK revision whose terms the user accepted.
+    // Play reads the licences from the profile, as `build --accept-licenses` writes them:
+    // the receipt for the exact SDK revision whose terms the user accepted.
     let mut receipts = Vec::new();
     for name in enabled {
         let license = licenses::for_module(name, cfg!(windows))?;

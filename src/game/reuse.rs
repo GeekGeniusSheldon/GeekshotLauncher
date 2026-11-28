@@ -19,12 +19,7 @@ const RECORD: &str = "longshot_build.json";
 const SHADER_KEY: &str = "cache/longshot_prepared_key.txt";
 
 fn info(prepared: &Prepared, exe: &Path, cancel: &Cancel) -> Result<Value> {
-    let mut command = prepared.ctx.command(exe, false)?;
-    command
-        .arg("info")
-        .arg("--profile")
-        .arg(&prepared.ctx.profile)
-        .args(["--output", "json"]);
+    let command = super::builder_cli::invoke(&prepared.ctx, exe, super::builder_cli::Invoke::Info)?;
     run(command, "info", cancel, &mut |_, _| {})?.require("Checking the existing build")
 }
 
@@ -230,12 +225,11 @@ fn copy_candidate(
         format!("{}\n", options.language),
     )?;
     copy_file(source, &staged, SHADER_KEY)?;
-    let mut verify = p.ctx.command(&p.exe, false)?;
-    verify
-        .arg("verify")
-        .arg("--out")
-        .arg(&staged)
-        .args(["--output", "json"]);
+    let verify = super::builder_cli::invoke(
+        &p.ctx,
+        &p.exe,
+        super::builder_cli::Invoke::Verify { out: &staged },
+    )?;
     progress("Verifying the copied game files…", None);
     let verified = run(verify, "verify", cancel, &mut |_, _| {})?
         .require("Verifying the copied game files")?;

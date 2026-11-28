@@ -631,15 +631,11 @@ mod tests {
         fs::create_dir_all(root.join("game"))?;
         fs::create_dir_all(root.join("dump"))?;
         for recorded_home in [Value::Null, json!(&previous)] {
-            write_json(
-                &root.join(crate::game::registry::OWN),
-                &json!({
-                    "format": 1, "home": recorded_home, "custom": true,
-                    "builds": [{"folder": previous.join("game"), "nup": original_dump, "custom": 42}]
-                }),
-            )?;
-            crate::game::registry::prepare(&root, true)?;
-            let registry = read_json(&root.join(crate::game::registry::OWN))?;
+            let mut registry = json!({
+                "format": 1, "home": recorded_home, "custom": true,
+                "builds": [{"folder": previous.join("game"), "nup": original_dump, "custom": 42}]
+            });
+            relocate(&root, &mut registry)?;
             assert_eq!(registry["home"], json!(&root));
             assert_eq!(registry["builds"][0]["folder"], json!(root.join("game")));
             assert_eq!(registry["builds"][0]["nup"], json!(&original_dump));

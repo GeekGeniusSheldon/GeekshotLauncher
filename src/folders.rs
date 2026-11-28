@@ -159,8 +159,13 @@ fn finish_move(root: &Path, receipt: &Path, recovering: bool) -> Result<()> {
         current[key] == change["before"] || current[key] == change["after"],
         "The folder setting changed after the interrupted move."
     );
-    let registry = if !change["registryAfter"].is_null() {
-        let registry = game::registry::read(root, game::registry::OWN)?;
+    // A move an earlier launcher started rewrote its version list. Versions carry their
+    // records with their folders now, so only a list not yet migrated needs it.
+    let legacy = root.join(game::registry::LEGACY);
+    let registry = if !change["registryAfter"].is_null()
+        && !root.join(game::registry::LIBRARY).try_exists()?
+    {
+        let registry = game::registry::read(root, game::registry::LEGACY)?;
         ensure!(
             registry == change["registryBefore"] || registry == change["registryAfter"],
             "The version list changed after the interrupted move."
@@ -188,7 +193,7 @@ fn finish_move(root: &Path, receipt: &Path, recovering: bool) -> Result<()> {
         .as_ref()
         .is_some_and(|value| value != &change["registryAfter"])
     {
-        home::write_json(&root.join(game::registry::OWN), &change["registryAfter"])?;
+        home::write_json(&legacy, &change["registryAfter"])?;
     }
     save_selection(root, key, &change["after"])?;
     fs::remove_file(receipt)?;
@@ -456,58 +461,6 @@ impl Change {
         Ok(result)
     }
 
-    fn moved_registry(&self, original: &Value) -> Result<Value> {
-        let mut moved = original.clone();
-        let root = tree::absolute(&self.root)?;
-        let relocate = |value: &mut Value, portable: bool| {
-            let Some(old) = value.as_str().filter(|s| !s.is_empty()) else {
-                return;
-            };
-            let Ok(old) = tree::absolute(&root.join(old)) else {
-                return;
-            };
-            let Some(new) = self
-                .entries
-                .iter()
-                .filter(|entry| entry.version)
-                .find_map(|entry| {
-                    old.strip_prefix(&entry.old).ok().map(|tail| {
-                        let mut path = entry.new.clone();
-                        path.extend(tail.iter());
-                        path
-                    })
-                })
-            else {
-                return;
-            };
-            *value = json!(if portable {
-                new.strip_prefix(&root).unwrap_or(&new)
-            } else {
-                new.as_path()
-            });
-        };
-        for row in moved["builds"]
-            .as_array_mut()
-            .context("Invalid versions registry.")?
-        {
-            if let Some(folder) = row.get_mut("folder") {
-                relocate(folder, false);
-            }
-            if let Some(previous) = row.get_mut("previousFolder") {
-                relocate(previous, true);
-            }
-        }
-        if let Some(retired) = moved
-            .get_mut("retiredFolders")
-            .and_then(Value::as_array_mut)
-        {
-            for folder in retired {
-                relocate(folder, true);
-            }
-        }
-        Ok(moved)
-    }
-
     fn validate_entries(&self) -> Result<()> {
         let protected = storage::protected_paths(&self.root)?;
         for Entry { old, new, .. } in &self.entries {
@@ -677,11 +630,6 @@ impl Change {
             "The contents changed. Try the move again."
         );
         self.validate_entries()?;
-        let original_registry = if self.kind != Kind::Workspace {
-            Some(game::registry::read(&self.root, game::registry::OWN)?)
-        } else {
-            None
-        };
         let mut shortcuts = Vec::new();
         for entry in self.entries.iter().filter(|e| e.version) {
             game::check_move_record(&self.root, &entry.new)?;
@@ -703,16 +651,11 @@ impl Change {
             !tree::exists(&receipt)?,
             "Restart the launcher to finish the previous folder move."
         );
-        let moved = original_registry
-            .as_ref()
-            .map(|original| self.moved_registry(original))
-            .transpose()?;
         // The stage and the originals remain available until the receipt is consumed.
         // A crash on either side of any rename is distinguishable by the staged entry.
         let planned = json!({
                 "key": self.kind.key(), "before": settings[self.kind.key()], "after": self.selection,
                 "destinations": self.entries.iter().map(|entry| &entry.new).collect::<Vec<_>>(),
-                "registryBefore": original_registry, "registryAfter": moved,
                 "publication": {
                     "stage": stage.path(), "entries": self.entries, "shortcuts": shortcuts,
                     "caches": mod_caches, "old_data": data, "destination": self.to

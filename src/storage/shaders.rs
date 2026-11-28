@@ -91,7 +91,7 @@ pub(super) fn locations(root: &Path, work: &Path, global: Option<&Path>) -> Resu
         Kind::Builder,
         "Builder shader cache".into(),
     )?;
-    let registry = game::registry::read(root, game::registry::OWN)?;
+    let registry = game::registry::view(root)?;
     let versions = game::managed_folders(root)?;
     for row in registry["builds"].as_array().into_iter().flatten() {
         let Some(folder) = field_path(row, "folder") else {
@@ -408,10 +408,13 @@ mod tests {
         fs::write(&outside, b"untouched")?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, cache.join("longshot_prepared.bin"))?;
-        let registry = t.path().join(game::registry::OWN);
+        let registry = t
+            .path()
+            .join("versions/nightly-42")
+            .join(game::registry::RECORD);
         home::write_json(
             &registry,
-            &json!({"format":1,"builds":[{"folder":build,"name":"My nightly"}]}),
+            &json!({"format":1,"id":"n","version":"nightly-42","name":"My nightly"}),
         )?;
         assert!(
             locations(t.path(), &work, None)?
@@ -433,7 +436,7 @@ mod tests {
         }
         assert_eq!(fs::read(&outside)?, b"untouched");
         fs::write(cache.join("longshot_programs.bin"), b"generated")?;
-        home::write_json(&registry, &json!({"format":1,"builds":[]}))?;
+        fs::remove_file(&registry)?;
         assert!(clear(t.path(), &work, None, &cache).is_err());
         assert!(cache.join("longshot_programs.bin").is_file());
         Ok(())

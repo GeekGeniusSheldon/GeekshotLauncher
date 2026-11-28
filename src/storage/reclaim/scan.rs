@@ -471,7 +471,7 @@ pub(super) fn plan(root: &Path) -> Result<Plan> {
 
 pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
     let settings = home::settings(root)?;
-    let modern = game::registry::read(root, game::registry::OWN)?;
+    let modern = game::registry::view(root)?;
     let mut protected: Vec<_> = storage::Protected::gather(root, storage::Protection::Reclaim)?
         .into_paths()
         .collect();
@@ -504,23 +504,6 @@ pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
 
     let managed = game::managed_folders(root)?;
     protected.extend(game::playable_folders(root)?);
-    let retired: BTreeSet<_> = modern["retiredFolders"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|p| root.join(p))
-        .filter(|p| game::is_retired(p))
-        .filter_map(|p| p.canonicalize().ok())
-        .collect();
-    let pinned = settings["rollbackVersion"].as_str();
-    for folder in &managed {
-        if pinned.is_some_and(|tag| folder.file_name().is_some_and(|n| n == tag))
-            && !folder.canonicalize().is_ok_and(|p| retired.contains(&p))
-        {
-            protected.push(folder.clone());
-        }
-    }
     for key in ["nup", "exefs", "romfs"] {
         if let Some(path) = settings[key].as_str().filter(|s| !s.is_empty()) {
             protected.push(root.join(path));
@@ -536,15 +519,8 @@ pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
         .as_array()
         .context("Invalid versions registry.")?
     {
-        for key in ["folder", "previousFolder"] {
-            if let Some(path) = row[key].as_str().filter(|s| !s.is_empty()) {
-                let path = root.join(path);
-                if key != "previousFolder"
-                    || !path.canonicalize().is_ok_and(|p| retired.contains(&p))
-                {
-                    protected.push(path);
-                }
-            }
+        if let Some(path) = row["folder"].as_str().filter(|s| !s.is_empty()) {
+            protected.push(root.join(path));
         }
     }
     // A standalone game or an installed executable launched directly still uses
@@ -598,7 +574,10 @@ pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
                             .as_str()
                             .is_some_and(|tag| actual.file_name().is_some_and(|n| n == tag))
                 });
-        if retired.contains(&actual) || unfinished || prefetched {
+        // A folder an earlier launcher retired after an update holds no version.
+        let retired =
+            game::registry::legacy_retired(&actual) && game::registry::record(&actual).is_none();
+        if retired || unfinished || prefetched {
             if *scope == Scope::All {
                 scan.unused_version(&actual)?;
             }

@@ -41,7 +41,8 @@ pub(super) fn existing(
     progress: &mut dyn FnMut(&str, Option<f32>),
 ) -> Result<Option<PathBuf>> {
     // The builder owns a player's choice to opt out of shader preparation.
-    if !options.shaders || matches!(p.intent, BuildIntent::Rebuild(_)) || !p.game.is_file() {
+    // A rebuild or an update in place brings the version's own game up to date.
+    if !options.shaders || !matches!(p.intent, BuildIntent::New) || !p.game.is_file() {
         return Ok(None);
     }
     let versions: Vec<_> = versions::listed(&p.ctx.home)?

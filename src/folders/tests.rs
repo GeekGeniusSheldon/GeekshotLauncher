@@ -123,9 +123,11 @@ fn moves_only_the_old_library_and_preserves_stable_and_profile_data() -> Result<
         &json!({"format":1,"builds":[{"folder":stable,"extra":stable_data}]}),
     )?;
     let stable_bytes = fs::read(home.join("builds.json"))?;
+    let record = json!({"format":1,"previousTags":["nightly-2-01234567"],"id":"keep","version":tag,"extra":true});
+    home::write_json(&old.join(game::registry::RECORD), &record)?;
     home::write_json(
-        &home.join(game::registry::OWN),
-        &json!({"format":1,"extra":8,"retiredFolders":[previous,stable],"builds":[{"previousFolder":previous,"previousTags":["nightly-2-01234567"],"id":"keep","version":tag,"folder":old.join("builds/default"),"default":true,"extra":true}]}),
+        &home.join(game::registry::LIBRARY),
+        &json!({"format":1,"default":"keep"}),
     )?;
     home::write_json(
         &home.join("profiles/default/profile.json"),
@@ -140,21 +142,17 @@ fn moves_only_the_old_library_and_preserves_stable_and_profile_data() -> Result<
     let moved = target.canonicalize()?.join(tag);
     assert!(!old.exists() && game::owned_folder(&home, &moved));
     assert_eq!(fs::read(moved.join("builds/default/game.bin"))?, b"game");
-    let registry = game::registry::read(&home, game::registry::OWN)?;
+    // The record moved with its folder: the version keeps its id and stays the default.
+    let registry = game::registry::view(&home)?;
     assert_eq!(
         registry["builds"][0]["folder"],
         json!(moved.join("builds/default"))
     );
+    assert_eq!(registry["builds"][0]["id"], "keep");
     assert_eq!(registry["builds"][0]["extra"], true);
     assert_eq!(registry["builds"][0]["default"], true);
-    assert_eq!(registry["extra"], 8);
     let moved_previous = target.canonicalize()?.join("nightly-2-01234567");
     assert!(moved_previous.join(real).is_file());
-    assert_eq!(
-        registry["builds"][0]["previousFolder"],
-        json!(moved_previous)
-    );
-    assert_eq!(registry["retiredFolders"], json!([moved_previous, stable]));
     assert_eq!(fs::read(home.join("builds.json"))?, stable_bytes);
     assert!(stable.join(real).exists() && src.join("neighbor/file").exists());
     assert_eq!(
@@ -162,9 +160,8 @@ fn moves_only_the_old_library_and_preserves_stable_and_profile_data() -> Result<
         profile
     );
     Change::prepare(&home, "buildsFolder", None)?.apply(true, &cancel)?;
-    let registry = game::registry::read(&home, game::registry::OWN)?;
-    assert_eq!(registry["builds"][0]["previousFolder"], json!(previous));
-    assert_eq!(registry["retiredFolders"], json!([previous, stable]));
+    assert_eq!(game::registry::view(&home)?["builds"][0]["id"], "keep");
+    assert_eq!(home::read_json(&old.join(game::registry::RECORD))?, record);
     assert!(old.join("builds/default/game.bin").is_file());
     assert!(!moved.exists() && home::settings(&home)?["buildsFolder"].is_null());
     Ok(())
@@ -209,10 +206,10 @@ fn publication_failure_restores_both_installations_and_all_registry_rows() -> Re
         stub(&library.join(tag).join(exe), tag.as_bytes())?;
         let folder = library.join(tag).join("builds/default");
         stub(&folder.join("game.bin"), tag.as_bytes())?;
-        rows.push(json!({"version":tag,"default":tag==a,"folder":folder}));
+        let record = json!({"format":1,"id":tag,"version":tag});
+        home::write_json(&library.join(tag).join(game::registry::RECORD), &record)?;
+        rows.push(record);
     }
-    let registry = json!({"format":1,"builds":rows,"unknown":"keep"});
-    home::write_json(&home.join(game::registry::OWN), &registry)?;
     fs::create_dir(&to)?;
     let target = to.canonicalize()?.join(b);
     let hash = Sha256::digest(target.as_os_str().as_encoded_bytes());
@@ -225,7 +222,12 @@ fn publication_failure_restores_both_installations_and_all_registry_rows() -> Re
     assert!(result.is_err());
     assert_eq!(fs::read(&occupied)?, b"unrelated ownership record");
     assert!(home::settings(&home)?["buildsFolder"].is_null());
-    assert_eq!(home::read_json(&home.join(game::registry::OWN))?, registry);
+    for (tag, record) in [a, b].iter().zip(&rows) {
+        assert_eq!(
+            &home::read_json(&library.join(tag).join(game::registry::RECORD))?,
+            record
+        );
+    }
     assert!(fs::read_dir(&to)?.next().is_none());
     for tag in [a, b] {
         assert_eq!(
@@ -310,8 +312,8 @@ fn moves_profiles_and_custom_installs_together_and_can_restore_the_default() -> 
     )?;
     home::patch_settings(&control, &json!({"work":cache}))?;
     home::write_json(
-        &control.join(game::registry::OWN),
-        &json!({"format":1,"builds":[{"id":tag,"version":tag,"folder":folder.join("builds/default")}]}),
+        &folder.join(game::registry::RECORD),
+        &json!({"format":1,"id":tag,"version":tag}),
     )?;
     let cancel = AtomicBool::new(false);
     Change::prepare(&control, "buildsFolder", Some(&custom))?.apply(true, &cancel)?;
@@ -354,7 +356,7 @@ fn moves_profiles_and_custom_installs_together_and_can_restore_the_default() -> 
     let moved = dest.join("versions").join(tag);
     assert_eq!(fs::read(moved.join("builds/default/game.bin"))?, b"version");
     assert_eq!(
-        game::registry::read(&control, game::registry::OWN)?["builds"][0]["folder"],
+        game::registry::view(&control)?["builds"][0]["folder"],
         json!(moved.join("builds/default"))
     );
     #[cfg(unix)]

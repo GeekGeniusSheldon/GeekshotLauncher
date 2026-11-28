@@ -42,7 +42,7 @@ impl BuildIntent {
         if let Self::Rebuild(instance) | Self::Update(instance) = self {
             *instance = versions
                 .iter()
-                .find(|v| v.id == instance.id && v.tag == instance.tag)
+                .find(|v| v.id == instance.id && v.folder == instance.folder)
                 .context("The selected installation changed. Open the build again.")?
                 .clone();
         }
@@ -69,19 +69,19 @@ impl BuildIntent {
     fn validate(&self, home_dir: &Path, folder: &Path) -> Result<()> {
         let listed = versions::listed(home_dir)?;
         if let Some(instance) = self.instance() {
+            // An update in place retags the folder once its new tools are there.
             ensure!(
                 listed.iter().any(|v| v.folder == instance.folder
-                    && v.tag == instance.tag
-                    && v.id == instance.id),
+                    && v.id == instance.id
+                    && (self.updating() || v.tag == instance.tag)),
                 "The selected version changed. Open the build again."
             );
         }
         match self {
-            Self::Rebuild(instance) => ensure!(
-                folder == instance.folder,
-                "The rebuild destination changed."
-            ),
-            Self::New | Self::Update(_) => ensure!(
+            Self::Rebuild(instance) | Self::Update(instance) => {
+                ensure!(folder == instance.folder, "The build destination changed.")
+            }
+            Self::New => ensure!(
                 !listed.iter().any(|v| v.folder == folder)
                     && !super::library::build_output_exists(folder)?,
                 "This build destination is already occupied. Choose the version again."
@@ -191,9 +191,14 @@ pub(super) fn open(
     g.set_dlss(enabled("dlss", "dlss") && super::licenses::accepted("dlss", &ctx.settings));
     g.set_xess(enabled("xess", "xess") && super::licenses::accepted("xess", &ctx.settings));
     g.set_fsr(enabled("fsr", "fsr4") && super::licenses::accepted("fsr4", &ctx.settings));
+    // A rebuild or update keeps the language the version's game was built in.
+    let built_language = intent
+        .instance()
+        .and_then(|version| super::builder_cli::built_language(&version.folder));
     g.set_language(
-        ctx.settings["language"]
-            .as_str()
+        built_language
+            .as_deref()
+            .or(ctx.settings["language"].as_str())
             .filter(|s| LANGS.contains(s))
             .unwrap_or("en-US")
             .into(),
@@ -253,8 +258,8 @@ pub(super) fn location(ui: &MainWindow, ctx: &Context, intent: &BuildIntent) {
     let g = ui.global::<Game>();
     g.set_work_folder(ctx.cache.to_string_lossy().as_ref().into());
     let target = match intent {
-        BuildIntent::Rebuild(instance) => instance.folder.clone(),
-        BuildIntent::New | BuildIntent::Update(_) => super::install_root(&ctx.home, &ctx.settings),
+        BuildIntent::Rebuild(instance) | BuildIntent::Update(instance) => instance.folder.clone(),
+        BuildIntent::New => super::install_root(&ctx.home, &ctx.settings),
     };
     let storage = super::requirements::BuildSpace::inspect(&ctx.cache, &target);
     g.set_build_space(storage.available().into());
@@ -343,6 +348,9 @@ pub(super) fn check(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
                 "The selected version changed."
             );
             instance.folder.join(super::process::executable())
+        } else if let BuildIntent::Update(instance) = &intent {
+            // The new tools go into the version's own folder. Its game stays until the build.
+            releases::update_tools(&ctx, &target, &instance.folder, cancel, progress)?
         } else {
             releases::ensure_build_destination(&ctx, &target, cancel, progress)?
         };
@@ -373,7 +381,7 @@ pub(super) fn check(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
         })();
         let mod_review = checked.inspect_err(|_| {
             if cancel.check().is_err()
-                && !matches!(intent, BuildIntent::Rebuild(_))
+                && matches!(intent, BuildIntent::New)
                 && let Some(folder) = exe.parent()
                 && let Err(error) = super::library::discard_build(&ctx.home, folder, Some(&source))
             {
@@ -604,7 +612,7 @@ fn build_and_register(
     let destination = p.exe.parent().context("Invalid builder folder")?;
     let folder = build_output(p, options, settings, cancel, progress, monitor, record)
         .inspect_err(|_| {
-            if cancel.check().is_err() && !matches!(p.intent, BuildIntent::Rebuild(_)) {
+            if cancel.check().is_err() && matches!(p.intent, BuildIntent::New) {
                 match super::library::discard_build(&p.ctx.home, destination, Some(&p.game)) {
                     Ok(()) => record("launcher", "[INFO] Removed the cancelled build folder"),
                     Err(error) => record(
@@ -623,49 +631,9 @@ fn build_and_register(
     if !cfg!(windows) && options.fsr {
         super::upscaler::install_for_build(destination, &folder)?;
     }
-    let register = |folder: &Path, retired_stage: Option<&Path>| {
-        versions::register(
-            &p.ctx.home,
-            &p.tag,
-            &p.game,
-            folder,
-            &upscalers,
-            p.intent.instance(),
-            retired_stage,
-        )
-    };
-    let folder = if let BuildIntent::Update(old) = &p.intent {
-        let _library = super::move_lease(&p.ctx.home)?;
-        players::ensure_paths_idle(&[&old.folder, destination])?;
-        ensure!(
-            versions::listed(&p.ctx.home)?
-                .iter()
-                .any(|v| v.id == old.id && v.tag == old.tag && v.folder == old.folder),
-            "The selected installation changed during the upgrade."
-        );
-        let installed = old.folder.join(folder.strip_prefix(destination)?);
-        let preserved = replace_instance(&p.ctx.home, &old.folder, destination, || {
-            register(&installed, Some(destination))
-        })?;
-        for path in preserved {
-            record(
-                "launcher",
-                &format!("[WARN] Kept an existing installation entry at {path:?}"),
-            );
-        }
-        installed
-    } else {
-        register(&folder, None)?;
-        folder
-    };
+    versions::register(&p.ctx.home, &p.tag, &p.game, &folder, &upscalers)?;
     if matches!(p.intent, BuildIntent::New) {
         let _ = std::fs::remove_file(destination.join(versions::INSTALLING));
-    }
-    if let BuildIntent::Update(old) = &p.intent
-        && old.default
-    {
-        let selected = versions::selected(&p.ctx.home, Some(&folder))?;
-        versions::make_default(&p.ctx.home, &selected)?;
     }
     let selected = versions::selected(&p.ctx.home, Some(&folder))?;
     let managed = selected.configure_managed_play(&p.ctx.home)?;
@@ -687,8 +655,8 @@ fn build_and_register(
     }
     home::patch_settings(&p.ctx.home, &patch)?;
     if p.intent.updating() {
-        progress("Checking older installations…", None);
-        record("launcher", "[INFO] Checking older installations");
+        progress("Checking unused builder downloads…", None);
+        record("launcher", "[INFO] Checking unused builder downloads");
         if let Err(e) = super::prune::after_update(&p.ctx.home) {
             eprintln!("Version cleanup deferred: {e}");
         }
@@ -724,8 +692,12 @@ fn build_output(
             .context("Choose your Vulkan FSR 4 library.")?;
         super::upscaler::pin(destination, Path::new(source))?;
     }
+    if let Some(instance) = p.intent.instance() {
+        // Never rebuild a version its profile or game is using.
+        players::ensure_paths_idle(&[&instance.folder, &p.ctx.profile])?;
+    }
     let marker = destination.join(versions::INSTALLING);
-    if !matches!(p.intent, BuildIntent::Rebuild(_)) && !marker.try_exists()? {
+    if matches!(p.intent, BuildIntent::New) && !marker.try_exists()? {
         std::fs::File::create_new(&marker)?;
     }
     let _stay_awake = super::awake::BuildInhibitor::acquire();
@@ -758,9 +730,6 @@ fn build_output(
     Ok(folder)
 }
 
-mod upgrade_files;
-use upgrade_files::{carry_runtime_files, collision_destination, occupied};
-
 fn check_upgrade_paths(home: &Path, folder: &Path) -> Result<()> {
     use crate::storage::InstallationProtection;
     match crate::storage::installation_protection(home, folder)? {
@@ -772,106 +741,6 @@ fn check_upgrade_paths(home: &Path, folder: &Path) -> Result<()> {
         ),
         None => Ok(()),
     }
-}
-
-/// Keep the ownership marker and unrelated files. Move the old build to the
-/// staging slot so normal manifest-aware cleanup can reclaim its outputs.
-fn replace_instance(
-    home: &Path,
-    active: &Path,
-    staged: &Path,
-    register: impl FnOnce() -> Result<()>,
-) -> Result<Vec<PathBuf>> {
-    use std::fs;
-    ensure!(
-        super::owned_folder(home, active) && super::owned_folder(home, staged),
-        "The installation ownership changed."
-    );
-    check_upgrade_paths(home, active)?;
-    let guards = versions::upgrade_tree(active)?;
-    if cfg!(windows) {
-        drop(guards);
-    }
-    let temp = tempfile::Builder::new()
-        .prefix(".replacing-")
-        .tempdir_in(staged)?;
-    let mut moves = Vec::new();
-    let mut relocate = |from: PathBuf, to: PathBuf| -> Result<()> {
-        let (root, label) = if to.starts_with(temp.path()) {
-            (temp.path(), "temporary upgrade folder")
-        } else if to.starts_with(active) {
-            (active, "installed version")
-        } else {
-            (staged, "staged version")
-        };
-        let relative = to.strip_prefix(root)?;
-        match crate::fsx::rename_new(&from, &to) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => bail!(
-                "An upgrade destination is occupied. The {label} already contains {relative:?}."
-            ),
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("Could not move an upgrade entry to {relative:?} in the {label}")
-                });
-            }
-        }
-        moves.push((from, to));
-        Ok(())
-    };
-    let mut preserved = Vec::new();
-    let result = (|| -> Result<()> {
-        for entry in fs::read_dir(active)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name == super::upscaler::LIBRARY && !occupied(&staged.join(&name))? {
-                continue;
-            }
-            if name != ".longshot-launcher-owner"
-                && (super::library::tool_file(&name) || name == "builds")
-            {
-                relocate(entry.path(), temp.path().join(name))?;
-            }
-        }
-        for entry in fs::read_dir(staged)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if entry.path() != temp.path()
-                && name != ".longshot-launcher-owner"
-                && name != versions::INSTALLING
-            {
-                let source = entry.path();
-                let target = active.join(name);
-                if occupied(&target)? {
-                    let saved = collision_destination(&target, &source)?;
-                    let relative = saved.strip_prefix(active)?.to_owned();
-                    relocate(target.clone(), saved)?;
-                    preserved.push(relative);
-                }
-                relocate(source, target)?;
-            }
-        }
-        for entry in fs::read_dir(temp.path())? {
-            let entry = entry?;
-            relocate(entry.path(), staged.join(entry.file_name()))?;
-        }
-        carry_runtime_files(staged, active, temp.path(), &mut relocate)?;
-        register()
-    })();
-    if let Err(error) = result {
-        for (from, to) in moves.into_iter().rev() {
-            if let Err(rollback) = crate::fsx::rename_new(&to, &from) {
-                let kept = temp.keep();
-                anyhow::bail!(
-                    "{error}; rollback failed: {rollback}. Recovery files: {}",
-                    kept.display()
-                );
-            }
-        }
-        return Err(error);
-    }
-    super::prune::mark_retired(staged);
-    Ok(preserved)
 }
 
 /// `folder`, the game folder the builder reported, in the spelling of the version folder `version`, when it is a folder
@@ -892,37 +761,18 @@ fn run_builder(
     monitor: &mut super::forecast::Monitor,
     record: &mut dyn FnMut(&str, &str),
 ) -> Result<PathBuf> {
-    let upscalers = options.upscalers();
-    let mut cmd = p.ctx.command(&p.exe, false)?;
-    cmd.arg("build")
-        .arg("--profile")
-        .arg(&p.ctx.profile)
-        .arg("--game")
-        .arg(&p.game)
-        .arg("--language")
-        .arg(&options.language);
-    p.ctx.configure(&mut cmd)?;
-    cmd.arg("--upscaler").arg(if upscalers.is_empty() {
-        "none".to_string()
-    } else {
-        upscalers.join(",")
-    });
-    let licenses: Vec<_> = upscalers
-        .iter()
-        .filter_map(|module| super::licenses::vendor(module))
-        .collect();
-    if !licenses.is_empty() {
-        cmd.arg("--accept-licenses").arg(licenses.join(","));
-    }
-    if !options.shaders {
-        cmd.arg("--no-prepare-shaders");
-    }
     let available = thread::available_parallelism().map_or(1, usize::from) as u32;
-    let jobs = super::forecast::workers(settings["buildWorkers"].as_u64(), available);
-    cmd.arg("--jobs").arg(jobs.to_string());
-    if p.ctx.statistics() {
-        cmd.arg("--send-build-statistics");
-    }
+    let cmd = super::builder_cli::build(
+        &p.ctx,
+        &p.exe,
+        &super::builder_cli::Build {
+            game: &p.game,
+            language: &options.language,
+            upscalers: &options.upscalers(),
+            prepare_shaders: options.shaders,
+            jobs: super::forecast::workers(settings["buildWorkers"].as_u64(), available),
+        },
+    )?;
     #[cfg(windows)]
     if options.shaders && super::nvidia::windows::adjust().unwrap_or(false) {
         progress(
@@ -1027,240 +877,74 @@ mod tests {
     }
 
     #[test]
-    fn replacing_an_organized_build_preserves_its_runtime_settings() -> Result<()> {
+    fn an_update_builds_in_the_same_folder_and_keeps_the_id_and_player_files() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        let active = root.join("versions/nightly-1");
-        let staged = root.join("versions/nightly-2");
-        for (folder, settings) in [(&active, "player choices"), (&staged, "defaults")] {
-            crate::game::fake_version(folder)?;
-            let build = folder.join("builds/default");
-            fs::create_dir_all(build.join("data"))?;
-            fs::create_dir_all(build.join("config"))?;
-            fs::write(build.join("data/image.bin"), b"fixture")?;
-            fs::write(build.join("config/settings.ini"), settings)?;
-        }
-        let runtime = active.join("builds/default/config/settings.ini");
-        let private = active.join("settings.ini");
-        fs::write(&private, "unrelated")?;
-        let error = replace_instance(root, &active, &staged, || panic!("unexpected registration"))
-            .unwrap_err();
-        assert!(error.to_string().contains("protected data"));
-        assert_eq!(fs::read(&private)?, b"unrelated");
-        fs::remove_file(private)?;
-
-        replace_instance(root, &active, &staged, || Ok(()))?;
-        assert_eq!(fs::read(runtime)?, b"player choices");
-        Ok(())
-    }
-
-    #[test]
-    fn failed_registration_restores_both_builds() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let home = temp.path();
-        let active = home.join("versions/1111222233334444");
-        let staged = home.join("versions/aaaabbbbccccdddd");
-        for (path, contents) in [(&active, "old"), (&staged, "new")] {
-            crate::game::fake_version(path)?;
-            fs::write(path.join("builds/default/output"), contents)?;
-            fs::write(path.join("builds/default/longshot_options.ini"), contents)?;
-        }
-        fs::write(active.join("personal.txt"), "keep")?;
-        let conflict = staged.join("personal.txt");
-        fs::write(&conflict, "staged")?;
-        let result = replace_instance(home, &active, &staged, || bail!("registration failed"));
-        assert_eq!(result.unwrap_err().to_string(), "registration failed");
-        assert_eq!(fs::read(active.join("builds/default/output"))?, b"old");
-        assert_eq!(fs::read(staged.join("builds/default/output"))?, b"new");
-        assert_eq!(fs::read(active.join("personal.txt"))?, b"keep");
-        assert_eq!(fs::read(&conflict)?, b"staged");
-        assert!(!active.join("personal.txt.pre-upgrade").exists());
-        assert_eq!(
-            fs::read(active.join("builds/default/longshot_options.ini"))?,
-            b"old"
-        );
-        assert_eq!(
-            fs::read(staged.join("builds/default/longshot_options.ini"))?,
-            b"new"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn upgrade_replaces_the_fsr_pin_and_keeps_conflicting_local_files() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let home = temp.path();
-        let active = home.join("versions/nightly-1");
-        let staged = home.join("versions/nightly-2");
-        let library = super::super::upscaler::LIBRARY;
-        for (folder, text) in [(&active, "old"), (&staged, "new")] {
-            crate::game::fake_version(folder)?;
-            fs::write(folder.join(library), text)?;
-            fs::write(folder.join("personal.txt"), text)?;
-        }
-        fs::write(active.join("personal.txt.pre-upgrade"), b"previous backup")?;
-
-        let preserved = replace_instance(home, &active, &staged, || Ok(()))?;
-        assert_eq!(fs::read(active.join(library))?, b"new");
-        assert_eq!(fs::read(staged.join(library))?, b"old");
-        assert_eq!(preserved, [PathBuf::from("personal.txt.pre-upgrade-1")]);
-        assert_eq!(fs::read(active.join("personal.txt"))?, b"new");
-        assert_eq!(fs::read(active.join("personal.txt.pre-upgrade-1"))?, b"old");
-        assert_eq!(
-            fs::read(active.join("personal.txt.pre-upgrade"))?,
-            b"previous backup"
-        );
-
-        let no_fsr = home.join("versions/nightly-3");
-        crate::game::fake_version(&no_fsr)?;
-        assert!(replace_instance(home, &active, &no_fsr, || Ok(()))?.is_empty());
-        assert_eq!(fs::read(active.join(library))?, b"new");
-        Ok(())
-    }
-
-    #[test]
-    fn updating_an_instance_keeps_an_existing_copy_of_its_target_intact() -> Result<()> {
-        use sha2::{Digest, Sha256};
-        let temp = tempfile::tempdir()?;
-        let home_dir = temp.path();
-        let source = home_dir.join("copy.nup");
-        fs::write(&source, b"synthetic")?;
-        let profile = home_dir.join("profiles/default");
+        let version = root.join("versions/0123456789abcdef");
+        let build = version.join("builds/default");
+        fs::create_dir_all(&build)?;
+        let profile = root.join("profiles/default");
         fs::create_dir_all(&profile)?;
         home::write_json(
             &profile.join("profile.json"),
-            &json!({"v":1,"name":"Player","version":"1111222233334444"}),
+            &json!({"v":1,"name":"Default","version":"0123456789abcdef"}),
         )?;
-        let ctx = Context::load(home_dir)?;
-        let name = super::super::process::executable();
-        let target = "v3.2.1";
-        let mut rows = Vec::new();
-        let script = b"#!/bin/sh
-set -eu
-mkdir -p builds/default
-echo made > builds/default/example
-printf '{\"v\":1,\"type\":\"done\",\"folder\":\"%s/builds/default\"}\n' \"$PWD\"
-";
-        for (id, tag) in [("1111222233334444", "v3.2.0"), ("aaaabbbbccccdddd", target)] {
-            let version = home_dir.join("versions").join(id);
-            let folder = version.join("builds/default");
-            fs::create_dir_all(&folder)?;
-            fs::write(folder.join("example"), id)?;
-            home::write_json(
-                &folder.join("longshot_build.json"),
-                &json!({"format":1,"files":{"example":{"sha256":format!("{:x}", Sha256::digest(id.as_bytes()))}}}),
-            )?;
-            fs::write(version.join(name), script)?;
-            fs::set_permissions(version.join(name), fs::Permissions::from_mode(0o755))?;
-            home::write_json(
-                &version.join("longshot_release.json"),
-                &json!({"v":1,"version":tag,"platform":releases::PLATFORM,"program":name,"full":{"size":script.len(),"sha256":format!("{:x}",Sha256::digest(script))}}),
-            )?;
-            rows.push(
-                json!({"id":id,"version":tag,"folder":folder,"default":id=="1111222233334444"}),
-            );
-        }
-        home::write_json(
-            &home_dir.join(crate::game::registry::OWN),
-            &json!({"format":1,"builds":rows}),
-        )?;
-        let selected = versions::selected(home_dir, None)?;
-        let target_folder = home_dir.join("versions/aaaabbbbccccdddd");
-        let original = target_folder.join("builds/default/example");
-        let active_path = selected.folder.clone();
-        let runtime = active_path.join("builds/default");
-        fs::write(runtime.join("longshot_options.ini"), "custom options")?;
-        fs::write(runtime.join("language.txt"), "fr")?;
-        fs::create_dir_all(runtime.join("mods"))?;
-        fs::write(runtime.join("mods/custom.txt"), b"user mod")?;
-        fs::create_dir_all(runtime.join("cache/prompts"))?;
-        fs::write(runtime.join("cache/prompts/Common.key"), "stale")?;
-        fs::create_dir_all(runtime.join("logs"))?;
-        fs::create_dir_all(runtime.join("bug-reports/pending"))?;
+        let exe = version.join(crate::game::process::executable());
         fs::write(
-            runtime.join("bug-reports/pending/report.txt"),
-            "local report",
+            &exe,
+            r#"#!/bin/sh
+set -eu
+if [ "$1" = build ]; then
+    printf '%s\n' "$@" >build.args
+    mkdir -p builds/default
+    echo new > builds/default/game.bin
+    printf '{"v":1,"type":"done","folder":"%s/builds/default"}\n' "$PWD"
+fi
+"#,
         )?;
-        let intent = BuildIntent::Update(selected);
-        assert!(intent.validate(home_dir, &target_folder).is_err());
-        let other = versions::selected(home_dir, Some(&target_folder))?;
-        assert!(
-            BuildIntent::Rebuild(other.clone())
-                .validate(home_dir, &other.folder)
-                .is_ok()
-        );
-        assert!(
-            BuildIntent::Rebuild(other)
-                .validate(home_dir, &home_dir.join("versions/v3.2.0"))
-                .is_err()
-        );
-        let cancel = Cancel::default();
-        let exe = releases::ensure_build_destination(
-            &ctx,
-            &Target::Release(target.into()),
-            &cancel,
-            &mut |_, _| {},
-        )?;
-        let dest = exe.parent().unwrap().to_owned();
-        assert_ne!(dest, target_folder);
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
+        fs::write(build.join("game.bin"), b"old")?;
+        fs::write(build.join("longshot_options.ini"), b"player choices")?;
+        let game = root.join("my copy.nup");
+        fs::write(&game, [])?;
+        versions::register(root, "nightly-1-aaaaaaaa", &game, &build, &[])?;
+        let instance = versions::selected(root, None)?;
+        let before = crate::game::registry::record(&version).unwrap();
         let options = Options {
             dlss: false,
             fsr: false,
             xess: false,
-            language: "en-US".into(),
+            language: "fr".into(),
             shaders: false,
         };
         execute_build(
             Prepared {
-                ctx,
+                ctx: Context::load(root)?,
+                game: game.clone(),
                 exe,
-                game: source,
-                tag: target.into(),
-                intent,
+                tag: "nightly-2-bbbbbbbb".into(),
+                intent: BuildIntent::Update(instance),
             },
             &options,
             &json!({}),
-            &cancel,
+            &Cancel::default(),
             &mut |_, _| {},
             &mut super::super::forecast::Monitor::new(None, &json!({}), false, true),
         )?;
-        assert_eq!(fs::read_to_string(original)?, "aaaabbbbccccdddd");
+        assert_eq!(fs::read(build.join("game.bin"))?, b"new\n");
         assert_eq!(
-            fs::read_to_string(active_path.join("builds/default/example"))?,
-            "made\n"
+            fs::read(build.join("longshot_options.ini"))?,
+            b"player choices"
         );
-        assert_eq!(
-            fs::read(runtime.join("longshot_options.ini"))?,
-            b"custom options"
-        );
-        assert_eq!(fs::read(runtime.join("language.txt"))?, b"fr");
-        assert_eq!(
-            fs::read(runtime.join("bug-reports/pending/report.txt"))?,
-            b"local report"
-        );
-        assert!(!runtime.join("cache/prompts/Common.key").exists());
-        assert_eq!(fs::read(runtime.join("mods/custom.txt"))?, b"user mod");
-        assert!(!fs::read_dir(home_dir.join("versions"))?.any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("preserved-files-")
-        }));
-        let installed = versions::listed(home_dir)?;
-        assert!(!dest.exists(), "the superseded build must be reclaimed");
-        assert_eq!(installed.len(), 2);
-        assert!(installed.iter().all(|v| v.tag == target));
-        assert!(
-            installed
-                .iter()
-                .any(|v| v.id == "1111222233334444" && v.folder == active_path)
-        );
-        assert!(
-            installed
-                .iter()
-                .any(|v| v.id == "aaaabbbbccccdddd" && v.folder == target_folder)
-        );
-        assert_eq!(versions::selected(home_dir, None)?.id, "1111222233334444");
+        let args = fs::read_to_string(version.join("build.args"))?;
+        assert!(args.contains("--language\nfr\n"));
+        assert!(args.contains("--upscaler\nnone\n"));
+        let record = crate::game::registry::record(&version).unwrap();
+        assert_eq!(record["id"], before["id"]);
+        assert_eq!(record["version"], "nightly-2-bbbbbbbb");
+        assert_eq!(record["previousTags"], json!(["nightly-1-aaaaaaaa"]));
+        assert_eq!(fs::read_dir(root.join("versions"))?.count(), 1);
+        assert_eq!(versions::selected(root, None)?.folder, version);
         Ok(())
     }
 

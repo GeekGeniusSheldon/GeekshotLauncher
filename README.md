@@ -53,7 +53,7 @@ Longshot does not include or download NVIDIA's DLSS 5. On Windows with an NVIDIA
 
 ## Updates and storage
 
-**Game updates** replace the installation you choose in Versions. **Launcher updates** follow the channel in **Settings → Launcher**. When an update is available, Home offers **View changelog** and **Update launcher**. Switching channels in Settings shows the installed and offered releases. Choose **Install and restart** to switch.
+**Game updates** bring the installation you choose in Versions to the new release in its own folder, keeping its saves and settings ([how](docs/paths.md#updating-a-version)). **Launcher updates** follow the channel in **Settings → Launcher**. When an update is available, Home offers **View changelog** and **Update launcher**. Switching channels in Settings shows the installed and offered releases. Choose **Install and restart** to switch.
 
 When upgrading from the previous stable launcher, compatible installations are imported and saves and mods are copied into profiles. Returning to stable opens the original files. Older stable releases understand the original portable layouts. To use one from a new `Longshot/.portable` setup, open an installed copy and switch its channel to Stable. [Moving from stable](docs/saves.md#moving-from-the-stable-launcher)
 

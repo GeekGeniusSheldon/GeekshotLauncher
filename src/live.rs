@@ -97,10 +97,11 @@ impl Snapshot {
                 result.tags.record(&tag);
             }
         }
-        result.versions.record(&root.join(game::registry::OWN));
+        result.versions.record(&root.join(game::registry::LIBRARY));
         let library = game::install_root(root, &settings);
         result.versions.record(&library);
         for folder in children(&library).filter(|p| players::is_dir(p)) {
+            result.versions.record(&folder.join(game::registry::RECORD));
             result
                 .versions
                 .record(&folder.join("longshot_release.json"));

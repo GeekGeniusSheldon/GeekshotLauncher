@@ -139,38 +139,26 @@ fn migrate_library(home: &Path, path: &Path) -> Result<()> {
         return Ok(());
     }
     let versions = super::versions::listed(home)?;
-    let records = super::versions::registry(home)?;
+    let records = super::registry::described(home)?;
     for profile in crate::players::list_profiles(home)? {
         let base = name(&profile.dir, &profile.file);
         for version in &versions {
-            let row = records["builds"]
-                .as_array()
-                .unwrap()
+            let record = records
                 .iter()
-                .find(|row| row["id"] == version.id);
-            let records = records["builds"].as_array().unwrap();
+                .find(|entry| entry.folder == version.folder)
+                .map(|entry| &entry.record);
+            // A shortcut made before an earlier launcher moved this version still names its old folder.
             let historical_owner = |folder: &Path| {
                 records
                     .iter()
-                    .filter(|r| library::history(home, r).iter().any(|p| p == folder))
+                    .filter(|entry| library::history(&entry.record).iter().any(|p| p == folder))
                     .count()
             };
-            if row.is_none()
-                && super::is_retired(&version.folder)
-                && historical_owner(&version.folder) > 0
-            {
-                continue;
-            }
-            let mut folders = row.map(|r| library::history(home, r)).unwrap_or_default();
+            let mut folders = record.map(library::history).unwrap_or_default();
             folders.retain(|old| {
-                (!old.exists() || super::is_retired(old))
+                (!old.exists() || super::registry::record(old).is_none())
                     && historical_owner(old) == 1
-                    && !records.iter().any(|r| {
-                        r["folder"]
-                            .as_str()
-                            .and_then(|p| Path::new(p).ancestors().nth(2))
-                            == Some(old)
-                    })
+                    && !records.iter().any(|entry| &entry.folder == old)
             });
             folders.push(version.folder.clone());
             let target = version.folder.join(executable());

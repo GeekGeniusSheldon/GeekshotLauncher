@@ -1,6 +1,7 @@
 //! The release builder owns the build, update and game processes. The launcher supplies the
 //! selected profile, validates release downloads and presents the builder's v1 JSON events.
 mod autocheck;
+mod builder_cli;
 mod catalog;
 mod channel;
 mod chooser;
@@ -9,7 +10,6 @@ mod forecast;
 mod licenses;
 mod preload;
 mod prune;
-pub(crate) use prune::retry_retired;
 pub(crate) use requirements::disk as available_bytes;
 mod process;
 mod recovery;
@@ -47,7 +47,7 @@ pub(crate) use library::FETCH_LOCK;
 pub(crate) use library::{check_move_record, forget_moved_version, record_moved_version};
 pub use library::{install_root, managed_folders, owned_folder};
 
-/// Includes playable discovered installations as well as every registered instance.
+/// Every version folder that describes itself.
 pub(crate) fn playable_folders(root: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
     Ok(versions::storage_versions(root)?
         .into_iter()
@@ -55,7 +55,7 @@ pub(crate) fn playable_folders(root: &Path) -> anyhow::Result<Vec<std::path::Pat
         .collect())
 }
 
-pub(crate) use prune::{is_retired, move_lease};
+pub(crate) use prune::move_lease;
 mod notes;
 pub(crate) use notes::launcher_body;
 mod nvidia;

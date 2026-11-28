@@ -481,14 +481,15 @@ fn play_options(builder: &Path, profile: &Path) -> Result<String> {
     ))
 }
 
-pub(super) fn history(home: &Path, row: &serde_json::Value) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = row["previousFolders"]
+/// Folders this version lived in before an earlier launcher updated it by moving it.
+pub(super) fn history(record: &serde_json::Value) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = record["previousFolders"]
         .as_array()
         .into_iter()
         .flatten()
-        .chain(std::iter::once(&row["previousFolder"]))
         .filter_map(|p| p.as_str())
-        .map(|p| home.join(p))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
         .collect();
     paths.sort();
     paths.dedup();
@@ -499,31 +500,21 @@ pub(super) fn instance_id(home: &Path, builder: &Path) -> Result<Option<String>>
     let Some(folder) = builder.parent() else {
         return Ok(None);
     };
-    let data = super::super::versions::registry(home)?;
-    let rows = data["builds"].as_array().unwrap();
-    let active = rows.iter().find(|row| {
-        row["folder"]
-            .as_str()
-            .and_then(|s| Path::new(s).ancestors().nth(2))
-            == Some(folder)
-    });
-    if active.is_none() && super::super::versions::disk_release(folder).is_some() {
-        return Ok(Some(super::super::versions::discovered_id(folder)));
+    let records = super::super::registry::described(home)?;
+    if let Some(active) = records.iter().find(|entry| entry.folder == folder) {
+        return Ok(Some(active.id().to_owned()));
     }
-    let row = active.or_else(|| {
-        if folder.exists() && !super::super::is_retired(folder) {
-            return None;
-        }
-        let mut owners = rows
-            .iter()
-            .filter(|row| history(home, row).contains(&folder.to_owned()));
-        let owner = owners.next()?;
-        owners.next().is_none().then_some(owner)
-    });
-    Ok(row
-        .and_then(|r| r["id"].as_str())
-        .filter(|id| super::super::versions::valid_name(id))
-        .map(str::to_owned))
+    if folder.exists() {
+        return Ok(None);
+    }
+    let mut owners = records
+        .iter()
+        .filter(|entry| history(&entry.record).contains(&folder.to_owned()));
+    let owner = owners.next();
+    Ok(owner
+        .filter(|_| owners.next().is_none())
+        .map(|entry| entry.id().to_owned())
+        .filter(|id| super::super::versions::valid_name(id)))
 }
 
 fn launcher_command(builder: &Path, profile: &Path, home: &Path) -> Result<(String, String)> {
@@ -988,15 +979,7 @@ mod tests {
             &build.join("longshot_build.json"),
             &serde_json::json!({"format":1,"builder":"nightly-1","upscalers":[]}),
         )?;
-        versions::register(
-            root,
-            "nightly-1",
-            &root.join("input.nup"),
-            &build,
-            &[],
-            None,
-            None,
-        )?;
+        versions::register(root, "nightly-1", &root.join("input.nup"), &build, &[])?;
         let builder = active.join(executable());
         let game = argument(&builder)?;
         let app = app_id(&game, "Longshot");

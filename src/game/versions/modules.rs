@@ -1,9 +1,10 @@
-//! The registry owns module choices for each installation. The builder reads the
+//! Each version folder's record owns its module choices. The builder reads the
 //! selected installation's choices on Play and decides if its output is stale.
-use super::{Builder, Version, by_folder, registry};
+use super::{Builder, Version, by_folder};
 use crate::game::licenses;
+use crate::game::registry;
 use crate::{home, players};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -80,34 +81,14 @@ pub(in crate::game) fn set_modules(home_dir: &Path, folder: &Path, enabled: &[&s
         licenses::for_module(module, cfg!(windows))?;
     }
     let selected = by_folder(home_dir, folder)?;
-    let mut data = registry(home_dir)?;
-    let rows = data["builds"].as_array_mut().expect("validated registry");
-    let row = if let Some(index) = rows.iter().position(|row| {
-        row["folder"]
-            .as_str()
-            .is_some_and(|path| selected.owns_build(Path::new(path)))
-    }) {
-        &mut rows[index]
-    } else {
-        ensure!(
-            !rows.iter().any(|row| row["id"] == selected.id),
-            "Another installation already uses this identifier."
-        );
-        rows.push(json!({
-            "id": selected.id,
-            "name": selected.tag,
-            "version": selected.tag,
-            "folder": selected.folder.join("builds/default"),
-            "default": selected.default,
-        }));
-        rows.last_mut().unwrap()
-    };
+    let mut record = registry::record(&selected.folder)
+        .context("This version folder has no record. Choose it again.")?;
     let keep_xess = !cfg!(windows) && selected.stored_modules()?.contains(&"xess");
-    write(row, enabled);
+    write(&mut record, enabled);
     if keep_xess {
-        row["xess"] = json!(true);
+        record["xess"] = json!(true);
     }
-    crate::game::registry::write(home_dir, &data)?;
+    registry::write_record(&selected.folder, &record)?;
     by_folder(home_dir, folder)?.configure_managed_play(home_dir)?;
     Ok(())
 }

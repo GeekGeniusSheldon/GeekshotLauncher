@@ -543,12 +543,14 @@ fn release_into_with(
             // A failed or cancelled fetch must never leave an executable that
             // the next launch could mistake for a completed download.
             let staged = tempfile::tempdir_in(&dest)?;
-            let mut fetch = ctx.command(&base.folder.join(executable()), false)?;
-            fetch.arg("fetch").arg(tag).arg("--out").arg(staged.path());
-            for b in &bases {
-                fetch.arg("--from").arg(&b.folder);
-            }
-            fetch.args(["--output", "json"]);
+            let from: Vec<_> = bases.iter().map(|b| b.folder.clone()).collect();
+            let fetch = super::builder_cli::fetch(
+                ctx,
+                &base.folder.join(executable()),
+                tag,
+                staged.path(),
+                &from,
+            )?;
             run(fetch, "fetched", cancel, notify)?.require("Fetching Longshot")?;
             ensure!(
                 copy_prefetch(staged.path(), &dest, tag, cancel)?,
@@ -623,6 +625,98 @@ fn builder_for(
         super::prune::remember(folder);
     }
     result
+}
+
+/// Update a version in place: the target's tools go into the version's own folder,
+/// replacing its builder. Its game, saves and settings stay; the build that follows
+/// brings the game up to date, and a version whose build never ran rebuilds on Play.
+pub(super) fn update_tools(
+    ctx: &Context,
+    target: &Target,
+    folder: &Path,
+    cancel: &Cancel,
+    notify: &mut dyn FnMut(&str, Option<f32>),
+) -> Result<PathBuf> {
+    let _lease = super::prune::fetch_lease(&ctx.home, cancel)?;
+    let exe = folder.join(executable());
+    ensure!(
+        super::owned_folder(&ctx.home, folder) && super::versions::managed_folder(folder),
+        "This copy was added outside the launcher. Choose Add version to install a separate managed copy."
+    );
+    let current = home::read_json(&folder.join(RELEASE_RECORD))?;
+    if matches!(target, Target::Release(_)) && current["version"] == target.tag() {
+        // An earlier update already brought these tools.
+        super::versions::retag(folder, target.tag())?;
+        return Ok(exe);
+    }
+    crate::players::ensure_paths_idle(&[folder, &ctx.profile])?;
+    let staged = tempfile::Builder::new()
+        .prefix(".launcher-update-")
+        .tempdir_in(folder)?;
+    install_builder(ctx, target, staged.path().to_owned(), cancel, notify)?;
+    cancel.check()?;
+    crate::players::ensure_paths_idle(&[folder, &ctx.profile])?;
+    replace_tools(staged.path(), folder)?;
+    super::versions::retag(folder, target.tag())?;
+    // Folders an earlier launcher retired after updating by moving a version.
+    super::prune::remove_legacy_retired(&ctx.home);
+    Ok(exe)
+}
+
+/// Move the downloaded tools over the version's own. The builder goes last, so a
+/// failure part way leaves the earlier builder able to run. Windows refuses to
+/// replace a file another program has open: wait a moment, then say what to do.
+fn replace_tools(staged: &Path, folder: &Path) -> Result<()> {
+    let program = std::ffi::OsString::from(executable());
+    let mut names: Vec<_> = fs::read_dir(staged)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<_>>()?;
+    names.retain(|name| name != super::library::FETCH_LOCK);
+    names.sort_by_key(|name| *name == program);
+    for name in names {
+        let from = staged.join(&name);
+        let to = folder.join(&name);
+        ensure!(
+            !super::versions::linked(&to),
+            "{} in the version folder is a link.",
+            name.to_string_lossy()
+        );
+        ensure!(
+            crate::players::is_file(&from) && !crate::players::is_dir(&to),
+            "The new tools do not fit this version folder."
+        );
+        let mut attempt = 0;
+        loop {
+            match fs::rename(&from, &to) {
+                Ok(()) => break,
+                Err(error) if attempt < 10 && in_use(&error) => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                Err(error) if in_use(&error) => bail!(
+                    "{} is in use, so the update could not replace it. Close Longshot and any program using {}, then choose Update again.",
+                    name.to_string_lossy(),
+                    home::display(folder)
+                ),
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Could not replace {} in {}. Choose Update again.",
+                            name.to_string_lossy(),
+                            home::display(folder)
+                        )
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn in_use(error: &std::io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_ACCESS_DENIED on Windows.
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+        || error.kind() == std::io::ErrorKind::PermissionDenied
 }
 
 fn install_builder(
@@ -798,6 +892,101 @@ mod tests {
             &Cancel::default()
         )?);
         assert_eq!(fs::read(&exe)?, b"fixture executable");
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_replaces_the_tools_in_the_same_folder_and_keeps_the_game() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let ctx = Context {
+            home: t.path().into(),
+            settings: json!({}),
+            profile: t.path().join("profiles/example"),
+            cache: t.path().join("cache/longshot-builder"),
+        };
+        let new = "nightly-21-bbbbbbbb";
+        let cached = download_folder(&ctx, new)?;
+        fs::create_dir_all(&cached)?;
+        fs::write(cached.join(executable()), b"fixture executable")?;
+        home::write_json(
+            &cached.join(RELEASE_RECORD),
+            &json!({"version":new,"platform":PLATFORM,"program":executable(),"full":{"size":18,"sha256":"6f1af2dfc4d7f16dacf404b1f6c9fd4a65cfffb8edde6dcf957463a0e41fb1ed"}}),
+        )?;
+        let folder =
+            super::super::library::new_build(&ctx.home, &ctx.settings, "nightly-20-aaaaaaaa")?;
+        super::super::fake_version(&folder)?;
+        fs::write(folder.join(executable()), b"old builder")?;
+        home::write_json(
+            &folder.join(RELEASE_RECORD),
+            &json!({"version":"nightly-20-aaaaaaaa"}),
+        )?;
+        let save = folder.join("builds/default/user/save/slot.sav");
+        fs::create_dir_all(save.parent().unwrap())?;
+        fs::write(&save, b"progress")?;
+        super::super::versions::register(
+            &ctx.home,
+            "nightly-20-aaaaaaaa",
+            &ctx.home,
+            &folder.join("builds/default"),
+            &[],
+        )?;
+        let id = super::super::versions::listed(&ctx.home)?[0].id.clone();
+        let exe = update_tools(
+            &ctx,
+            &Target::Release(new.into()),
+            &folder,
+            &Cancel::default(),
+            &mut |_, _| {},
+        )?;
+        assert_eq!(exe, folder.join(executable()));
+        assert_eq!(fs::read(&exe)?, b"fixture executable");
+        assert_eq!(
+            home::read_json(&folder.join(RELEASE_RECORD))?["version"],
+            new
+        );
+        assert_eq!(fs::read(&save)?, b"progress");
+        let listed = super::super::versions::listed(&ctx.home)?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].tag, new);
+        assert_eq!(listed[0].folder, folder);
+        assert!(
+            fs::read_dir(&folder)?.all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".launcher-update-")),
+            "the download's temporary folder is gone"
+        );
+        // A second Update finds the tools already there.
+        update_tools(
+            &ctx,
+            &Target::Release(new.into()),
+            &folder,
+            &Cancel::default(),
+            &mut |_, _| {},
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_tools_moves_the_builder_last_and_refuses_a_folder_in_its_place() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let staged = t.path().join("staged");
+        let folder = t.path().join("version");
+        fs::create_dir_all(&staged)?;
+        fs::create_dir_all(&folder)?;
+        fs::write(staged.join(executable()), b"new")?;
+        fs::write(staged.join(RELEASE_RECORD), b"{}")?;
+        fs::write(staged.join(super::super::library::FETCH_LOCK), b"")?;
+        fs::write(folder.join(executable()), b"old")?;
+        replace_tools(&staged, &folder)?;
+        assert_eq!(fs::read(folder.join(executable()))?, b"new");
+        assert!(folder.join(RELEASE_RECORD).is_file());
+        assert!(!folder.join(super::super::library::FETCH_LOCK).exists());
+        fs::write(staged.join("tool"), b"x")?;
+        fs::create_dir_all(folder.join("tool"))?;
+        assert!(replace_tools(&staged, &folder).is_err());
         Ok(())
     }
 

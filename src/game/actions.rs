@@ -70,7 +70,6 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
         if let Err(error) = super::steam::migrate_shortcuts(&shortcut_home) {
             eprintln!("Steam shortcut migration: {error}");
         }
-        super::prune::retry_retired(&shortcut_home);
     });
     #[cfg(windows)]
     {

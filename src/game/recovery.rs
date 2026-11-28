@@ -1,130 +1,58 @@
-//! Reconnect a missing registry row without assigning another copy its identity.
+//! A version's record travels with its folder, so a renamed version keeps its id and
+//! stays listed. Only its ownership record, kept by path for a custom library, needs reconnecting.
 use super::{library, registry, versions};
-use crate::{home, players};
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use crate::players;
+use anyhow::Result;
+use std::path::Path;
 
-fn old_root(row: &Value) -> Option<&Path> {
-    let builds = Path::new(row["folder"].as_str()?).parent()?;
-    if builds.ends_with("builds") {
-        builds.parent()
-    } else {
-        None
-    }
-}
-
-fn missing(root: &Path) -> Result<Vec<String>> {
-    Ok(versions::registry(root)?["builds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| old_root(row).is_some_and(|p| p.try_exists().is_ok_and(|v| !v)))
-        .filter_map(|row| row["id"].as_str().map(str::to_owned))
-        .collect())
-}
-
-fn matches(root: &Path, row: &Value, folder: &Path) -> Result<bool> {
-    let old = old_root(row).context("Invalid installation record.")?;
-    let build = Path::new(row["folder"].as_str().unwrap())
-        .file_name()
-        .context("Missing build name.")?;
-    if folder.parent() != old.parent()
-        || old.try_exists()?
+fn reconnect_folder(root: &Path, folder: &Path) -> Result<bool> {
+    if registry::record(folder).is_none()
         || !versions::managed_folder(folder)
         || folder.ancestors().any(versions::linked)
-        || super::is_retired(folder)
-        || !row["version"].as_str().is_some_and(versions::valid_name)
         || registry::overlaps(folder, &registry::stable_only(root)?)
-        || !players::is_dir(&folder.join("builds"))
-        || !players::is_dir(&folder.join("builds").join(build))
-        || home::read_json(&folder.join("longshot_release.json"))
-            .ok()
-            .is_none_or(|r| r["version"] != row["version"])
-        || versions::registry(root)?["builds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|r| old_root(r) == Some(folder))
     {
         return Ok(false);
     }
-    if let Some(owner) = library::recorded_owner(root, old) {
-        let marker = folder.join(".longshot-launcher-owner");
-        return Ok(players::is_file(&marker) && fs::read_to_string(marker)? == owner);
-    }
-    Ok(false)
-}
-
-fn reconnect_row(root: &Path, id: &str, folder: &Path) -> Result<()> {
+    let Some(old) = library::previous_location(root, folder) else {
+        return Ok(false);
+    };
     let _lease = super::move_lease(root)?;
-    let folder = folder.to_owned();
-    let mut data = versions::registry(root)?;
-    let row = data["builds"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|r| r["id"] == id)
-        .context("Installation disappeared.")?;
-    ensure!(
-        matches(root, row, &folder)?,
-        "Choose the matching Longshot installation folder."
-    );
-    let old = old_root(row).unwrap().to_owned();
-    let name = Path::new(row["folder"].as_str().unwrap())
-        .file_name()
-        .unwrap();
-    let new_build = folder.join("builds").join(name);
-    let token = library::recorded_owner(root, &old)
-        .context("Installation ownership record disappeared.")?;
-    library::record_move(root, &folder, &token)?;
-    registry::append_unique(row, "previousFolders", serde_json::json!(old))?;
-    row["folder"] = serde_json::json!(new_build);
-    registry::write(root, &data)?;
+    let Some(token) = library::recorded_owner(root, &old) else {
+        return Ok(false);
+    };
+    library::record_move(root, folder, &token)?;
     library::forget_moved_version(root, &old);
-    Ok(())
+    // A Steam shortcut made before the move still names the old folder.
+    if let Some(mut record) = registry::record(folder) {
+        let mut history = record["previousFolders"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !history
+            .iter()
+            .any(|p| p.as_str().map(Path::new) == Some(old.as_path()))
+        {
+            history.push(serde_json::json!(old));
+        }
+        record["previousFolders"] = serde_json::json!(history);
+        registry::write_record(folder, &record)?;
+    }
+    Ok(true)
 }
 
 pub(crate) fn reconnect(root: &Path) -> Result<()> {
-    for row in versions::registry(root)?["builds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if let Some(folder) = old_root(row)
-            && folder.parent() == Some(root.join("versions").as_path())
+    for entry in registry::described(root)? {
+        let folder = &entry.folder;
+        if folder.parent() == Some(root.join("versions").as_path())
             && versions::managed_folder(folder)
-            && !folder.join(".longshot-launcher-owner").exists()
+            && !players::is_file(&folder.join(".longshot-launcher-owner"))
         {
             let _ = library::record_moved_version(root, folder);
-        }
-    }
-    for id in missing(root)? {
-        let data = versions::registry(root)?;
-        let row = data["builds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["id"] == id)
-            .context("Missing installation")?;
-        let Some(base) = old_root(row).and_then(Path::parent) else {
-            continue;
-        };
-        let Ok(entries) = fs::read_dir(base) else {
-            continue;
-        };
-        let mut candidates = Vec::<PathBuf>::new();
-        for entry in entries {
-            let folder = entry?.path();
-            if matches(root, row, &folder)? {
-                candidates.push(folder);
-            }
-        }
-        if let [folder] = candidates.as_slice() {
-            reconnect_row(root, &id, folder)?;
+        } else if let Err(error) = reconnect_folder(root, folder) {
+            eprintln!(
+                "Could not reconnect {}: {error:#}",
+                crate::home::display(folder)
+            );
         }
     }
     Ok(())
@@ -134,25 +62,25 @@ pub(crate) fn reconnect(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
     #[test]
-    fn rename_keeps_identity_and_move_outside_library_hides_installation() -> Result<()> {
+    fn a_renamed_version_keeps_its_id_and_ownership() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path();
         let library = root.join("library");
-        let old =
-            super::super::library::new_build(root, &json!({"buildsFolder":library}), "nightly-1")?;
+        let settings = json!({"buildsFolder":library});
+        crate::home::patch_settings(root, &settings)?;
+        let old = super::super::library::new_build(root, &settings, "nightly-1")?;
         super::super::fake_version(&old)?;
-        home::write_json(
-            &old.join("longshot_release.json"),
-            &json!({"version":"nightly-1"}),
+        registry::write_record(
+            &old,
+            &json!({"format":1,"id":"instance-a","version":"nightly-1"}),
         )?;
-        registry::write(
-            root,
-            &json!({"format":1,"builds":[{"id":"instance-a","version":"nightly-1","folder":old.join("builds/default")}]}),
-        )?;
-        let renamed = library.join("My renamed game");
+        let renamed = library.canonicalize()?.join("My renamed game");
         fs::rename(&old, &renamed)?;
+        assert!(!super::super::owned_folder(root, &renamed));
         reconnect(root)?;
+        assert!(super::super::owned_folder(root, &renamed));
         let listed = versions::listed(root)?;
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "instance-a");
@@ -160,9 +88,7 @@ mod tests {
         let external = root.join("another drive");
         fs::rename(&renamed, &external)?;
         reconnect(root)?;
-        assert_eq!(missing(root)?, ["instance-a"]);
         assert!(versions::listed(root)?.is_empty());
-        assert!(reconnect_row(root, "instance-a", &external).is_err());
         Ok(())
     }
 }

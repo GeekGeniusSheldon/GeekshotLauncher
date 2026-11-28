@@ -92,6 +92,27 @@ fn read_record(path: &Path) -> Option<PathBuf> {
     .then_some(folder)
 }
 
+/// A renamed or moved custom-library folder keeps its ownership marker but its record names
+/// the old path. The old path of that record, when it is gone and only it carries the marker.
+pub(super) fn previous_location(home: &Path, folder: &Path) -> Option<PathBuf> {
+    let marker = folder.join(OWNER);
+    if !players::is_file(&marker) {
+        return None;
+    }
+    let token = fs::read_to_string(marker).ok()?;
+    let mut found = fs::read_dir(home.join(LOCATIONS))
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter_map(|path| home::read_json(&path).ok())
+        .filter(|record| record["format"] == 1 && record["owner"] == token.as_str())
+        .filter_map(|record| record["folder"].as_str().map(PathBuf::from))
+        .filter(|old| old != folder && old.try_exists().is_ok_and(|e| !e));
+    let old = found.next()?;
+    found.next().is_none().then_some(old)
+}
+
 pub fn owned_folder(home: &Path, folder: &Path) -> bool {
     if !players::is_dir(folder) {
         return false;
@@ -112,7 +133,8 @@ pub fn owned_folder(home: &Path, folder: &Path) -> bool {
         && read_record(&record_path(home, folder)).as_deref() == Some(folder)
 }
 
-pub fn managed_folders(home: &Path) -> Result<Vec<PathBuf>> {
+/// Folders this launcher owns that hold a builder, before stable's folders are set aside.
+pub(super) fn owned_candidates(home: &Path) -> Result<Vec<PathBuf>> {
     let default = home.join("versions");
     ensure!(!linked(&default), "The default versions folder is a link.");
     let mut result = Vec::new();
@@ -142,6 +164,11 @@ pub fn managed_folders(home: &Path) -> Result<Vec<PathBuf>> {
             }
         }
     }
+    Ok(result)
+}
+
+pub fn managed_folders(home: &Path) -> Result<Vec<PathBuf>> {
+    let mut result = owned_candidates(home)?;
     if let Ok(reserved) = super::registry::stable_only(home) {
         result.retain(|folder| !super::registry::overlaps(folder, &reserved));
     }
@@ -187,7 +214,7 @@ pub(super) fn discard_build(home: &Path, folder: &Path, game: Option<&Path>) -> 
     ensure!(
         owned_folder(home, folder)
             && safe_path(folder)
-            && !super::is_retired(folder)
+            && super::registry::record(folder).is_none()
             && folder
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -195,22 +222,10 @@ pub(super) fn discard_build(home: &Path, folder: &Path, game: Option<&Path>) -> 
         "The cancelled build folder is no longer a fresh launcher installation."
     );
     let mut reserved = crate::storage::protected_paths(home)?;
-    let own = super::registry::read(home, super::registry::OWN)?;
     reserved.extend(
-        own["builds"]
-            .as_array()
-            .unwrap()
+        super::registry::described(home)?
             .iter()
-            .filter_map(|row| row["folder"].as_str())
-            .map(PathBuf::from),
-    );
-    reserved.extend(
-        own["retiredFolders"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(|path| home.join(path)),
+            .map(super::registry::Described::build),
     );
     reserved.extend(game.map(Path::to_owned));
     ensure!(
@@ -419,9 +434,7 @@ pub(super) fn removable(home: &Path, folder: &Path) -> Result<()> {
     for item in fs::read_dir(folder)? {
         let name = item?.file_name();
         ensure!(
-            tool_file(&name)
-                || matches!(name.to_str(), Some(".longshot-retired" | "builds"))
-                || (name == super::versions::INSTALLING && super::is_retired(folder)),
+            tool_file(&name) || name == "builds" || name == super::registry::RECORD,
             "This custom version folder contains additional files and has been kept."
         );
     }
@@ -447,11 +460,11 @@ mod tests {
         assert!(source.is_file());
         fs::remove_file(source)?;
 
-        let own = root.join(crate::game::registry::OWN);
-        home::write_json(&own, &json!({"format":1,"builds":[{"folder":output}]}))?;
+        let record = attempt.join(crate::game::registry::RECORD);
+        home::write_json(&record, &json!({"format":1,"id":"a","version":"nightly-1"}))?;
         assert!(discard_build(root, &attempt, None).is_err());
         assert!(output.is_dir());
-        fs::remove_file(own)?;
+        fs::remove_file(record)?;
 
         discard_build(root, &attempt, None)?;
         assert!(!attempt.exists());

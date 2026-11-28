@@ -515,9 +515,7 @@ fn run(show_error_dialog: &mut bool) -> Result<()> {
                 review_shortcut_grants(&root, grant)
             })?;
             if let Some(session) = session {
-                let result = game::wait_shortcut(session);
-                game::retry_retired(&root);
-                result?;
+                game::wait_shortcut(session)?;
             }
             Ok(())
         }

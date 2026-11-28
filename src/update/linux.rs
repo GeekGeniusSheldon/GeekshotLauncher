@@ -120,7 +120,8 @@ fn has_standard_home(data: &Path) -> bool {
         "settings.json",
         crate::home::SETTINGS_FILE,
         "builds.json",
-        "versions.json",
+        crate::game::registry::LEGACY,
+        crate::game::registry::LIBRARY,
     ]
     .iter()
     .any(|name| crate::players::is_file(&control.join(name)))

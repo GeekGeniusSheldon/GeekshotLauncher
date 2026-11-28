@@ -9,7 +9,6 @@ pub(crate) use reclaim::bind as bind_cleanup_review;
 mod shaders;
 pub use drives::Snapshot;
 pub(crate) use drives::volume;
-pub(crate) use shaders::is_game_cache;
 
 use crate::{DiskGroup, DiskPart, home};
 use anyhow::{Context, Result, bail, ensure};
@@ -280,7 +279,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             );
         }
     }
-    let builds = crate::game::registry::read(root, crate::game::registry::OWN)?;
+    let builds = crate::game::registry::view(root)?;
     for b in builds["builds"].as_array().into_iter().flatten() {
         let Some(folder) = field_path(b, "folder") else {
             continue;
@@ -719,7 +718,7 @@ fn protected_inputs_from_registry(
     stable: &Value,
     include_stable_folders: bool,
 ) -> Result<Vec<PathBuf>> {
-    use crate::game::registry::{self, OWN};
+    use crate::game::registry;
     let mut protected = Vec::new();
     for row in stable["builds"].as_array().unwrap() {
         for key in ["folder", "nup", "romfs", "exefs"] {
@@ -731,7 +730,7 @@ fn protected_inputs_from_registry(
             }
         }
     }
-    let registry = registry::read(root, OWN)?;
+    let registry = registry::view(root)?;
     for row in registry["builds"].as_array().into_iter().flatten() {
         for key in ["nup", "romfs", "exefs"] {
             if let Some(path) = field_path(row, key) {

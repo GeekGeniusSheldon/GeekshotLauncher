@@ -22,7 +22,9 @@ On Linux, an in-place update keeps the AppImage filename. The updater writes `.n
 | Under the launcher settings root | Purpose |
 | --- | --- |
 | `launcher-settings.json` | Rust launcher preferences, including custom paths and the launcher update channel |
-| `versions.json`, `version-locations/` | Current instances and ownership records for installations outside the default library |
+| `library.json` | Which version is the default. Only choices that belong to no one version live here: if it is lost, the launcher rebuilds it and only the default choice is lost |
+| `version-locations/` | Ownership records for versions outside the default library |
+| `versions.json.backup` | The version list earlier launchers kept, kept as it was when the launcher first read each version into its own folder. Nothing reads it afterwards |
 | `settings.json`, `builds.json` | Current stable launcher's files, read for save and mod import and cleanup |
 | `stable-saves-v1.json`, `stable-mods-v1.json`, `stable-prefs-v1.json`, `stable-source-v1.json` | Record which previous saves, mods, settings and game file were reused |
 | `launcher.lock` | Single-instance lock on Linux |
@@ -37,8 +39,17 @@ On Linux, an in-place update keeps the AppImage filename. The updater writes `.n
 | `profiles/<id>/settings.ini` | Game options |
 | `mods/` | Shared mod files |
 | `builder-data/` | Persistent builder metadata |
-| `versions/<instance>/` | Permanent installation folder named with a random 16-character hexadecimal ID. Upgrades replace the files here, so Steam can target this instance directly. Contains the verified builder (`Longshot.exe` or `Longshot.x86_64`), `longshot_release.json`, and instance metadata |
+| `versions/<instance>/` | Permanent installation folder named with a random 16-character hexadecimal ID. Contains the verified builder (`Longshot.exe` or `Longshot.x86_64`), `longshot_release.json`, and `version.json` |
+| `versions/<instance>/version.json` | The version's own description: its id, release tag, channel, game source, upscaling modules, earlier tags, and when it was created and updated. Written last when a build completes, so a folder without it holds no complete version. The Versions list is a scan of these folders. Copies of one release in several folders are separate versions, each with its own id |
 | `versions/<instance>/builds/<build>/` | The generated game executable, renderer, resources, build metadata and game logs. A build can also have local `cache/` and `mods/` folders |
+
+## Updating a version
+
+An update changes a version where it is. The launcher puts the new release's builder tools into the same version folder (the builder's `fetch`, or the signed download, as for a new version), records the new tag in `version.json`, then runs the builder's `build` there. The game, saves, settings and other runtime files in `builds/<build>/` stay where they are, so Steam shortcuts and profiles keep pointing at the same folder and id. The update is refused while that version or its profile is in use. On Windows, a file another program holds open makes the update stop with a message saying which file and to choose **Update** again.
+
+An update that is cancelled or fails after its tools are in place leaves the earlier game there: **Play** has the builder bring it up to date, and a failed rebuild keeps the game it had. There is no rollback to the previous release: install it with **Add version** instead.
+
+Earlier launchers moved an updated version into a new folder and kept the old one for rollback. On its first start, this launcher reads their `versions.json` once, writes each listed folder's `version.json` with its existing id, and keeps the list as `versions.json.backup`. Folders they retired after an update, or left from a staged update, are not versions: the migration and every update in place remove them, keeping any folder a version describes, a profile names or holds its game in, one in use, and one that holds saves or settings. A folder that cannot be removed is logged and kept, and the update carries on. The stable launcher's `builds.json` is read but never changed.
 
 ## Builder cache
 
@@ -63,4 +74,4 @@ These folders are relative to the builder cache root. A standalone builder uses 
 - Steam integration reads or updates the selected Steam account's `config/shortcuts.vdf` and keeps its Longshot shortcut metadata beside it.
 
 
-When a folder move is interrupted during metadata publication, the launcher finishes updating its settings and version registry on the next start. Storage lists leftover staging directories and parked originals under **Your data → Interrupted folder move**, with their locations. A parked original can hold the only copy of a profile, so these rows are excluded from cache cleanup.
+When a folder move is interrupted during metadata publication, the launcher finishes updating its settings on the next start. Each version's `version.json` moves with its folder. Storage lists leftover staging directories and parked originals under **Your data → Interrupted folder move**, with their locations. A parked original can hold the only copy of a profile, so these rows are excluded from cache cleanup.

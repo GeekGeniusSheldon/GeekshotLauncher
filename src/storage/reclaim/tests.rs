@@ -76,8 +76,8 @@ fn reclaims_only_owned_obsolete_outputs_and_keeps_sources_backups_and_unknown_ne
     fs::create_dir_all(obj_dup.parent().unwrap())?;
     fs::hard_link(&obj, &obj_dup)?;
     home::write_json(
-        &root.join("versions.json"),
-        &json!({"format":1,"builds":[{"version":"v3.2.0","id":"mine","folder":current.join("builds/default"),"previousFolder":"versions/v3.1.0","nup":inputs.join("original.nup")}]}),
+        &current.join("version.json"),
+        &json!({"format":1,"version":"v3.2.0","id":"mine","nup":inputs.join("original.nup")}),
     )?;
     home::write_json(
         &root.join("builds.json"),
@@ -95,11 +95,6 @@ fn reclaims_only_owned_obsolete_outputs_and_keeps_sources_backups_and_unknown_ne
         &retired.join(".longshot-retired"),
         b"Longshot Launcher retired installation, format 1\n",
     )?;
-    let mut modern = home::read_json(&root.join("versions.json"))?;
-    modern["retiredFolders"] = json!([retired.strip_prefix(&root)?]);
-    modern["builds"][0]["previousFolder"] = json!(retired.strip_prefix(&root)?);
-    home::write_json(&root.join("versions.json"), &modern)?;
-    home::patch_settings(&root, &json!({"rollbackVersion":"v3.1.0"}))?;
     let previous_work = work.join("longshot-builder/work/old-instance");
     let active_work = work.join("longshot-builder/work/still-installed");
     for (area, version) in [(&previous_work, &retired), (&active_work, &current)] {

@@ -1929,5 +1929,13 @@
   "Replace": "置き換える",
   "Replace files put there by hand?": "手動で置かれたファイルを置き換えますか？",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "以下のファイルは手動で DLSS 5 のフォルダーに置かれたもので、選んだファイルとは異なります。置き換えると、これらを削除し、選んだファイルをその場所にコピーします。選んだファイルには触れません。",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "同じファイルが手動ですでに配置されていました。何もコピーしていません。これからはランチャーのコピーとして扱います。"
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "同じファイルが手動ですでに配置されていました。何もコピーしていません。これからはランチャーのコピーとして扱います。",
+  "Choose an open pull request": "オープンなプルリクエストを選択",
+  "Looking for {0}…": "{0} を検索中…",
+  "{0} is merged, not open": "{0} はマージ済みでオープンではありません",
+  "{0} is closed, not open": "{0} はクローズ済みでオープンではありません",
+  "There is no pull request {0}": "プルリクエスト {0} はありません",
+  "{0} is open but not listed yet": "{0} はオープンですが、まだ一覧にありません",
+  "{0} is not an open pull request": "{0} はオープンなプルリクエストではありません",
+  "Could not look up {0}": "{0} を検索できませんでした"
 }

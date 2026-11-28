@@ -52,6 +52,10 @@ pub(super) struct Work {
     pub(super) report: Option<String>,
     pub(super) intent: super::wizard::BuildIntent,
     pub(super) finished_build: Option<(PathBuf, PathBuf, std::time::Duration)>,
+    /// The pull request box's text whose own row, or reason for having none, the list shows.
+    pub(super) pull_shown: Option<String>,
+    /// Whether the displayed row came from a successful lookup.
+    pub(super) pull_found: bool,
 }
 
 impl Work {
@@ -138,21 +142,51 @@ pub(super) fn worker(
                 "The game operation stopped unexpectedly. Try again."
             ))
         });
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            if let Some(revision) = check {
-                let mut work = state.guard();
-                let valid = super::autocheck::current(&ui, &work.check, revision);
-                work.check.active = None;
-                drop(work);
-                if !valid {
-                    ui.global::<Game>().set_busy(false);
-                    super::autocheck::schedule(&ui, &home_dir, &state, false);
-                    return;
-                }
-            }
-            finish(&ui, &state, &home_dir, result);
-        });
+        let _ =
+            weak.upgrade_in_event_loop(move |ui| deliver(&ui, &state, &home_dir, check, result));
     });
+}
+
+/// A worker's result, on the UI thread. A check's result for inputs that have since changed
+/// (an earlier number, while the player kept typing) is dropped and the check runs again.
+fn deliver(
+    ui: &MainWindow,
+    state: &SharedWork,
+    home_dir: &Path,
+    check: Option<u64>,
+    result: Result<Progress>,
+) {
+    if let Some(revision) = check {
+        let mut work = state.guard();
+        let valid = super::autocheck::current(ui, &work.check, revision);
+        work.check.active = None;
+        drop(work);
+        if !valid {
+            ui.global::<Game>().set_busy(false);
+            super::autocheck::schedule(ui, home_dir, state, false);
+            return;
+        }
+        let g = ui.global::<Game>();
+        if g.get_track() == "Pull request" {
+            let number = g.get_number().to_string();
+            let mut work = state.guard();
+            let shown = match &result {
+                Ok(Progress::Review(source)) if !source.label.is_empty() => {
+                    work.pull_found = true;
+                    Some(source.label.clone())
+                }
+                Err(error) if !work.pull_found => {
+                    Some(super::autocheck::not_found(ui, &number, error))
+                }
+                _ => None,
+            };
+            if let Some(shown) = shown {
+                g.set_pull_choice(shown.into());
+                work.pull_shown = Some(number);
+            }
+        }
+    }
+    finish(ui, state, home_dir, result);
 }
 
 fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<Progress>) {
@@ -405,6 +439,200 @@ mod tests {
         built();
         built();
         assert_eq!(calls.get(), 1);
+        Ok(())
+    }
+
+    // Isolated as above: one Slint platform per process.
+    #[test]
+    fn the_pull_request_list_shows_the_typed_number_and_a_stale_lookup_never_wins() -> Result<()> {
+        use crate::game::releases::{NotOpen, NotOpenWhy, Source};
+        let Some(root) = std::env::var_os("LONGSHOT_TEST_PR_LIST") else {
+            let scratch = tempfile::tempdir()?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "game::jobs::tests::the_pull_request_list_shows_the_typed_number_and_a_stale_lookup_never_wins",
+                    "--nocapture",
+                ])
+                .env("LONGSHOT_TEST_PR_LIST", scratch.path())
+                .env("HOME", scratch.path())
+                .env("XDG_DATA_HOME", scratch.path())
+                .env("APPDATA", scratch.path())
+                .env("LOCALAPPDATA", scratch.path())
+                .status()?;
+            anyhow::ensure!(
+                status.success(),
+                "The isolated pull request list check failed."
+            );
+            return Ok(());
+        };
+        struct Display;
+        impl Platform for Display {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        slint::platform::set_platform(Box::new(Display)).unwrap();
+        let ui = MainWindow::new()?;
+        let home = Path::new(&root);
+        let g = ui.global::<Game>();
+        ui.set_page(crate::Page::Build);
+        g.set_step(crate::GameStep::Files);
+        g.set_track("Pull request".into());
+        g.set_pulls(crate::game::labels(vec![
+            "#2240 · Pin the render thread".to_owned(),
+        ]));
+        let state = SharedWork::default();
+        let source = |number: u64, title: &str| Source {
+            sha: "0b701b22".repeat(5),
+            tag: format!("pr-{number}-0b701b22"),
+            warning: format!("#{number} {title}"),
+            unapproved: None,
+            label: format!("#{number} · {title}"),
+        };
+        // The box changes and the worker starts a lookup of what it reads then.
+        let type_in = |text: &str| {
+            g.set_number(text.into());
+            g.set_pending_tag("".into());
+            super::super::autocheck::schedule(&ui, home, &state, false);
+        };
+        let lookup = || {
+            let mut work = state.guard();
+            work.check.active = Some(work.check.revision);
+            g.set_busy(true);
+            work.check.revision
+        };
+        type_in("");
+        assert_eq!(g.get_pull_choice(), "Choose an open pull request");
+        type_in("2728");
+        assert_eq!(g.get_pull_choice(), "#2728");
+
+        // A lookup of "27" is still running when the box reads "2728": its result is dropped.
+        type_in("27");
+        let early = lookup();
+        type_in("2728");
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(early),
+            Ok(Progress::Review(source(27, "Old"))),
+        );
+        assert_eq!(g.get_pull_choice(), "#2728");
+        assert_eq!(g.get_pending_tag(), "");
+        assert!(state.guard().review.is_none());
+
+        // The lookup of "2728" lands: the list shows its row and the build line agrees.
+        let current = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(current),
+            Ok(Progress::Review(source(2728, "Fix the thing"))),
+        );
+        assert_eq!(g.get_pull_choice(), "#2728 · Fix the thing");
+        assert_eq!(g.get_pending_tag(), "pr-2728-0b701b22");
+        let file_check = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(file_check),
+            Err(anyhow::anyhow!("File check failed")),
+        );
+        assert_eq!(g.get_pull_choice(), "#2728 · Fix the thing");
+
+        // A number that is not open shows why, never the last pull request.
+        type_in("2611");
+        assert_eq!(g.get_pull_choice(), "#2611");
+        let merged = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(merged),
+            Err(NotOpen {
+                number: 2611,
+                why: NotOpenWhy::Merged,
+            }
+            .into()),
+        );
+        assert_eq!(g.get_pull_choice(), "#2611 is merged, not open");
+        assert_eq!(g.get_pending_tag(), "");
+        let retry = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(retry),
+            Err(anyhow::anyhow!("Service unavailable")),
+        );
+        assert_eq!(g.get_pull_choice(), "Could not look up #2611");
+        let retry = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(retry),
+            Err(NotOpen {
+                number: 2611,
+                why: NotOpenWhy::Closed,
+            }
+            .into()),
+        );
+        assert_eq!(g.get_pull_choice(), "#2611 is closed, not open");
+        assert_eq!(
+            g.get_status(),
+            "Pull request #2611 is closed. Choose an open pull request."
+        );
+        type_in("999999");
+        let missing = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(missing),
+            Err(NotOpen {
+                number: 999_999,
+                why: NotOpenWhy::Missing,
+            }
+            .into()),
+        );
+        assert_eq!(g.get_pull_choice(), "There is no pull request #999999");
+        type_in("12ab");
+        let invalid = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(invalid),
+            Err(anyhow::anyhow!("Enter a number.")),
+        );
+        assert_eq!(g.get_pull_choice(), "Could not look up 12ab");
+
+        // Typing back to a number already shown looks it up again rather than keep a stale row.
+        type_in("2728");
+        assert_eq!(g.get_pull_choice(), "#2728");
+
+        // A pick from the list shows its own row at once, and the box is cleared to the empty state.
+        type_in("#2240 · Pin the render thread");
+        assert_eq!(g.get_pull_choice(), "#2240 · Pin the render thread");
+        let picked = lookup();
+        deliver(
+            &ui,
+            &state,
+            home,
+            Some(picked),
+            Err(NotOpen {
+                number: 2240,
+                why: NotOpenWhy::Closed,
+            }
+            .into()),
+        );
+        assert_eq!(g.get_pull_choice(), "#2240 is closed, not open");
+        type_in("");
+        assert_eq!(g.get_pull_choice(), "Choose an open pull request");
         Ok(())
     }
 }

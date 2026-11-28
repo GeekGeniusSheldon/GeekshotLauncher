@@ -2070,5 +2070,13 @@
   "Replace": "Заменить",
   "Replace files put there by hand?": "Заменить файлы, положенные вручную?",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "Файлы ниже лежат в папке DLSS 5, положены вручную и отличаются от выбранных файлов. «Заменить» удалит их и скопирует выбранные файлы на их место. Выбранные файлы не трогаются.",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Тот же файл уже был на месте, положенный вручную. Ничего не скопировано: теперь это копия лаунчера."
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Тот же файл уже был на месте, положенный вручную. Ничего не скопировано: теперь это копия лаунчера.",
+  "Choose an open pull request": "Выберите открытый pull request",
+  "Looking for {0}…": "Поиск {0}…",
+  "{0} is merged, not open": "{0} слит, не открыт",
+  "{0} is closed, not open": "{0} закрыт, не открыт",
+  "There is no pull request {0}": "Pull request {0} не существует",
+  "{0} is open but not listed yet": "{0} открыт, но ещё не в списке",
+  "{0} is not an open pull request": "{0} не открытый pull request",
+  "Could not look up {0}": "Не удалось найти {0}"
 }

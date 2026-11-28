@@ -1929,5 +1929,13 @@
   "Replace": "바꾸기",
   "Replace files put there by hand?": "직접 둔 파일을 바꿀까요?",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "아래 파일은 DLSS 5 폴더에 직접 둔 파일이며, 선택한 파일과 다릅니다. 바꾸기를 누르면 이 파일을 삭제하고 선택한 파일을 그 자리에 복사합니다. 선택한 파일은 건드리지 않습니다.",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "같은 파일이 이미 직접 둔 상태로 제자리에 있었습니다. 아무것도 복사하지 않았으며, 이제 런처의 사본입니다."
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "같은 파일이 이미 직접 둔 상태로 제자리에 있었습니다. 아무것도 복사하지 않았으며, 이제 런처의 사본입니다.",
+  "Choose an open pull request": "열린 풀 리퀘스트 선택",
+  "Looking for {0}…": "{0} 찾는 중…",
+  "{0} is merged, not open": "{0}은(는) 병합되어 열려 있지 않습니다",
+  "{0} is closed, not open": "{0}은(는) 닫혀 있어 열려 있지 않습니다",
+  "There is no pull request {0}": "풀 리퀘스트 {0}이(가) 없습니다",
+  "{0} is open but not listed yet": "{0}은(는) 열려 있지만 아직 목록에 없습니다",
+  "{0} is not an open pull request": "{0}은(는) 열린 풀 리퀘스트가 아닙니다",
+  "Could not look up {0}": "{0}을(를) 찾을 수 없습니다"
 }

@@ -1976,5 +1976,13 @@
   "Replace": "Ersetzen",
   "Replace files put there by hand?": "Von Hand abgelegte Dateien ersetzen?",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "Die Dateien unten liegen im DLSS-5-Ordner, von Hand abgelegt, und unterscheiden sich von den gewählten Dateien. Ersetzen löscht sie und kopiert die gewählten Dateien an ihren Platz. Die gewählten Dateien bleiben unberührt.",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Dieselbe Datei lag schon an ihrem Platz, von Hand abgelegt. Es wurde nichts kopiert: Sie ist jetzt die Kopie des Launchers."
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Dieselbe Datei lag schon an ihrem Platz, von Hand abgelegt. Es wurde nichts kopiert: Sie ist jetzt die Kopie des Launchers.",
+  "Choose an open pull request": "Offenen Pull-Request wählen",
+  "Looking for {0}…": "Suche {0}…",
+  "{0} is merged, not open": "{0} ist gemergt, nicht offen",
+  "{0} is closed, not open": "{0} ist geschlossen, nicht offen",
+  "There is no pull request {0}": "Es gibt keinen Pull-Request {0}",
+  "{0} is open but not listed yet": "{0} ist offen, aber noch nicht gelistet",
+  "{0} is not an open pull request": "{0} ist kein offener Pull-Request",
+  "Could not look up {0}": "{0} konnte nicht gesucht werden"
 }

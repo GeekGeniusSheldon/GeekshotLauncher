@@ -1929,5 +1929,13 @@
   "Replace": "替换",
   "Replace files put there by hand?": "替换手动放置的文件？",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "下列文件是手动放在 DLSS 5 文件夹中的，与你选择的文件不同。替换会删除它们，并把你选择的文件复制到原位置。你选择的文件不受影响。",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "同一个文件已手动放在该位置。没有复制任何内容：它现在是启动器的副本。"
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "同一个文件已手动放在该位置。没有复制任何内容：它现在是启动器的副本。",
+  "Choose an open pull request": "选择一个开放的拉取请求",
+  "Looking for {0}…": "正在查找 {0}…",
+  "{0} is merged, not open": "{0} 已合并，未开放",
+  "{0} is closed, not open": "{0} 已关闭，未开放",
+  "There is no pull request {0}": "没有拉取请求 {0}",
+  "{0} is open but not listed yet": "{0} 已开放，但尚未列出",
+  "{0} is not an open pull request": "{0} 不是开放的拉取请求",
+  "Could not look up {0}": "无法查找 {0}"
 }

@@ -82,6 +82,8 @@ export global Game {
     pure callback filter-notes([ReleaseNote], string) -> [ReleaseNote];
     pure callback note-index([ReleaseNote], string) -> int;
     in-out property <[string]> pulls;
+    // What the pull request list shows: the typed number's own row once it is found, or why it has none.
+    in-out property <string> pull-choice;
     in-out property <[string]> found;
     callback check-updates();
     callback update-version(play-after: bool);
@@ -152,6 +154,8 @@ export global Game {
     callback select-source(string) -> bool;
     callback schedule-check();
     callback retry-check();
+    // Look the typed pull request up now (Enter, leaving the box), without waiting for more typing.
+    callback search-now();
     callback start();
     callback cancel();
     callback confirm-stop();

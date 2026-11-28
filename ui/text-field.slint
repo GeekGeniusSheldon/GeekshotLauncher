@@ -8,6 +8,8 @@ export component TextField inherits Rectangle {
     public function select-all() { input.select-all(); }
     callback accepted(string);
     callback edited(string);
+    // The box lost the keyboard focus (a click elsewhere, Tab).
+    callback focus-left();
 
     min-width: 72px;
     height: 44px;
@@ -103,7 +105,10 @@ export component TextField inherits Rectangle {
                 }
 
                 input := TextInput {
-                    changed has-focus => { Ink.editing-text = self.has-focus; }
+                    changed has-focus => {
+                        Ink.editing-text = self.has-focus;
+                        if !self.has-focus { root.focus-left(); }
+                    }
                     private property <length> offset;
                     width: max(viewport.width - self.text-cursor-width, self.preferred-width);
                     x: clamp(self.offset, viewport.width - self.width - self.text-cursor-width, 0px);

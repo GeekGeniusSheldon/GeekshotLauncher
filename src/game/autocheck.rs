@@ -1,10 +1,21 @@
 //! One check per source, target and approval. Edits invalidate an in-flight
-//! result immediately. A short timer lets the player finish typing a PR number.
-use super::{jobs::SharedWork, wizard};
+//! result immediately. A pull request number is looked up once the player has
+//! stopped typing for a moment, or at once on Enter, on leaving the box or on a
+//! pick from the list. The list shows the typed number's own row once it is found,
+//! or why there is none, never another pull request.
+use super::{jobs::SharedWork, releases, wizard};
 use crate::UiMutexExt as _;
 use crate::{Game, GameStep, MainWindow, Page};
-use slint::ComponentHandle;
-use std::{path::Path, time::Duration};
+use slint::{ComponentHandle, Model as _};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// How long the box waits after the last keystroke before it looks the number up.
+pub(super) const TYPING: Duration = Duration::from_millis(900);
+/// How long any other change waits, so that changes made together are checked once.
+const SETTLE: Duration = Duration::from_millis(275);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
@@ -70,6 +81,76 @@ pub(super) struct State {
     pub revision: u64,
     pub active: Option<u64>,
     attempted: bool,
+    /// When the pull request number last changed by typing; cleared once it is looked up.
+    typed_at: Option<Instant>,
+}
+
+/// The wait before checking: the rest of the typing delay after a keystroke, else the settle time.
+fn wait(typed_at: Option<Instant>, now: Instant) -> Duration {
+    typed_at.map_or(SETTLE, |t| {
+        TYPING.saturating_sub(now.saturating_duration_since(t))
+    })
+}
+
+/// What the pull request list shows for the box's text, when it must change.
+#[derive(Debug, PartialEq, Eq)]
+enum Choice {
+    /// Nothing typed.
+    Empty,
+    /// The text is a row of the list: it was picked there.
+    Picked,
+    /// A number to look up.
+    Looking,
+}
+
+/// `shown` is the text whose own row (or reason) the list shows now, if any.
+fn choice(pull: &str, shown: Option<&str>, rows: &[String]) -> Option<Choice> {
+    if shown == Some(pull) {
+        None
+    } else if pull.trim().is_empty() {
+        Some(Choice::Empty)
+    } else if rows.iter().any(|row| row == pull) {
+        Some(Choice::Picked)
+    } else {
+        Some(Choice::Looking)
+    }
+}
+
+fn number_text(pull: &str) -> String {
+    releases::pr_number(pull).map_or_else(|_| pull.trim().to_owned(), |n| format!("#{n}"))
+}
+
+/// The list's row once a lookup of `pull` failed.
+pub(super) fn not_found(ui: &MainWindow, pull: &str, error: &anyhow::Error) -> String {
+    use releases::NotOpenWhy::*;
+    let language = ui.global::<crate::Locale>().get_language();
+    let key = match error.downcast_ref::<releases::NotOpen>().map(|n| n.why) {
+        Some(Merged) => crate::i18n::lookup(&language, "{0} is merged, not open"),
+        Some(Closed) => crate::i18n::lookup(&language, "{0} is closed, not open"),
+        Some(Missing) => crate::i18n::lookup(&language, "There is no pull request {0}"),
+        Some(Unlisted) => crate::i18n::lookup(&language, "{0} is open but not listed yet"),
+        Some(Unknown) => crate::i18n::lookup(&language, "{0} is not an open pull request"),
+        None => crate::i18n::lookup(&language, "Could not look up {0}"),
+    };
+    key.replace("{0}", &number_text(pull))
+}
+
+/// `ready`: a lookup can run (the game files are chosen); until then the list shows only the number.
+fn show(ui: &MainWindow, work: &mut super::jobs::Work, pull: &str, choice: Choice, ready: bool) {
+    let g = ui.global::<Game>();
+    let language = ui.global::<crate::Locale>().get_language();
+    let text = match choice {
+        Choice::Empty => crate::i18n::lookup(&language, "Choose an open pull request"),
+        Choice::Picked => pull.to_owned(),
+        Choice::Looking if ready => {
+            crate::i18n::lookup(&language, "Looking for {0}…").replace("{0}", &number_text(pull))
+        }
+        Choice::Looking => number_text(pull),
+    };
+    // A row being looked up belongs to no text yet, so typing back to a shown number looks it up again.
+    work.pull_shown = (choice != Choice::Looking).then(|| pull.to_owned());
+    work.pull_found = false;
+    g.set_pull_choice(text.into());
 }
 
 impl State {
@@ -94,14 +175,53 @@ fn visible(ui: &MainWindow) -> bool {
 }
 
 pub(super) fn schedule(ui: &MainWindow, home: &Path, work: &SharedWork, retry: bool) {
+    schedule_after(ui, home, work, retry, false);
+}
+
+/// Enter or leaving the pull request box: look the number up now, not after the typing delay.
+pub(super) fn search_now(ui: &MainWindow, home: &Path, work: &SharedWork) {
+    schedule_after(ui, home, work, false, true);
+}
+
+fn schedule_after(ui: &MainWindow, home: &Path, work: &SharedWork, retry: bool, now: bool) {
     if !visible(ui) {
         return;
     }
     let g = ui.global::<Game>();
     let mut input = Inputs::read(ui);
     let revision;
+    let delay;
     {
         let mut state = work.guard();
+        if input.target.track == "Pull request" {
+            let typed = state
+                .check
+                .inputs
+                .as_ref()
+                .is_some_and(|old| old.target.pull != input.target.pull);
+            let rows = g
+                .get_pulls()
+                .iter()
+                .map(|r| r.to_string())
+                .collect::<Vec<_>>();
+            match choice(&input.target.pull, state.pull_shown.as_deref(), &rows) {
+                Some(Choice::Looking) if typed => state.check.typed_at = Some(Instant::now()),
+                Some(Choice::Picked) => state.check.typed_at = None,
+                _ => (),
+            }
+            if let Some(choice) = choice(&input.target.pull, state.pull_shown.as_deref(), &rows) {
+                let ready = input.ready(&g);
+                show(ui, &mut state, &input.target.pull, choice, ready);
+            }
+        }
+        if now {
+            state.check.typed_at = None;
+        }
+        delay = if now {
+            Duration::ZERO
+        } else {
+            wait(state.check.typed_at, Instant::now())
+        };
         if state
             .check
             .inputs
@@ -109,6 +229,7 @@ pub(super) fn schedule(ui: &MainWindow, home: &Path, work: &SharedWork, retry: b
             .is_some_and(|old| old.target != input.target)
         {
             state.review = None;
+            state.pull_found = false;
             g.set_pending_tag("".into());
             g.set_warning("".into());
             g.set_confirm_number("".into());
@@ -136,7 +257,7 @@ pub(super) fn schedule(ui: &MainWindow, home: &Path, work: &SharedWork, retry: b
         revision = state.check.revision;
     }
     let (weak, home, work) = (ui.as_weak(), home.to_owned(), work.clone());
-    slint::Timer::single_shot(Duration::from_millis(275), move || {
+    slint::Timer::single_shot(delay, move || {
         let Some(ui) = weak.upgrade() else { return };
         let g = ui.global::<Game>();
         if !visible(&ui) || g.get_busy() || Inputs::read(&ui) != input || !input.ready(&g) {
@@ -149,9 +270,15 @@ pub(super) fn schedule(ui: &MainWindow, home: &Path, work: &SharedWork, retry: b
             }
             state.check.attempted = true;
             state.check.active = Some(revision);
+            state.check.typed_at = None;
         }
         if let Err(e) = wizard::check(&ui, &home, &work) {
-            work.guard().check.active = None;
+            let mut state = work.guard();
+            state.check.active = None;
+            if input.target.track == "Pull request" && !state.pull_found {
+                g.set_pull_choice(not_found(&ui, &input.target.pull, &e).into());
+                state.pull_shown = Some(input.target.pull.clone());
+            }
             g.set_file_error(true);
             g.set_status(format!("{e:#}").into());
         }
@@ -202,5 +329,41 @@ mod tests {
         assert!(state.replace(key.clone()));
         key.target.pull = "4".into();
         assert!(state.replace(key));
+    }
+
+    #[test]
+    fn typing_waits_for_a_pause_and_other_changes_do_not() {
+        assert!((800..=1000).contains(&TYPING.as_millis()));
+        assert!(SETTLE < TYPING);
+        let now = Instant::now();
+        assert_eq!(wait(None, now), SETTLE);
+        assert_eq!(wait(Some(now), now), TYPING);
+        // The delay runs from the last keystroke, not from when the check was scheduled.
+        assert_eq!(
+            wait(Some(now), now + Duration::from_millis(600)),
+            TYPING - Duration::from_millis(600)
+        );
+        assert_eq!(
+            wait(Some(now), now + Duration::from_secs(5)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn the_list_follows_the_box() {
+        let rows = vec!["#2240 · Pin the render thread".to_owned()];
+        assert_eq!(choice("", None, &rows), Some(Choice::Empty));
+        assert_eq!(choice("", Some(""), &rows), None);
+        assert_eq!(choice("", Some("2728"), &rows), Some(Choice::Empty));
+        assert_eq!(choice("2728", None, &rows), Some(Choice::Looking));
+        assert_eq!(choice("2728", Some("2728"), &rows), None);
+        assert_eq!(choice("272", Some("2728"), &rows), Some(Choice::Looking));
+        assert_eq!(choice(&rows[0], Some("2728"), &rows), Some(Choice::Picked));
+        assert_eq!(number_text(" 2728 "), "#2728");
+        assert_eq!(
+            number_text("https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/2728"),
+            "#2728"
+        );
+        assert_eq!(number_text("abc"), "abc");
     }
 }

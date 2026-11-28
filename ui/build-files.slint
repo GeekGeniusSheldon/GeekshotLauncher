@@ -231,17 +231,21 @@ component VersionChoice inherits VerticalLayout {
         current-value <=> Game.release-choice;
         selected(_) => { Game.prepare-tools(); }
     }
+    // Both stay usable while a number is looked up (busy, no build line yet): an edit drops that lookup's result.
     if root.pull: TextField {
-        enabled: !Game.busy;
+        enabled: !Game.busy || Game.pending-tag == "";
         accessible-label: Locale.t("Pull request number or link");
         placeholder-text: Locale.t("Pull request number or link");
         text <=> Game.number;
         edited(_) => { Game.warning = ""; Game.pending-tag = ""; Game.source-approved = false; }
+        accepted(_) => { Game.search-now(); }
+        focus-left => { Game.search-now(); }
     }
-    if root.pull && Game.pulls.length > 0: Dropdown {
-        enabled: !Game.busy;
+    if root.pull: Dropdown {
+        enabled: Game.pulls.length > 0 && (!Game.busy || Game.pending-tag == "");
         accessible-label: Locale.t("Pull request");
         model: Game.pulls;
+        current-value <=> Game.pull-choice;
         selected(tag) => { Game.number = tag; Game.warning = ""; Game.pending-tag = ""; Game.source-approved = false; }
     }
     if !root.earlier && (!root.pull || Game.pending-tag != ""): BuildValue {

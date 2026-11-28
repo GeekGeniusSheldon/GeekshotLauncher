@@ -18,6 +18,7 @@ pub(super) const PLATFORM: &str = if cfg!(windows) {
 };
 const RELEASE_RECORD: &str = "longshot_release.json";
 const PULLS: &str = "https://beanstalk.magicbean.dev/api/v1/public/pulls";
+const FORGE_PULLS: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/pulls";
 
 #[derive(Clone, Debug)]
 pub(super) struct Source {
@@ -25,6 +26,87 @@ pub(super) struct Source {
     pub tag: String,
     pub warning: String,
     pub unapproved: Option<u64>,
+    /// What the pull request list shows for it ("#12 · Title"); empty for main.
+    pub label: String,
+}
+
+/// The list's row for an open pull request.
+pub(super) fn pull_label(number: u64, title: &str) -> String {
+    format!("#{number} · {title}")
+}
+
+/// Why a pull request number is not one that can be built: Beanstalk lists only open ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NotOpenWhy {
+    Merged,
+    Closed,
+    Missing,
+    /// Open on the forge, but not in Beanstalk's list (yet).
+    Unlisted,
+    /// The forge could not say.
+    Unknown,
+}
+
+#[derive(Debug)]
+pub(super) struct NotOpen {
+    pub number: u64,
+    pub why: NotOpenWhy,
+}
+
+impl std::fmt::Display for NotOpen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.number;
+        match self.why {
+            NotOpenWhy::Merged => {
+                write!(
+                    f,
+                    "Pull request #{n} is merged, so it can no longer be built. Choose an open pull request."
+                )
+            }
+            NotOpenWhy::Closed => write!(
+                f,
+                "Pull request #{n} is closed. Choose an open pull request."
+            ),
+            NotOpenWhy::Missing => write!(f, "Longshot has no pull request #{n}."),
+            NotOpenWhy::Unlisted => write!(
+                f,
+                "Pull request #{n} is open, but Beanstalk does not list it for building yet. Try again in a few minutes."
+            ),
+            NotOpenWhy::Unknown => write!(f, "Pull request #{n} is not an open pull request."),
+        }
+    }
+}
+
+impl std::error::Error for NotOpen {}
+
+/// The forge's answer for one pull request: its JSON, or `None` when it has no such pull request.
+fn not_open_why(forge: Option<&Value>) -> NotOpenWhy {
+    match forge {
+        None => NotOpenWhy::Missing,
+        Some(pr) if pr["merged"] == true => NotOpenWhy::Merged,
+        Some(pr) if pr["state"] == "closed" => NotOpenWhy::Closed,
+        Some(pr) if pr["state"] == "open" => NotOpenWhy::Unlisted,
+        Some(_) => NotOpenWhy::Unknown,
+    }
+}
+
+/// Ask the forge why a number Beanstalk does not list is not open. Best effort: Unknown when it can't say.
+fn ask_why(number: u64) -> NotOpenWhy {
+    match ureq::get(&format!("{FORGE_PULLS}/{number}"))
+        .header("Accept", "application/json")
+        .call()
+    {
+        Ok(mut response) => response
+            .body_mut()
+            .with_config()
+            .limit(4 << 20)
+            .read_to_vec()
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .map_or(NotOpenWhy::Unknown, |pr| not_open_why(Some(&pr))),
+        Err(ureq::Error::StatusCode(404)) => not_open_why(None),
+        Err(_) => NotOpenWhy::Unknown,
+    }
 }
 #[derive(Clone, Debug)]
 pub(super) enum Target {
@@ -107,7 +189,10 @@ pub(super) fn pull(rows: &Value, number: u64) -> Result<Source> {
         .context("Beanstalk did not return its list of pull requests.")?
         .iter()
         .find(|r| r["number"] == number)
-        .context("This pull request is no longer open.")?;
+        .ok_or(NotOpen {
+            number,
+            why: NotOpenWhy::Unknown,
+        })?;
     pull_row(row, number)
 }
 
@@ -146,6 +231,7 @@ pub(super) fn pull_row(row: &Value, number: u64) -> Result<Source> {
         "No BigBean has approved this commit. Type its PR number to confirm."
     };
     Ok(Source {
+        label: pull_label(number, title),
         tag: format!("pr-{number}-{}", &head[..8]),
         warning: format!(
             "#{number} {title}\n{who} · {}\n{trust}\nThis runs code from this pull request on your PC. It has access to your files. Back up your saves before testing.",
@@ -159,7 +245,19 @@ pub(super) fn pull_row(row: &Value, number: u64) -> Result<Source> {
 pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
     match track {
         "Stable" | "Nightly" => Ok(Target::Release(latest(&track.to_ascii_lowercase())?)),
-        "Pull request" => Ok(Target::Source(pull(&json_url(PULLS)?, pr_number(number)?)?)),
+        "Pull request" => {
+            let number = pr_number(number)?;
+            let source =
+                pull(&json_url(PULLS)?, number).map_err(|e| match e.downcast::<NotOpen>() {
+                    Ok(not_open) => NotOpen {
+                        why: ask_why(not_open.number),
+                        ..not_open
+                    }
+                    .into(),
+                    Err(e) => e,
+                })?;
+            Ok(Target::Source(source))
+        }
         "Main" => {
             let main = json_url(
                 "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/branches/main",
@@ -173,6 +271,7 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
                 ),
                 sha: commit,
                 unapproved: None,
+                label: String::new(),
             }))
         }
         _ => bail!("Select a version track."),
@@ -748,5 +847,39 @@ mod tests {
         assert!(Manifest::parse(&serde_json::to_vec(&manifest).unwrap(), "v3.1.1").is_err());
         manifest["full"]["name"] = json!("../other");
         assert!(Manifest::parse(&serde_json::to_vec(&manifest).unwrap(), "v3.1.0").is_err());
+    }
+
+    #[test]
+    fn a_number_beanstalk_does_not_list_says_why_it_is_not_open() {
+        let head = "0b701b22".repeat(5);
+        let rows = json!({"pulls": [
+            {"number": 2728, "title": "Fix the thing", "head": head, "approved": true, "labels": []},
+        ]});
+        let open = pull(&rows, 2728).unwrap();
+        assert_eq!(open.tag, "pr-2728-0b701b22");
+        assert_eq!(open.label, "#2728 · Fix the thing");
+        assert_eq!(open.label, pull_label(2728, "Fix the thing"));
+        let closed = pull(&rows, 2611).unwrap_err();
+        let not_open = closed.downcast_ref::<NotOpen>().unwrap();
+        assert_eq!((not_open.number, not_open.why), (2611, NotOpenWhy::Unknown));
+        assert_eq!(
+            not_open_why(Some(&json!({"state": "closed", "merged": true}))),
+            NotOpenWhy::Merged
+        );
+        assert_eq!(
+            not_open_why(Some(&json!({"state": "closed", "merged": false}))),
+            NotOpenWhy::Closed
+        );
+        assert_eq!(
+            not_open_why(Some(&json!({"state": "open", "merged": false}))),
+            NotOpenWhy::Unlisted
+        );
+        assert_eq!(not_open_why(Some(&json!({}))), NotOpenWhy::Unknown);
+        assert_eq!(not_open_why(None), NotOpenWhy::Missing);
+        let merged = NotOpen {
+            number: 2611,
+            why: NotOpenWhy::Merged,
+        };
+        assert!(merged.to_string().contains("#2611 is merged"));
     }
 }

@@ -75,7 +75,7 @@ impl Catalog {
             .filter_map(|v| {
                 let n = v["number"].as_u64()?;
                 releases::pull_row(v, n).ok()?;
-                Some(format!("#{} · {}", n, v["title"].as_str()?))
+                Some(releases::pull_label(n, v["title"].as_str()?))
             })
             .take(2000)
             .collect()

@@ -1976,5 +1976,13 @@
   "Replace": "Vervangen",
   "Replace files put there by hand?": "Met de hand neergezette bestanden vervangen?",
   "The files below are in the DLSS 5 folder, put there by hand, and differ from the files you picked. Replace deletes them and copies the files you picked in their place. The files you picked are not touched.": "De bestanden hieronder staan in de DLSS 5-map, met de hand neergezet, en verschillen van de gekozen bestanden. Vervangen verwijdert ze en kopieert de gekozen bestanden op hun plek. De gekozen bestanden blijven onaangeroerd.",
-  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Hetzelfde bestand stond er al, met de hand neergezet. Er is niets gekopieerd: het is nu de kopie van de launcher."
+  "The same file was already in place, put there by hand. Nothing was copied: it is the launcher's copy now.": "Hetzelfde bestand stond er al, met de hand neergezet. Er is niets gekopieerd: het is nu de kopie van de launcher.",
+  "Choose an open pull request": "Kies een open pull request",
+  "Looking for {0}…": "{0} zoeken…",
+  "{0} is merged, not open": "{0} is samengevoegd, niet open",
+  "{0} is closed, not open": "{0} is gesloten, niet open",
+  "There is no pull request {0}": "Er is geen pull request {0}",
+  "{0} is open but not listed yet": "{0} is open maar nog niet vermeld",
+  "{0} is not an open pull request": "{0} is geen open pull request",
+  "Could not look up {0}": "Kon {0} niet opzoeken"
 }

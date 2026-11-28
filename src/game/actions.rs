@@ -231,6 +231,10 @@ fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
         super::autocheck::schedule(ui, home, work, true);
         Ok(())
     }));
+    game.on_search_now(session.action(|ui, home, work| {
+        super::autocheck::search_now(ui, home, work);
+        Ok(())
+    }));
     game.on_start(session.action(super::mod_review::build));
     game.on_review_mods(session.action(super::mod_review::review));
     game.on_approve_mod_trust(session.action(super::mod_review::approve));

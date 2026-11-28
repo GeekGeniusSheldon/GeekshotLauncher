@@ -4,6 +4,7 @@ import ast
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 
@@ -110,6 +111,51 @@ def check_desktop_names():
             raise SystemExit(f"{path} must keep the Longshot Launcher desktop entry name.")
 
 
+def font_characters(path):
+    """The code points a TrueType font's cmap maps (formats 4 and 12)."""
+    data = path.read_bytes()
+    tables = {data[12 + 16 * i:16 + 16 * i]: struct.unpack(">I", data[20 + 16 * i:24 + 16 * i])[0]
+              for i in range(struct.unpack(">H", data[4:6])[0])}
+    cmap = tables[b"cmap"]
+    characters = set()
+    for i in range(struct.unpack(">H", data[cmap + 2:cmap + 4])[0]):
+        start = cmap + struct.unpack(">I", data[cmap + 8 + 8 * i:cmap + 12 + 8 * i])[0]
+        kind = struct.unpack(">H", data[start:start + 2])[0]
+        if kind == 4:
+            segments = struct.unpack(">H", data[start + 6:start + 8])[0] // 2
+            ends = struct.unpack(f">{segments}H", data[start + 14:start + 14 + 2 * segments])
+            firsts = struct.unpack(f">{segments}H", data[start + 16 + 2 * segments:start + 16 + 4 * segments])
+            for first, end in zip(firsts, ends):
+                characters.update(range(first, end + 1))
+        elif kind == 12:
+            for group in range(struct.unpack(">I", data[start + 12:start + 16])[0]):
+                first, end, _ = struct.unpack(">3I", data[start + 16 + 12 * group:start + 28 + 12 * group])
+                characters.update(range(first, end + 1))
+    return characters
+
+
+def check_interface_glyphs():
+    """Every character the interface's own strings draw is in the fonts it bundles.
+
+    A character none of them has draws as a missing-glyph box, as the maximised title bar's restore button did.
+    """
+    fonts = re.findall(r'^import "([^"]+\.ttf)";', read(ROOT, "ui/main.slint"), re.M)
+    if not fonts:
+        raise SystemExit("ui/main.slint imports no fonts; update the glyph check.")
+    covered = set().union(*(font_characters(ROOT / "ui" / font) for font in fonts))
+    missing = []
+    for path in sorted((ROOT / "ui").glob("*.slint")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            for literal in re.findall(r'"((?:[^"\\]|\\.)*)"', line):
+                missing += [f"ui/{path.name}:{number}: U+{ord(c):04X} {c}"
+                            for c in literal if ord(c) > 127 and ord(c) not in covered]
+    if missing:
+        raise SystemExit("The bundled fonts have no glyph for these characters; draw an icon from ui/icons instead:\n"
+                         + "\n".join(missing))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--longshot", type=Path, default=os.getenv("LONGSHOT"))
@@ -124,6 +170,7 @@ def main():
     if not args.contract_only:
         check("Tooling public keyring", read(ROOT, "scripts/release_keys.json"), read(ROOT, "assets/keys/release_keys.json"))
         check_desktop_names()
+        check_interface_glyphs()
         subprocess.run([sys.executable, "-I", "scripts/translations.py"], cwd=ROOT, check=True)
         subprocess.run(["cargo", "test", "--locked"], cwd=ROOT, check=True)
 

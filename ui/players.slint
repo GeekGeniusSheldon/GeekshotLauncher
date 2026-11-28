@@ -183,7 +183,7 @@ export component PlayerPrompt inherits ModalLayer {
                                 spacing: 4px;
 
                                 MenuAction {
-                                    label: (root.expanded-location == i ? "▾  " : "▸  ") + source.label + "  (" + source.slots.length + ")";
+                                    label: (root.expanded-location == i ? "⌄  " : "›  ") + source.label + "  (" + source.slots.length + ")";
                                     clicked => { root.expanded-location = root.expanded-location == i ? -1 : i; }
                                 }
 

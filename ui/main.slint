@@ -103,13 +103,23 @@ component Tab inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { clicked(); } }
 
+    // A drawn icon in place of the label, for a symbol the bundled fonts don't have.
+    in property <image> icon;
+
     caption := Text {
-        text: root.label;
+        text: root.icon.width > 0 ? "" : root.label;
         color: root.selected ? Ink.text : Ink.sand;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
         font-weight: 550;
+    }
+
+    if root.icon.width > 0: Image {
+        source: root.icon;
+        colorize: caption.color;
+        width: 24px;
+        height: 24px;
     }
 
     key := Pressable {
@@ -370,7 +380,7 @@ export component MainWindow inherits Window {
                     if !root.tv-mode: Tab {
                         width: 44px;
                         compact: true;
-                        label: root.maximized ? "❐" : "□";
+                        icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
                         accessible-label: root.maximized ? Locale.t("Restore window") : Locale.t("Maximize");
                         clicked => { root.maximized = !root.maximized; }
                     }

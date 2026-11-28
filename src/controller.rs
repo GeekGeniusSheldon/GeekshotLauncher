@@ -3,7 +3,7 @@
 pub(crate) mod udev;
 
 use crate::{Game, MainWindow, Page, Popup, Shell, Updates};
-use gilrs::{Axis, Button, Gilrs};
+use gilrs::{Axis, Button, GilrsBuilder};
 use slint::{
     ComponentHandle, Timer, TimerMode,
     platform::{Key, WindowEvent, WindowEventDispatchResult},
@@ -86,7 +86,13 @@ fn direction(pad: &gilrs::Gamepad<'_>) -> Option<Press> {
 }
 
 pub fn listen(ui: &MainWindow) -> Option<Timer> {
-    let mut pads = Gilrs::new().ok()?;
+    // The launcher only reads buttons and sticks. gilrs' force-feedback server would send a
+    // zero-strength rumble effect every 50 ms, which can jam a wired Switch Pro Controller
+    // (hid-nintendo) on Linux until it is replugged.
+    let mut pads = GilrsBuilder::new()
+        .with_force_feedback(false)
+        .build()
+        .ok()?;
     let timer = Timer::default();
     let weak = ui.as_weak();
     let mut held = None;

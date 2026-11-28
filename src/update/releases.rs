@@ -48,34 +48,80 @@ pub struct ListedAsset {
     pub size: u64,
 }
 
-static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
+fn agent(family: ureq::config::IpFamily) -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
+        .ip_family(family)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_per_read(Some(Duration::from_secs(60)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .build()
         .into()
-});
+}
+
+static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| agent(ureq::config::IpFamily::Any));
+/// Tried when the first connection to a server fails: a network whose IPv6 route is dead makes every address of a name
+/// wait out its own connect timeout, and a connection over IPv4 alone reaches the same server.
+static HTTP_V4: LazyLock<ureq::Agent> = LazyLock::new(|| agent(ureq::config::IpFamily::Ipv4Only));
+
+/// The connection itself failed (no answer, no route, the name did not resolve), as opposed to a server that answered.
+fn not_reached(error: &ureq::Error) -> bool {
+    matches!(
+        error,
+        ureq::Error::Timeout(_)
+            | ureq::Error::Io(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+    )
+}
+
+fn host(url: &str) -> &str {
+    url.strip_prefix("https://")
+        .unwrap_or(url)
+        .split(['/', '?'])
+        .next()
+        .unwrap_or(url)
+}
+
+/// One request: over IPv4 alone when the first try did not connect. A failure names the server and what to check, because
+/// "timeout: connect" alone says neither which of the launcher's servers cannot be reached nor what to change.
+fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+    let send = |agent: &ureq::Agent| {
+        agent
+            .get(url)
+            .header("User-Agent", "LongshotLauncher")
+            .call()
+    };
+    match send(&HTTP) {
+        Err(first) if not_reached(&first) => match send(&HTTP_V4) {
+            Err(second) if not_reached(&second) => Err(anyhow::anyhow!(
+                "Could not connect to {} ({first}; over IPv4 only: {second}). Check the internet connection, a VPN or proxy, and \
+                 that a firewall or antivirus lets the launcher reach it.",
+                host(url)
+            )),
+            other => Ok(other?),
+        },
+        other => Ok(other?),
+    }
+}
 
 fn body(url: &str) -> Result<ureq::Body> {
     ensure!(
         url.starts_with("https://"),
         "A release file must use HTTPS."
     );
-    let get = |url: &str| {
-        HTTP.get(url)
-            .header("User-Agent", "LongshotLauncher")
-            .call()
-    };
     if let Some(path) = url.strip_prefix("https://git.magicbean.dev/") {
         if env::var("LONGSHOT_LAUNCHER_NO_CDN").as_deref() != Ok("1") {
             match get(&format!("{CDN}/{path}")) {
                 Ok(r) => return Ok(r.into_body()),
-                Err(ureq::Error::StatusCode(code)) if !matches!(code, 403 | 404 | 500..=599) => {
-                    bail!("The release server answered HTTP {code}.")
-                }
-                Err(_) => {}
+                Err(e) => match e.downcast_ref::<ureq::Error>() {
+                    Some(ureq::Error::StatusCode(code))
+                        if !matches!(code, 403 | 404 | 500..=599) =>
+                    {
+                        bail!("The release server answered HTTP {code}.")
+                    }
+                    _ => {}
+                },
             }
         }
         if path.contains("/releases/download/") || path.starts_with("api/packages/") {

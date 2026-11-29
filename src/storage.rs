@@ -63,6 +63,7 @@ pub struct Row {
     group: &'static str,
     bytes: Option<u64>,
     cache: Option<&'static str>,
+    removable_version: bool,
 }
 
 impl Row {
@@ -77,7 +78,7 @@ impl Row {
                 .into(),
             path: self.path.to_string_lossy().as_ref().into(),
             cache: self.cache.unwrap_or_default().into(),
-            removable_version: self.group == "Installed versions" && self.path.to_str().is_some(),
+            removable_version: self.removable_version && self.path.to_str().is_some(),
         }
     }
 }
@@ -172,6 +173,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 group: "Shader caches",
                 bytes,
                 cache: bytes.filter(|_| !cache.shared).map(|_| shaders::ACTION),
+                removable_version: false,
             });
         }
     }
@@ -206,6 +208,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                         group,
                         bytes: Some(bytes),
                         cache: Some(category),
+                        removable_version: false,
                     });
                 }
             }
@@ -224,6 +227,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 },
                 bytes,
                 cache: cache.filter(|key| *key != "previous-build"),
+                removable_version: false,
             });
         };
     add(
@@ -259,7 +263,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
     move_parents.extend(
         versions
             .iter()
-            .filter_map(|(path, _)| path.parent().map(Path::to_owned)),
+            .filter_map(|entry| entry.folder.parent().map(Path::to_owned)),
     );
     move_parents.extend(
         settings["moveParents"]
@@ -289,7 +293,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             continue;
         };
         if folder != version.join("builds/default")
-            || !versions.iter().any(|(path, _)| path == version)
+            || !versions.iter().any(|entry| entry.folder == version)
         {
             continue;
         }
@@ -313,7 +317,9 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             None,
         );
     }
-    for (path, listed) in versions {
+    let mut completed_versions = BTreeSet::new();
+    for version in versions {
+        let path = version.folder;
         for build in dirs(&path.join("builds"))? {
             add(
                 build.join("mods"),
@@ -322,19 +328,16 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 None,
             );
         }
-        let label = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let group = if listed {
-            "Installed versions"
-        } else if path.join("builds").is_dir() {
-            "Faster updates"
-        } else {
-            "Build tools"
-        };
-        add(path, label, group, None);
+        let label = version.tag.unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+        if version.completed {
+            completed_versions.insert(path.clone());
+        }
+        add(path, label, "Installed versions", None);
     }
     add(
         home::data_folder(root, &settings).join("profiles"),
@@ -438,6 +441,10 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 Some("previous-build"),
             );
         }
+    }
+    for row in &mut rows {
+        row.removable_version =
+            row.group == "Installed versions" && completed_versions.contains(&row.path);
     }
     Ok(Snapshot::new(root, rows, previous))
 }
@@ -1044,6 +1051,7 @@ mod tests {
         let stable = tmp.path().join("previous-game");
         let data = tmp.path().join("library");
         let discovered = data.join("versions/copied-version");
+        let unfinished = data.join("versions/unfinished-version");
         fs::create_dir_all(data.join("profiles"))?;
         home::patch_settings(&root, &json!({"dataFolder": data}))?;
         let tool = if cfg!(windows) {
@@ -1051,10 +1059,14 @@ mod tests {
         } else {
             "Longshot.x86_64"
         };
-        for path in [&active, &prefetched, &discovered] {
+        for path in [&active, &prefetched, &discovered, &unfinished] {
             fs::create_dir_all(path)?;
             fs::write(path.join(tool), b"builder")?;
         }
+        home::write_json(
+            &prefetched.join("longshot_release.json"),
+            &json!({"v": 1, "version": "nightly-22-abcd"}),
+        )?;
         fs::create_dir_all(active.join("builds/default"))?;
         crate::game::describe_fake_version(&active, "nightly-20-abcd")?;
         fs::create_dir_all(discovered.join("builds/default"))?;
@@ -1075,8 +1087,24 @@ mod tests {
                 .map(|r| r.group)
         };
         assert_eq!(group(&active), Some("Installed versions"));
-        assert_eq!(group(&prefetched), Some("Build tools"));
+        assert_eq!(group(&prefetched), Some("Installed versions"));
+        assert_eq!(group(&unfinished), Some("Installed versions"));
         assert_eq!(group(&stable), Some("Previous launcher"));
+        for (path, title) in [
+            (&active, "nightly-20-abcd"),
+            (&discovered, "nightly-21-abcd"),
+            (&prefetched, "nightly-22-abcd"),
+        ] {
+            assert_eq!(
+                snapshot
+                    .rows
+                    .iter()
+                    .find(|r| &r.path == path)
+                    .unwrap()
+                    .label,
+                title
+            );
+        }
         let removable: BTreeSet<_> = snapshot
             .rows
             .iter()

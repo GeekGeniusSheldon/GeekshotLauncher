@@ -94,7 +94,7 @@ pub(super) fn write_record(folder: &Path, record: &Value) -> Result<()> {
 
 /// Folders that may hold a version: the launcher's own and every folder with the
 /// builder in the configured library.
-fn candidates(root: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn candidates(root: &Path) -> Result<Vec<PathBuf>> {
     let mut folders = super::library::owned_candidates(root)?;
     let library = super::install_root(root, &home::settings(root)?);
     if players::is_dir(&library) {

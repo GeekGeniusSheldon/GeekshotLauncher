@@ -133,6 +133,7 @@ mod tests {
             bytes: Some(n),
             label: "Longshot".into(),
             group: "Installed versions",
+            removable_version: false,
             cache: None,
         };
         let view = Snapshot {

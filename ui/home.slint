@@ -149,7 +149,7 @@ component UpdateFact inherits Rectangle {
         Kicker { text: Locale.t("Update").to-uppercase(); }
         HorizontalLayout {
             alignment: start;
-            cross-axis-alignment: start;
+            cross-axis-alignment: center;
             spacing: 7px;
             FactValue {
                 text: Game.checking ? Locale.t("Checking") + "…" : Game.last-version-check == ""
@@ -160,7 +160,6 @@ component UpdateFact inherits Rectangle {
             }
             VerticalLayout {
                 width: check-link.preferred-width;
-                padding-top: 2px;
                 check-link := Text {
                     private property <bool> available: !Game.checking && !Game.busy;
                     text: Game.last-version-check == "" ? Locale.t("Check now") : Locale.t("Check again?");

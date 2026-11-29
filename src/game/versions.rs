@@ -167,19 +167,47 @@ pub(super) fn listed(home_dir: &Path) -> Result<Vec<Version>> {
     Ok(found)
 }
 
-/// Completed versions and any additional managed tools or unfinished builds.
-pub(crate) fn storage_versions(home: &Path) -> Result<Vec<(PathBuf, bool)>> {
+pub(crate) struct StorageVersion {
+    pub folder: PathBuf,
+    pub tag: Option<String>,
+    pub completed: bool,
+}
+
+/// Completed versions and additional version folders with staged or unfinished builds.
+pub(crate) fn storage_versions(home: &Path) -> Result<Vec<StorageVersion>> {
+    let completed = listed(home)?;
+    let reserved = super::registry::stable_only(home)?;
     let mut seen = std::collections::BTreeSet::new();
-    Ok(listed(home)?
+    let actual = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+    let mut rows: Vec<_> = completed
         .into_iter()
-        .map(|version| (version.folder, true))
-        .chain(
-            super::managed_folders(home)?
-                .into_iter()
-                .map(|folder| (folder, false)),
-        )
-        .filter(|(folder, _)| seen.insert(folder.canonicalize().unwrap_or_else(|_| folder.clone())))
-        .collect())
+        .filter(|version| seen.insert(actual(&version.folder)))
+        .map(|version| StorageVersion {
+            folder: version.folder,
+            tag: Some(version.tag),
+            completed: true,
+        })
+        .collect();
+    for folder in super::registry::candidates(home)? {
+        if !seen.insert(actual(&folder)) || super::registry::overlaps(&folder, &reserved) {
+            continue;
+        }
+        let tag = home::read_json(&folder.join(super::releases::RELEASE_RECORD))
+            .ok()
+            .filter(|receipt| receipt["v"] == 1)
+            .and_then(|receipt| {
+                receipt["version"]
+                    .as_str()
+                    .filter(|tag| valid_name(tag))
+                    .map(str::to_owned)
+            });
+        rows.push(StorageVersion {
+            folder,
+            tag,
+            completed: false,
+        });
+    }
+    Ok(rows)
 }
 
 pub(super) fn current<'a>(versions: &'a [Version], profile: &Value) -> Option<&'a Version> {
@@ -892,7 +920,10 @@ mod tests {
         );
         register(home, "v3.2.0", home, &version.join("builds/default"), &[])?;
         assert_eq!(listed(home)?.len(), 1);
-        assert_eq!(storage_versions(home)?, vec![(version, true)]);
+        let rows = storage_versions(home)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].folder, version);
+        assert!(rows[0].completed);
         Ok(())
     }
 

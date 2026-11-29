@@ -49,9 +49,9 @@ pub use library::{install_root, managed_folders, owned_folder};
 
 /// Every version folder that describes itself.
 pub(crate) fn playable_folders(root: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    Ok(versions::storage_versions(root)?
+    Ok(versions::listed(root)?
         .into_iter()
-        .filter_map(|(folder, listed)| listed.then_some(folder))
+        .map(|version| version.folder)
         .collect())
 }
 

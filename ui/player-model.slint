@@ -10,6 +10,7 @@ export struct PlayerRow {
     mod-count: int,
     installed-mod-count: int,
     has-options: bool,
+    game-language: string,
     last-played: string,
     colour: color,
     damaged: bool
@@ -51,6 +52,8 @@ export global Players {
     in property <int> slot-index: -1;
     in property <int> current-index;
     in property <string> message;
+    // (why the last Game language choice was not saved, shown beside its row on Settings → Game; "" once one is)
+    in property <string> language-message;
     in property <bool> busy;
     in-out property <bool> save-details-open;
     in property <bool> asks-name;
@@ -62,6 +65,7 @@ export global Players {
     in property <[ImportSource]> import-sources;
     callback import-slot(int, int);
     callback profile-colour(string, string);
+    callback profile-language(string, string);
     in-out property <int> choice;
     in-out property <string> entry;
     in-out property <bool> keep-settings: true;

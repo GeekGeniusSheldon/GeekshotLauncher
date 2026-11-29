@@ -174,6 +174,43 @@ pub(crate) const LANGS: &[&str] = &[
     "ko", "zh-Hans", "zh-Hant",
 ];
 
+/// Each of [`LANGS`] by its own name, as the game's menu shows them (Longshot's `gpu/vk/vk_menu_i18n.cpp`), so a player
+/// finds theirs whatever language the launcher is in. The codes stay what is saved.
+pub(crate) const LANGUAGE_NAMES: &[&str] = &[
+    "English (US)",
+    "English (UK)",
+    "Français (France)",
+    "Français (Canada)",
+    "Deutsch",
+    "Italiano",
+    "Español (España)",
+    "Español (Latinoamérica)",
+    "Português (Brasil)",
+    "Nederlands",
+    "Polski",
+    "Русский",
+    "日本語",
+    "한국어",
+    "简体中文",
+    "繁體中文",
+];
+
+/// A language code's own name ([`LANGUAGE_NAMES`]); the code itself for one the game does not have.
+pub(crate) fn language_name(code: &str) -> &str {
+    LANGS
+        .iter()
+        .position(|known| *known == code)
+        .map_or(code, |index| LANGUAGE_NAMES[index])
+}
+
+/// The language the game of a profile's version is in now (its build's language.txt), when the profile has a version and
+/// it has one: what the game shows while the profile has no game_language of its own.
+pub(crate) fn profile_built_language(home_dir: &Path, profile: &Path) -> Option<String> {
+    versions::for_profile(home_dir, profile)
+        .ok()
+        .and_then(|version| builder_cli::built_language(&version.folder))
+}
+
 pub fn refresh(ui: &MainWindow, home_dir: &Path) {
     let result = (|| -> Result<()> {
         let versions = versions::listed(home_dir)?;

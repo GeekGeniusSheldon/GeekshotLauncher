@@ -1,0 +1,17 @@
+import { Dropdown, MenuValues } from "menu.slint";
+import { Game } from "game-model.slint";
+
+// The game's languages, each by its own name as the game's menu shows it (Game.language-names), while the code
+// (Game.languages: "es-419", "zh-Hans") is what goes in and out. It shows `code`'s language, follows it when it changes,
+// and goes back to it after a choice: a choice that was not saved shows the one that was.
+export component GameLanguageDropdown inherits Dropdown {
+    in property <string> code;
+    callback chosen(string);
+    model: Game.language-names;
+    current-index: max(0, MenuValues.index(Game.languages, root.code));
+    changed code => { self.current-index = max(0, MenuValues.index(Game.languages, root.code)); }
+    selected(_) => {
+        root.chosen(Game.languages[self.current-index]);
+        self.current-index = max(0, MenuValues.index(Game.languages, root.code));
+    }
+}

@@ -23,7 +23,8 @@ pub(super) fn profile_color(hex: &str) -> Color {
         .unwrap_or(Color::from_rgb_u8(127, 157, 83))
 }
 
-pub(super) fn profile_row(profile: &Profile, locale: &str) -> PlayerRow {
+/// `built`: the language the game of the profile's version is in now (its build's language.txt), when it is known.
+pub(super) fn profile_row(profile: &Profile, locale: &str, built: Option<&str>) -> PlayerRow {
     let tr = |key| i18n::lookup(locale, key);
     let data = &profile.file;
     let colour = profile_color(data["color"].as_str().unwrap_or_default());
@@ -37,6 +38,12 @@ pub(super) fn profile_row(profile: &Profile, locale: &str) -> PlayerRow {
     let installed_mod_count = mods.clone().count() as i32;
     let mod_count = mods.filter(|entry| entry["on"] != false).count() as i32;
     let has_options = super::disk::is_file(&profile.dir.join("settings.ini"));
+    // (the player's choice, else the language its version's game is in now, else the language its builds are asked for,
+    // else the game's default)
+    let game_language = super::language::chosen(&profile.dir)
+        .or_else(|| built.and_then(super::language::code))
+        .or_else(|| data["language"].as_str().and_then(super::language::code))
+        .unwrap_or("en-US");
     let last_played = data["last_played"]
         .as_str()
         .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
@@ -97,6 +104,7 @@ pub(super) fn profile_row(profile: &Profile, locale: &str) -> PlayerRow {
         mod_count,
         installed_mod_count,
         has_options,
+        game_language: game_language.into(),
         last_played: last_played.into(),
         colour,
         detail: detail.into(),

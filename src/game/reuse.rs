@@ -35,6 +35,19 @@ pub(super) fn existing(
     cancel: &Cancel,
     progress: &mut dyn FnMut(&str, Option<f32>),
 ) -> Result<Option<PathBuf>> {
+    existing_with(p, options, cancel, progress, &|profile| {
+        players::profile_idle(&[profile])
+    })
+}
+
+/// [`existing`], with `idle` saying no game plays the profile (asked before its settings get the copy's language).
+pub(super) fn existing_with(
+    p: &Prepared,
+    options: &Options,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(&str, Option<f32>),
+    idle: &dyn Fn(&Path) -> Result<()>,
+) -> Result<Option<PathBuf>> {
     // The builder owns a player's choice to opt out of shader preparation.
     // A rebuild or an update in place brings the version's own game up to date.
     if !options.shaders || !matches!(p.intent, BuildIntent::New) || !p.game.is_file() {
@@ -95,7 +108,16 @@ pub(super) fn existing(
         {
             continue;
         }
-        match copy_candidate(p, &source, &folder, &target_info, options, cancel, progress) {
+        match copy_candidate(
+            p,
+            &source,
+            &folder,
+            &target_info,
+            options,
+            cancel,
+            progress,
+            idle,
+        ) {
             Ok(()) => return Ok(Some(folder)),
             Err(error) => {
                 cancel.check()?;
@@ -128,6 +150,7 @@ fn copy_file(source: &Path, target: &Path, relative: &str) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_candidate(
     p: &Prepared,
     source: &Path,
@@ -136,6 +159,7 @@ fn copy_candidate(
     options: &Options,
     cancel: &Cancel,
     progress: &mut dyn FnMut(&str, Option<f32>),
+    idle: &dyn Fn(&Path) -> Result<()>,
 ) -> Result<()> {
     let lock = source.join(".longshot-builder.lock");
     ensure!(
@@ -210,20 +234,26 @@ fn copy_candidate(
     }
     home::write_json(&staged.join(RECORD), &manifest)?;
     fs::File::create_new(staged.join(".longshot-builder.lock"))?;
-    let settings = if manifest["features"]
-        .as_array()
-        .is_some_and(|features| features.iter().any(|feature| feature == "organized_build"))
-    {
-        let dir = staged.join("config");
-        fs::create_dir_all(&dir)?;
-        dir
-    } else {
-        staged.clone()
+    let feature = |name: &str| {
+        manifest["features"]
+            .as_array()
+            .is_some_and(|features| features.iter().any(|feature| feature == name))
     };
-    fs::write(
-        settings.join("language.txt"),
-        format!("{}\n", options.language),
-    )?;
+    // (a game that reads its language from the profile's settings: they get it right before the copy is put in place)
+    let seed = feature("game_language");
+    if !seed {
+        let settings = if feature("organized_build") {
+            let dir = staged.join("config");
+            fs::create_dir_all(&dir)?;
+            dir
+        } else {
+            staged.clone()
+        };
+        fs::write(
+            settings.join("language.txt"),
+            format!("{}\n", options.language),
+        )?;
+    }
     copy_file(source, &staged, SHADER_KEY)?;
     let verify = super::builder_cli::invoke(
         &p.ctx,
@@ -255,6 +285,29 @@ fn copy_candidate(
     ensure!(!versions::linked(&builds), "Linked version builds folder");
     fs::create_dir_all(&builds)?;
     ensure!(!target.try_exists()?, "New build folder is occupied");
-    fs::rename(&staged, target)?;
-    Ok(())
+    // The game reads its language from the profile's settings, and no build of it writes a language.txt: the language
+    // asked for goes there when the profile has none, as the builder puts it there at the end of a build. Once the copy
+    // is verified, right before it is put in place: when that cannot be done (a game plays the profile and would write
+    // its settings back over it, or the profile cannot be written) the copy is not used, and the build that runs instead
+    // sets it; when the copy then cannot be put in place, the profile's settings go back to what they were.
+    // All three under one hold of the profile's edit lock (which the builder's play takes before it starts the game): no
+    // other edit of the profile, nor its game's start, comes between the language set, the copy put in place, and the
+    // settings put back.
+    if !seed {
+        fs::rename(&staged, target)?;
+        return Ok(());
+    }
+    let profile = p.ctx.profile.as_path();
+    players::with_edit_lock(profile, || {
+        let seeded = players::seed_game_language(profile, &options.language, || idle(profile))?;
+        if let Err(error) = fs::rename(&staged, target) {
+            if let players::Seeded::Put(before) = seeded
+                && let Err(undo) = players::unseed_game_language(profile, before)
+            {
+                eprintln!("The profile's game language could not be put back: {undo:#}");
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    })
 }

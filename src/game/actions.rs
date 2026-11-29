@@ -89,6 +89,13 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
             .collect::<Vec<_>>()
             .as_slice(),
     ));
+    g.set_language_names(ModelRc::from(
+        super::LANGUAGE_NAMES
+            .iter()
+            .map(|s| SharedString::from(*s))
+            .collect::<Vec<_>>()
+            .as_slice(),
+    ));
     g.set_windows(cfg!(windows));
     let session = Rc::new(Bindings {
         window: ui.as_weak(),

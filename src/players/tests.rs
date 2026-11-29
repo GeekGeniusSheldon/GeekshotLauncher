@@ -49,7 +49,7 @@ fn current_profile_store_and_save_transfers_preserve_data() -> Result<()> {
     })?;
     let moved = profiles::list(&moved_control)?.remove(0);
     assert_eq!(moved.game_path(), Some(profile.join("original.nup")));
-    let row = rows::profile_row(&moved, "en");
+    let row = rows::profile_row(&moved, "en", None);
     assert_eq!((row.save_count, row.mod_count), (1, 1));
     assert!(!moved_control.join("profiles").exists());
     let detached = scratch.join("unmanaged/game/user/save").join(saves::UID);

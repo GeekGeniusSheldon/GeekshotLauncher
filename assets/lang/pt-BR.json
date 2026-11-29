@@ -1693,6 +1693,7 @@
   "Game is running": "Jogo em execução",
   "Game is running.": "Jogo em execução.",
   "Game language": "Idioma do jogo",
+  "The game language stays {0}: {1}": "O idioma do jogo continua {0}: {1}",
   "Game launching.": "Jogo iniciando.",
   "Game stopped unexpectedly": "Jogo parou inesperadamente",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "Arquivos gerados são listados por tipo e localização. Escolha 'Limpar' em uma linha para revisar seus arquivos.",

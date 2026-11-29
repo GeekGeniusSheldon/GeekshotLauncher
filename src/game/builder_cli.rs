@@ -308,8 +308,15 @@ pub(super) fn built_language(folder: &Path) -> Option<String> {
     .iter()
     .filter(|path| crate::players::is_file(path))
     .find_map(|path| std::fs::read_to_string(path).ok())
-    .map(|text| text.trim().to_owned())
-    .filter(|text| !text.is_empty())
+    .and_then(|text| {
+        // (as the game reads it: the first line that is not blank or a comment and names a language it has)
+        text.trim_start_matches('\u{feff}')
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .find_map(crate::players::language_code)
+    })
+    .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -460,6 +467,46 @@ mod tests {
         assert_eq!(built_language(temp.path()).as_deref(), Some("de"));
         std::fs::write(build.join("config/language.txt"), "fr\n")?;
         assert_eq!(built_language(temp.path()).as_deref(), Some("fr"));
+        Ok(())
+    }
+
+    /// language.txt as the builder writes it (build-driver's `folder::language_text`) and the game writes it again: a
+    /// comment, the code, then the codes it may be changed to.
+    fn written_by_the_game(code: &str) -> String {
+        let mut text = String::from(
+            "# The game's language. Change the line below to one of the codes listed here, save, and start the game again.\n\n",
+        );
+        text.push_str(code);
+        text.push_str("\n\n");
+        for (code, name) in [
+            ("en-US", "English (US)"),
+            ("zh-Hans", "简体中文"),
+            ("zh-Hant", "繁體中文"),
+        ] {
+            text.push_str(&format!("# {code:<8} {name}\n"));
+        }
+        text
+    }
+
+    #[test]
+    fn an_update_keeps_the_language_the_player_chose_in_the_game() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let build = temp.path().join("builds/default");
+        std::fs::create_dir_all(build.join("config"))?;
+        let language = build.join("config/language.txt");
+        std::fs::write(&language, written_by_the_game("zh-Hans"))?;
+        assert_eq!(built_language(temp.path()).as_deref(), Some("zh-Hans"));
+        // Edited by hand, as the file says it may be: Notepad's BOM and line ends, any case, a note after the code.
+        std::fs::write(
+            &language,
+            "\u{feff}# mine\r\n\r\nzh-hant   # Traditional\r\n",
+        )?;
+        assert_eq!(built_language(temp.path()).as_deref(), Some("zh-Hant"));
+        // A line that names no language the game has is passed over, as the game passes it over.
+        std::fs::write(&language, "Chinese\nja\n")?;
+        assert_eq!(built_language(temp.path()).as_deref(), Some("ja"));
+        std::fs::write(&language, "# nothing\n\n")?;
+        assert_eq!(built_language(temp.path()), None);
         Ok(())
     }
 }

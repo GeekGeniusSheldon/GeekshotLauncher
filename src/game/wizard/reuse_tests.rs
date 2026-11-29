@@ -80,6 +80,32 @@ else: sys.exit(1)
     assert_eq!(fs::read(build.join("recorded"))?, b"installed");
     fs::remove_dir_all(&out)?;
 
+    // (a build whose game keeps its language in the profile's settings: no language.txt in the copy, the profile's
+    // settings get the language asked for, as the builder puts it there)
+    let mut language = record.clone();
+    language["features"] = json!(["game_language"]);
+    home::write_json(&build.join("longshot_build.json"), &language)?;
+    // (a copy that fails verification: no copy, and the profile's settings as they were)
+    fs::write(build.join("recorded"), b"damaged")?;
+    assert!(try_copy()?.is_none());
+    assert!(!profile.join("settings.ini").exists());
+    fs::write(build.join("recorded"), b"installed")?;
+    // (a game playing the profile: no copy (the build that runs instead sets the language), its settings as they were)
+    let playing = |_: &Path| -> Result<()> { anyhow::bail!("Close the game first.") };
+    assert!(
+        reuse::existing_with(&p, &options, &Cancel::default(), &mut |_, _| {}, &playing)?.is_none()
+    );
+    assert!(!profile.join("settings.ini").exists());
+    let out = try_copy()?.context("Matching build was not reused")?;
+    assert!(!out.join("language.txt").exists());
+    assert_eq!(
+        fs::read_to_string(profile.join("settings.ini"))?,
+        "game_language=fr\n"
+    );
+    fs::remove_dir_all(&out)?;
+    fs::remove_file(profile.join("settings.ini"))?;
+    home::write_json(&build.join("longshot_build.json"), &record)?;
+
     fs::write(build.join("recorded"), b"damaged")?;
     assert!(try_copy()?.is_none());
     assert!(!out.exists());

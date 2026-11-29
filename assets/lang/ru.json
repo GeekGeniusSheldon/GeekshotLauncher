@@ -1740,6 +1740,7 @@
   "Game is running": "Игра запущена",
   "Game is running.": "Игра запущена.",
   "Game language": "Язык игры",
+  "The game language stays {0}: {1}": "Язык игры остаётся {0}: {1}",
   "Game launching.": "Игра запускается.",
   "Game stopped unexpectedly": "Игра остановилась неожиданно",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "Сгенерированные файлы перечислены по типу и местоположению. Выберите «Очистить» в строке, чтобы просмотреть их файлы.",

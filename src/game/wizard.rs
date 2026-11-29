@@ -211,10 +211,15 @@ pub(super) fn open(
     g.set_dlss(enabled("dlss", "dlss") && super::licenses::accepted("dlss", &ctx.settings));
     g.set_xess(enabled("xess", "xess") && super::licenses::accepted("xess", &ctx.settings));
     g.set_fsr(enabled("fsr", "fsr4") && super::licenses::accepted("fsr4", &ctx.settings));
-    // A rebuild or update keeps the language the version's game was built in.
-    let built_language = intent
-        .instance()
-        .and_then(|version| super::builder_cli::built_language(&version.folder));
+    // The profile's language (the player's choice, which the game reads over the build's), else the one the version's
+    // game is in now, so a rebuild or update keeps it.
+    let built_language = players::game_language(&ctx.profile)
+        .map(str::to_owned)
+        .or_else(|| {
+            intent
+                .instance()
+                .and_then(|version| super::builder_cli::built_language(&version.folder))
+        });
     g.set_language(
         built_language
             .as_deref()
@@ -700,6 +705,10 @@ fn remember_build_options(
         }
         profile["game"] = json!(p.game);
         home::write_json(&p.ctx.profile.join("profile.json"), &profile)?;
+        // (the profile's own version only, as above: its game language follows the wizard's, unless its game is playing)
+        players::language_follows_build(&p.ctx.profile, &options.language, || {
+            players::profile_idle(&[p.ctx.profile.as_path()])
+        })?;
 
         let mut patch = json!({"dlss": options.dlss, "fsr": options.fsr, "xess": options.xess, "language": options.language});
         for (key, value) in super::source::fields(&p.game)? {
@@ -900,9 +909,11 @@ mod tests {
             dlss: false,
             fsr: false,
             xess: false,
-            language: "ja-JP".into(),
+            language: "fr".into(),
             shaders: false,
         };
+        // (the profile's own game language, which an update of another version must leave alone)
+        fs::write(profile.join("settings.ini"), "game_language=zh-Hans\n")?;
         let prepared = Prepared {
             ctx,
             game: other_source.clone(),
@@ -912,6 +923,7 @@ mod tests {
         };
         remember_build_options(&prepared, &options, &other)?;
         assert_eq!(home::read_json(&profile_file)?, profile_data);
+        assert_eq!(players::game_language(&profile), Some("zh-Hans"));
         assert_eq!(home::settings(root)?, settings);
 
         fs::remove_file(other_source)?;

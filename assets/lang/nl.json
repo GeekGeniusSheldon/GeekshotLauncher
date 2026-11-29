@@ -1646,6 +1646,7 @@
   "Game is running": "Spel wordt uitgevoerd",
   "Game is running.": "Spel wordt uitgevoerd.",
   "Game language": "Speltaal",
+  "The game language stays {0}: {1}": "De taal van het spel blijft {0}: {1}",
   "Game launching.": "Spel wordt gestart.",
   "Game stopped unexpectedly": "Spel is onverwacht gestopt",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "Gegenereerde bestanden worden weergegeven per type en locatie. Kies 'Opschonen' op een rij om de bestanden te bekijken.",

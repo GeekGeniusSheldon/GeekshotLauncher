@@ -1646,6 +1646,7 @@
   "Game is running": "Spiel wird ausgeführt",
   "Game is running.": "Spiel wird ausgeführt.",
   "Game language": "Spiel-Sprache",
+  "The game language stays {0}: {1}": "Die Spielsprache bleibt {0}: {1}",
   "Game launching.": "Spiel wird gestartet.",
   "Game stopped unexpectedly": "Spiel wurde unerwartet beendet",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "Generierte Dateien werden nach Typ und Ort aufgelistet. Wählen Sie \"Bereinigen\" in einer Zeile aus, um ihre Dateien zu überprüfen.",

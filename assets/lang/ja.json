@@ -1599,6 +1599,7 @@
   "Game is running": "ゲームが実行中です",
   "Game is running.": "ゲームが実行中です。",
   "Game language": "ゲーム言語",
+  "The game language stays {0}: {1}": "ゲームの言語は{0}のままです: {1}",
   "Game launching.": "ゲームを起動中です。",
   "Game stopped unexpectedly": "ゲームが予期せず停止しました",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "生成されたファイルは種類と場所ごとに一覧表示されます。行を選択してファイルを確認できます。",

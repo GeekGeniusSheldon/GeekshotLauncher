@@ -326,7 +326,7 @@ pub(crate) fn ensure_paths_idle(paths: &[&Path]) -> Result<()> {
     check(Scope::Folders(Scope::paths(paths)?))
 }
 
-pub(super) fn saves_idle(paths: &[&Path]) -> Result<()> {
+pub(crate) fn saves_idle(paths: &[&Path]) -> Result<()> {
     check(Scope::Saves(Scope::paths(paths)?))
 }
 

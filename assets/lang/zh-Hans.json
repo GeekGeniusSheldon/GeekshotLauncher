@@ -1599,6 +1599,7 @@
   "Game is running": "游戏正在运行",
   "Game is running.": "游戏正在运行。",
   "Game language": "游戏语言",
+  "The game language stays {0}: {1}": "游戏语言仍为{0}：{1}",
   "Game launching.": "游戏正在启动。",
   "Game stopped unexpectedly": "游戏意外停止",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "生成的文件按类型和位置列出。点击某行的清理以查看其文件。",

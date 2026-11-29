@@ -1597,6 +1597,7 @@
   "Game is running": "게임이 실행 중입니다",
   "Game is running.": "게임이 실행 중입니다.",
   "Game language": "게임 언어",
+  "The game language stays {0}: {1}": "게임 언어는 {0}(으)로 유지됩니다: {1}",
   "Game launching.": "게임을 시작 중입니다.",
   "Game stopped unexpectedly": "게임이 예기치 않게 중단되었습니다",
   "Generated files are listed by type and location. Choose Clean up on a row to review its files.": "생성된 파일은 유형과 위치별로 나열됩니다. 행을 선택하여 파일을 검토하세요.",

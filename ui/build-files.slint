@@ -3,6 +3,7 @@ import { Preferences } from "settings-model.slint";
 import { ModuleCards } from "build-modules.slint";
 import { SourcePicker } from "source-chooser.slint";
 import { Dropdown } from "menu.slint";
+import { GameLanguageDropdown } from "game-language.slint";
 import { TextField } from "text-field.slint";
 import { CheckBox } from "check-box.slint";
 import { ScrollView, PageList } from "scroll-view.slint";
@@ -288,10 +289,11 @@ component Options inherits VerticalLayout {
                 horizontal-stretch: 1;
             }
 
-            Dropdown {
+            GameLanguageDropdown {
                 max-width: Ink.form-control-width;
-                model: Game.languages;
-                current-value <=> Game.language;
+                accessible-label: Locale.t("Game language");
+                code: Game.language;
+                chosen(code) => { Game.language = code; }
             }
         }
 

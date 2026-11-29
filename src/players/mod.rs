@@ -4,6 +4,7 @@ mod caption;
 mod dialogs;
 mod disk;
 mod imports;
+mod language;
 pub(crate) use disk::{copy_tree, is_dir, is_file, require_dir};
 mod nfc;
 pub(crate) use nfc::{candidate as tag_candidate, folder as nfc_folder};
@@ -16,9 +17,14 @@ mod running;
 mod saves;
 pub(crate) use saves::UID as SAVE_UID;
 mod stable;
+pub(crate) use language::{Seeded, seed as seed_game_language, unseed as unseed_game_language};
+pub(crate) use language::{
+    chosen as game_language, code as language_code, follow_build as language_follows_build,
+};
 pub(crate) use profiles::list as list_profiles;
 pub(crate) use profiles::{active_dir, edit_profile, valid_id, with_edit_lock};
 pub use profiles::{current_dir, initialize, patch_profile};
+pub(crate) use running::saves_idle as profile_idle;
 pub(crate) use running::{ensure_idle, ensure_paths_idle, ensure_shader_idle};
 pub(crate) use stable::{
     empty_stable_registry, old_builds as old_stable_builds,
@@ -100,7 +106,10 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
     let locale = ui.global::<crate::Locale>().get_language();
     let rows = profiles::list(home)?
         .into_iter()
-        .map(|profile| rows::profile_row(&profile, locale.as_str()))
+        .map(|profile| {
+            let built = crate::game::profile_built_language(home, &profile.dir);
+            rows::profile_row(&profile, locale.as_str(), built.as_deref())
+        })
         .collect::<Vec<_>>();
     if let Some((index, current)) = rows
         .iter()
@@ -466,6 +475,39 @@ pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<bool> {
         });
         players.on_cancel_scan(move || cancel.store(true, Ordering::Relaxed));
     }
+    let weak = ui.as_weak();
+    let path = home.clone();
+    players.on_profile_language(move |id, value| {
+        let Some(ui) = weak.upgrade() else { return };
+        let apply = || -> Result<()> {
+            ensure!(profiles::valid_id(id.as_str()), "Choose a profile.");
+            let profile = crate::home::data_dir(&path)?
+                .join("profiles")
+                .join(id.as_str());
+            // (a game playing this profile rewrites its settings: a choice made now would be lost)
+            language::choose(&profile, value.as_str(), || {
+                running::saves_idle(&[&profile])
+            })?;
+            refresh(&ui, &path)
+        };
+        // (beside the row on Settings → Game, where the choice is made, saying which language the row went back to:
+        // cleared by the next one that is saved)
+        let why = apply().err().map(|e| {
+            let players = ui.global::<Players>();
+            let kept = players
+                .get_profiles()
+                .iter()
+                .find(|row| row.id == id)
+                .map(|row| crate::game::language_name(&row.game_language).to_owned())
+                .unwrap_or_default();
+            let locale = ui.global::<crate::Locale>().get_language();
+            crate::i18n::lookup(locale.as_str(), "The game language stays {0}: {1}")
+                .replace("{0}", &kept)
+                .replace("{1}", &format!("{e:#}"))
+        });
+        ui.global::<Players>()
+            .set_language_message(why.unwrap_or_default().into());
+    });
     let weak = ui.as_weak();
     let path = home.clone();
     players.on_profile_colour(move |id, colour| {

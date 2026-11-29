@@ -4,6 +4,7 @@ import { NfcPanel } from "nfc.slint";
 import { LicenseDocument } from "license-document.slint";
 import { SourcePicker } from "source-chooser.slint";
 import { Dropdown } from "menu.slint";
+import { GameLanguageDropdown } from "game-language.slint";
 import { CheckBox } from "check-box.slint";
 import { ScrollView, PageList } from "scroll-view.slint";
 import { Action, Ink, Locale, Page, Kicker, PageTitle } from "widgets.slint";
@@ -52,6 +53,24 @@ component Folder inherits HorizontalLayout {
 
 // (Windows) one of the player's DLSS 5 files: what it is, what is in place, and Remove for the launcher's own copy only (a file
 // put there by hand is the player's)
+// The game's language for the current profile: its settings.ini's game_language=, which the game reads at its start (no
+// build needed). It shows what the profile's settings say, the current profile's after a switch, and after a choice the
+// one saved (unchanged when it could not be, the Profiles page saying why).
+component GameLanguageRow inherits OptionRow {
+    in property <string> profile;
+    // (the saved language's code: the dropdown follows it, so a choice that was not saved goes back)
+    in property <string> code;
+    label: Locale.t("Game language");
+    description: Game.playing ? Locale.t("Close the game first.") : Players.language-message;
+
+    GameLanguageDropdown {
+        accessible-label: Locale.t("Game language");
+        enabled: !Game.playing && root.profile != "";
+        code: root.code;
+        chosen(code) => { Players.profile-language(root.profile, code); }
+    }
+}
+
 component Dlss5File inherits HorizontalLayout {
     in property <Dlss5Row> entry;
     in property <int> index;
@@ -249,6 +268,11 @@ export component SettingsPage inherits HorizontalLayout {
                                 init => { if Game.windows { Game.check-nvidia-cache(); Preferences.dlss5-check(); } if Preferences.linux { Preferences.check-controller-rules(); } }
                                 alignment: start;
                                 spacing: 26px;
+
+                                GameLanguageRow {
+                                    profile: Players.current-index >= 0 ? Players.profiles[Players.current-index].id : "";
+                                    code: Players.current-index >= 0 ? Players.profiles[Players.current-index].game-language : "";
+                                }
 
                                 Kicker {
                                     text: Locale.t("FILES AND FOLDERS");

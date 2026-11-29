@@ -14,7 +14,9 @@ pub(crate) use requirements::disk as available_bytes;
 mod process;
 mod recovery;
 pub(crate) use recovery::reconnect as reconnect_library;
-pub(crate) use steam::{launcher_tile_present, migrate_shortcuts, set_launcher_tile};
+pub(crate) use steam::{
+    initialise_steam_access, launcher_tile_present, migrate_shortcuts, set_launcher_tile,
+};
 pub(crate) mod registry;
 mod releases;
 mod report;

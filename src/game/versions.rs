@@ -10,7 +10,7 @@ use std::{
     process::{Child, Stdio},
 };
 
-use super::process::{Context as Builder, executable};
+use super::process::{Cancel, Context as Builder, executable};
 
 pub(super) const INSTALLING: &str = ".launcher-installing";
 
@@ -377,7 +377,14 @@ pub fn play(
         }
         crate::mods::trust::approve_all(home_dir, &exe, &profile, &grants)?;
     }
-    start_for(home_dir, &version.folder, &profile, launch).map(Some)
+    start_for(
+        home_dir,
+        &version.folder,
+        &profile,
+        launch,
+        &Cancel::default(),
+    )
+    .map(Some)
 }
 
 /// Where a play was asked from. Every one runs the same `play --profile <dir>`. The window reads its `--output json`
@@ -398,6 +405,7 @@ pub(super) fn start_for(
     folder: &Path,
     profile: &Path,
     mode: LaunchMode,
+    cancel: &Cancel,
 ) -> Result<Session> {
     let builder = Builder::for_profile(home_dir, profile)?;
     let version = by_folder(home_dir, folder)?;
@@ -405,7 +413,9 @@ pub(super) fn start_for(
     prepare_profile(&builder)?;
     let exe = version.folder.join(executable());
     // Refuses a builder of another protocol before Steam or the builder is asked anything.
-    let found = super::info::launch_folder(&builder, &version.folder)?;
+    // Shortcuts have no window probe: resolve the current profile again, since enabling a code mod can change its build.
+    let found =
+        super::info::describe(&builder, &version.folder, super::info::PLAY_TIMEOUT, cancel)?;
     // A busy or unwritable profile must not turn a successful spawn into another Play request.
     let remember_play = || {
         if let Err(e) = remember_for(profile, &version, true) {

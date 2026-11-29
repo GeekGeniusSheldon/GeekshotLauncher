@@ -9,7 +9,7 @@
 //! A builder of another protocol is never called with these flags: [`protocol`] asks its `info` once (remembered by
 //! the program's size and time) and [`invoke`] refuses it with [`OldBuilder`], which says to update the version.
 use super::process::{Cancel, Context, run};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -17,6 +17,9 @@ use std::{
     sync::Mutex,
     time::{Duration, SystemTime},
 };
+
+/// How long a builder's first `info` may take before its protocol is given up on.
+const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The builder protocol this launcher speaks (`info`'s `protocol`).
 pub(super) const PROTOCOL: u64 = 2;
@@ -229,7 +232,7 @@ pub(super) fn protocol(ctx: &Context, exe: &Path) -> Result<Option<u64>> {
     if let Some(known) = known_protocol(exe) {
         return Ok(known);
     }
-    let info = info(ctx, exe, Duration::from_secs(10))?;
+    let info = info(ctx, exe, PROTOCOL_TIMEOUT, &Cancel::default())?;
     Ok(info_protocol(&info))
 }
 
@@ -279,19 +282,30 @@ pub(super) fn speaks(ctx: &Context, exe: &Path) -> bool {
     protocol(ctx, exe).is_ok_and(|p| p == Some(PROTOCOL))
 }
 
-/// `info --profile` run, ended after `timeout`: its event (its protocol remembered).
-pub(super) fn info(ctx: &Context, exe: &Path, timeout: Duration) -> Result<serde_json::Value> {
+/// `info --profile` run, ended after `timeout` or when `cancel` is raised: its event (its protocol remembered).
+pub(super) fn info(
+    ctx: &Context,
+    exe: &Path,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<serde_json::Value> {
     let cmd = invoke(ctx, exe, Invoke::Info)?;
-    let cancel = Cancel::default();
-    let runner = cancel.clone();
     let (done, watch) = std::sync::mpsc::channel::<()>();
+    let deadline = cancel.clone();
     std::thread::spawn(move || {
         if watch.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            runner.request();
+            deadline.expire();
         }
     });
-    let answer = run(cmd, "info", &cancel, &mut |_, _| {});
+    let answer = run(cmd, "info", cancel, &mut |_, _| {});
     let _ = done.send(());
+    if answer.is_err() && cancel.expired() {
+        crate::diagnostics::event("Builder check timed out");
+        bail!(
+            "Longshot's builder did not answer within {} seconds. It may still be starting for the first time: try again in a moment.",
+            timeout.as_secs()
+        );
+    }
     let info = answer?.require("Checking the builder")?;
     ensure!(info.is_object(), "The builder's info is not an object.");
     note_info(exe, &info);
@@ -507,6 +521,27 @@ mod tests {
         assert_eq!(built_language(temp.path()).as_deref(), Some("ja"));
         std::fs::write(&language, "# nothing\n\n")?;
         assert_eq!(built_language(temp.path()), None);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_builder_that_does_not_answer_in_time_says_so_not_cancelled() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir()?;
+        let exe = temp.path().join("builder");
+        std::fs::write(&exe, "#!/bin/sh\nsleep 5\n")?;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
+        let ctx = Context {
+            home: temp.path().into(),
+            cache: temp.path().join("cache"),
+            profile: temp.path().join("profile"),
+            settings: serde_json::json!({}),
+        };
+        let error = info(&ctx, &exe, Duration::from_millis(300), &Cancel::default()).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("did not answer"), "{text}");
+        assert!(!text.contains("Cancelled"), "{text}");
         Ok(())
     }
 }

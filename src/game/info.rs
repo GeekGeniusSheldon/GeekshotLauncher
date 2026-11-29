@@ -30,7 +30,7 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path, profile: &Path, version: &Versi
         if let Some(p) = last
             && p.version == version.folder
             && p.profile == profile
-            && p.started.elapsed() < Duration::from_secs(4)
+            && p.started.elapsed() < RECENT_PROBE
         {
             g.set_playable(p.built.unwrap_or(likely_built));
             return false;
@@ -77,7 +77,12 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path, profile: &Path, version: &Versi
 }
 
 fn probe(context: &Context, version: &Path) -> anyhow::Result<(bool, PathBuf)> {
-    let found = describe(context, version)?;
+    let found = describe(
+        context,
+        version,
+        PROBE_TIMEOUT,
+        &super::process::Cancel::default(),
+    )?;
     Ok((found.present, found.folder))
 }
 
@@ -89,12 +94,25 @@ pub(super) struct Described {
     pub folder: PathBuf,
 }
 
-/// `info --profile` of the version's builder, refused for a builder of another protocol
-/// (builder_cli::OldBuilder).
-pub(super) fn describe(context: &Context, version: &Path) -> anyhow::Result<Described> {
+/// Home's background check of whether a version is built: it only refines a guess, so it does not wait long.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+/// A version probed this recently is not probed again.
+const RECENT_PROBE: Duration = Duration::from_secs(4);
+/// Play's check, which the player waits for: a builder just built or downloaded took 15 s to answer its first
+/// call on Windows, so it waits far longer than Home does.
+pub(super) const PLAY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// `info --profile` of the version's builder, ended after `timeout` or when `cancel` is raised, refused for a
+/// builder of another protocol (builder_cli::OldBuilder).
+pub(super) fn describe(
+    context: &Context,
+    version: &Path,
+    timeout: Duration,
+    cancel: &super::process::Cancel,
+) -> anyhow::Result<Described> {
     use anyhow::Context as _;
     let exe = version.join(executable());
-    let info = super::builder_cli::info(context, &exe, Duration::from_secs(4))?;
+    let info = super::builder_cli::info(context, &exe, timeout, cancel)?;
     if super::builder_cli::info_protocol(&info) != Some(super::builder_cli::PROTOCOL) {
         return Err(super::builder_cli::OldBuilder {
             protocol: super::builder_cli::info_protocol(&info),
@@ -133,12 +151,6 @@ fn build_folder(version: &Path, reported: &Path) -> anyhow::Result<PathBuf> {
         "The builder reported a folder outside this version."
     );
     Ok(builds.join(reported.file_name().context("Missing build folder name.")?))
-}
-
-/// Launches from Steam or desktop shortcuts have no window probe. Resolve the
-/// current profile again because enabling a code mod can change its build.
-pub(super) fn launch_folder(context: &Context, version: &Path) -> anyhow::Result<Described> {
-    describe(context, version)
 }
 
 /// The builder resolves code-mod profiles into their own build directory.

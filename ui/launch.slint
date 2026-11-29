@@ -45,6 +45,7 @@ export component LaunchPage inherits Rectangle {
     private property <bool> steam: Game.launch-phase == "steam";
     private property <bool> starting: Game.launch-phase == "starting";
     private property <bool> rebuilding: Game.launch-phase == "rebuilding";
+    private property <bool> failed: Game.launch-phase == "failed";
     pure function duration(seconds: int) -> string {
         if seconds >= 3600 {
             return floor(seconds / 3600) + "h " + floor(mod(seconds, 3600) / 60) + "m";
@@ -67,7 +68,20 @@ export component LaunchPage inherits Rectangle {
             padding-left: Ink.page-inset(root.width);
             padding-right: Ink.page-inset(root.width);
             spacing: 24px;
-            PosterTitle {
+            if root.failed: VerticalLayout {
+                spacing: 14px;
+                PosterTitle {
+                    text: Locale.t("Longshot couldn't build or start this version.");
+                    font-size: 40px;
+                    letter-spacing: -1px;
+                }
+                Note {
+                    text: Game.launch-error;
+                    font-size: 16px;
+                    max-width: 560px;
+                }
+            }
+            if !root.failed: PosterTitle {
                 text: root.steam ? Locale.t("Opened in Steam.") : root.running ? Locale.t("Game is running.") : Locale.t("Game launching.");
                 font-size: root.width < 1050px ? 64px : 90px;
                 letter-spacing: Typography.display-tracking * self.font-size;
@@ -80,7 +94,7 @@ export component LaunchPage inherits Rectangle {
                 cross-axis-alignment: center;
                 spacing: 16px;
                 action := GameAction {
-                    private property <bool> launched: root.running || root.steam;
+                    private property <bool> launched: root.running || root.steam || root.failed;
                     enabled: !Game.show-log && !Game.launch-cancelling && (launched || Game.launch-can-cancel);
                     text: launched ? Locale.t("Close") : Game.launch-cancelling ? Locale.t("Cancelling…") : Locale.t("Cancel");
                     primary: true;

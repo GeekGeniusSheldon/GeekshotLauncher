@@ -13,7 +13,7 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc,
     },
     thread,
@@ -207,18 +207,31 @@ pub(super) fn launcher_executable() -> Result<PathBuf> {
     Ok(std::path::absolute(path)?)
 }
 
+/// A stop signal that says why it was raised: the player asked ([`Cancel::request`]) or a deadline passed
+/// ([`Cancel::expire`]). A deadline is never downgraded to a request.
 #[derive(Clone, Default)]
-pub(super) struct Cancel(Arc<AtomicBool>);
+pub(super) struct Cancel(Arc<AtomicU8>);
 impl Cancel {
+    const REQUESTED: u8 = 1;
+    const EXPIRED: u8 = 2;
     pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.fetch_max(Self::REQUESTED, Ordering::AcqRel);
+    }
+    pub fn expire(&self) {
+        self.0.fetch_max(Self::EXPIRED, Ordering::AcqRel);
+    }
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::REQUESTED
+    }
+    pub fn expired(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::EXPIRED
     }
     pub fn check(&self) -> Result<()> {
-        ensure!(!self.0.load(Ordering::Acquire), "Cancelled.");
+        ensure!(self.0.load(Ordering::Acquire) == 0, "Cancelled.");
         Ok(())
     }
     pub fn take_request(&self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
+        self.0.swap(0, Ordering::AcqRel) != 0
     }
 }
 

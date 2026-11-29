@@ -47,12 +47,62 @@ pub(super) fn play(
         .global::<crate::Shell>()
         .set_popup(crate::Popup::Closed);
     window.set_page(crate::Page::Launch);
-    let mut session =
-        super::versions::start_for(home, folder, profile, super::versions::LaunchMode::Window)
-            .inspect_err(|_| {
-                g.invoke_show_home();
-                crate::diagnostics::event("Game launch failed");
-            })?;
+    g.set_launch_error("".into());
+    // The Launch page is up at once; asking the builder can take a while (a fresh one needs seconds), so it
+    // runs off the window's thread, the player may cancel it, and a failure is shown on this page.
+    g.set_playing(true);
+    g.set_launch_can_cancel(true);
+    let cancel = Cancel::default();
+    work.guard().launch_cancel = cancel.clone();
+    let (weak, work) = (window.as_weak(), work.clone());
+    let (home, folder, profile) = (home.to_owned(), folder.to_owned(), profile.to_owned());
+    thread::spawn(move || {
+        let started = super::versions::start_for(
+            &home,
+            &folder,
+            &profile,
+            super::versions::LaunchMode::Window,
+            &cancel,
+        );
+        let _ = weak.upgrade_in_event_loop(move |window| {
+            let g = window.global::<Game>();
+            g.set_launch_can_cancel(false);
+            g.set_launch_cancelling(false);
+            match started {
+                Ok(session) => started_game(
+                    &window,
+                    &home,
+                    &work,
+                    session,
+                    cancel,
+                    from_build_completion,
+                ),
+                Err(_) if cancel.requested() => {
+                    // The player cancelled the check: nothing went wrong, so back to where they were.
+                    g.set_playing(false);
+                    g.invoke_show_home();
+                }
+                Err(error) => {
+                    crate::diagnostics::event("Game launch failed");
+                    g.set_playing(false);
+                    g.set_launch_error(format!("{error:#}").into());
+                    g.set_launch_phase("failed".into());
+                }
+            }
+        });
+    });
+    Ok(())
+}
+
+fn started_game(
+    window: &MainWindow,
+    home: &Path,
+    work: &super::jobs::SharedWork,
+    mut session: Session,
+    cancel: Cancel,
+    from_build_completion: bool,
+) {
+    let g = window.global::<Game>();
     g.set_status("".into());
     window.global::<crate::Shell>().set_crash_message("".into());
     if let Some(elapsed) =
@@ -61,12 +111,9 @@ pub(super) fn play(
     {
         g.set_last_build_seconds(elapsed.as_secs().min(i32::MAX as u64) as i32);
     }
-    let cancel = Cancel::default();
-    work.guard().launch_cancel = cancel.clone();
     let mods = window.global::<crate::Mods>();
     mods.set_playing_profile(session.profile.to_string_lossy().as_ref().into());
     mods.set_changed_switches(Default::default());
-    g.set_playing(true);
     let (stop, requests) = std::sync::mpsc::channel();
     g.on_stop_launch_preparation(move || {
         let (reply, result) = std::sync::mpsc::channel();
@@ -84,7 +131,6 @@ pub(super) fn play(
         let _ = weak
             .upgrade_in_event_loop(move |ui| finished(&ui, &home, session.steam_opener, result));
     });
-    Ok(())
 }
 
 pub(super) fn cancel_rebuild(

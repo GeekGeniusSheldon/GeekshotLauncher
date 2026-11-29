@@ -1042,12 +1042,16 @@ mod tests {
         let active = root.join("versions/active");
         let prefetched = root.join("versions/prefetched");
         let stable = tmp.path().join("previous-game");
+        let data = tmp.path().join("library");
+        let discovered = data.join("versions/copied-version");
+        fs::create_dir_all(data.join("profiles"))?;
+        home::patch_settings(&root, &json!({"dataFolder": data}))?;
         let tool = if cfg!(windows) {
             "Longshot.exe"
         } else {
             "Longshot.x86_64"
         };
-        for path in [&active, &prefetched] {
+        for path in [&active, &prefetched, &discovered] {
             fs::create_dir_all(path)?;
             fs::write(path.join(tool), b"builder")?;
         }
@@ -1056,6 +1060,12 @@ mod tests {
             &active.join(crate::game::registry::RECORD),
             &json!({"format":1,"id":"active","version":"nightly-20-abcd","build":"default"}),
         )?;
+        fs::create_dir_all(discovered.join("builds/default"))?;
+        home::write_json(
+            &discovered.join(crate::game::registry::RECORD),
+            &json!({"format":1,"id":"copied","version":"nightly-21-abcd","build":"default"}),
+        )?;
+        assert!(!crate::game::owned_folder(&root, &discovered));
         fs::create_dir_all(&stable)?;
         fs::write(stable.join("longshot"), b"previous executable")?;
         home::write_json(
@@ -1073,13 +1083,16 @@ mod tests {
         assert_eq!(group(&active), Some("Installed versions"));
         assert_eq!(group(&prefetched), Some("Build tools"));
         assert_eq!(group(&stable), Some("Previous launcher"));
-        let removable: Vec<_> = snapshot
+        let removable: BTreeSet<_> = snapshot
             .rows
             .iter()
             .filter(|row| (*row).clone().view().removable_version)
             .map(|row| row.path.as_path())
             .collect();
-        assert_eq!(removable, vec![active.as_path()]);
+        assert_eq!(
+            removable,
+            BTreeSet::from([active.as_path(), discovered.as_path()])
+        );
         Ok(())
     }
 

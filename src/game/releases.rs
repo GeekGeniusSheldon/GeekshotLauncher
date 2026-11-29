@@ -384,23 +384,31 @@ fn bootstrap(
 fn copy_prefetch(source: &Path, dest: &Path, tag: &str, cancel: &Cancel) -> Result<bool> {
     use sha2::{Digest, Sha256};
     use std::io::Seek;
-    let record = home::read_json(&source.join(RELEASE_RECORD))?;
+    let Ok(record) = home::read_json(&source.join(RELEASE_RECORD)) else {
+        return Ok(false);
+    };
     let Some(expected) = record["full"]["sha256"].as_str() else {
         return Ok(false);
     };
     let size = record["full"]["size"].as_u64().unwrap_or_default();
-    let from = source.join(executable());
+    let Ok(mut from) = fs::File::open(source.join(executable())) else {
+        return Ok(false);
+    };
+    let Ok(metadata) = from.metadata() else {
+        return Ok(false);
+    };
     if record["version"] != tag
         || record["platform"] != PLATFORM
         || record["program"] != executable()
         || !(1..=16u64 << 30).contains(&size)
-        || from.metadata()?.len() != size
+        || !metadata.is_file()
+        || metadata.len() != size
     {
         return Ok(false);
     }
     cancel.check()?;
     let mut copy = tempfile::NamedTempFile::new_in(dest)?;
-    fs::copy(&from, copy.path())?;
+    std::io::copy(&mut from, copy.as_file_mut())?;
     let matches = |file: &mut std::fs::File| -> Result<bool> {
         file.rewind()?;
         let mut hash = Sha256::new();
@@ -420,6 +428,7 @@ fn copy_prefetch(source: &Path, dest: &Path, tag: &str, cancel: &Cancel) -> Resu
     }
     #[cfg(windows)]
     super::windowed::mark_private_copy(copy.as_file_mut())?;
+    copy.as_file().set_permissions(metadata.permissions())?;
     cancel.check()?;
     copy.as_file().sync_all()?;
     home::write_json(&dest.join(RELEASE_RECORD), &record)?;
@@ -1032,27 +1041,49 @@ mod tests {
         let first = add()?;
         let manifest = cached.join(RELEASE_RECORD);
         let verified = fs::read(&manifest)?;
-        fs::write(&manifest, b"invalid prefetch")?;
+        let first_record = first.with_file_name(RELEASE_RECORD);
+        fs::write(&first_record, b"invalid installed record")?;
         let second = add()?;
-        fs::write(&manifest, verified)?;
-        let future = download_folder(&ctx, "nightly-21-abcd")?;
+        fs::write(&manifest, b"invalid prefetch")?;
+        let third = add()?;
+        fs::write(&manifest, &verified)?;
+        let completed = super::super::versions::selected(&ctx.home, third.parent())?;
+        let unrelated_tag = "nightly-21-abcd";
+        let unrelated = ctx.home.join("versions").join(unrelated_tag);
+        crate::game::fake_version(&unrelated)?;
+        super::super::versions::register(
+            &ctx.home,
+            unrelated_tag,
+            &ctx.home,
+            &unrelated.join("builds/default"),
+            &[],
+        )?;
+        let mut unrelated_record: Value = serde_json::from_slice(&verified)?;
+        unrelated_record["version"] = json!(unrelated_tag);
+        let future = download_folder(&ctx, unrelated_tag)?;
         fs::create_dir_all(&future)?;
-        fs::write(future.join(executable()), b"future prefetch")?;
+        fs::write(future.join(executable()), b"fixture executable")?;
+        home::write_json(&future.join(RELEASE_RECORD), &unrelated_record)?;
+        home::write_json(&unrelated.join(RELEASE_RECORD), &unrelated_record)?;
         let protected = cached.join("personal-file");
         fs::write(&protected, b"keep this")?;
-        super::super::prune::after_install(&ctx, false)?;
+        super::super::prune::after_install(&ctx, &completed, false)?;
         assert!(protected.is_file());
         fs::remove_file(protected)?;
-        super::super::prune::after_install(&ctx, false)?;
+        super::super::prune::after_install(&ctx, &completed, false)?;
         assert!(!cached.exists());
         assert!(future.is_dir());
         assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_eq!(fs::read(third)?, b"fixture executable");
         assert_eq!(fs::read(first)?, b"fixture executable");
         assert_eq!(fs::read(second)?, b"fixture executable");
-        let versions = super::super::versions::listed(&ctx.home)?;
-        assert_eq!(versions.len(), 2);
-        assert_ne!(versions[0].id, versions[1].id);
-        assert!(versions.iter().all(|version| version.tag == tag));
+        let ids: std::collections::BTreeSet<_> = super::super::versions::listed(&ctx.home)?
+            .into_iter()
+            .filter(|version| version.tag == tag)
+            .map(|version| version.id)
+            .collect();
+        assert_eq!(ids.len(), 3);
         Ok(())
     }
 

@@ -51,7 +51,11 @@ pub(super) fn remember(folder: &Path) {
     FETCHED.guard().insert(folder.to_owned());
 }
 
-pub(super) fn after_install(ctx: &BuildContext, updating: bool) -> Result<()> {
+pub(super) fn after_install(
+    ctx: &BuildContext,
+    version: &versions::Version,
+    updating: bool,
+) -> Result<()> {
     let home = &ctx.home;
     let Ok(_exclusive) = move_lease(home) else {
         return Ok(());
@@ -61,34 +65,33 @@ pub(super) fn after_install(ctx: &BuildContext, updating: bool) -> Result<()> {
         prune(home)?;
     }
     if home::work(home, &home::settings(home)?).join("longshot-builder") == ctx.cache {
-        prune_installed_downloads(ctx)?;
+        prune_installed_download(ctx, version)?;
     }
     Ok(())
 }
 
-fn prune_installed_downloads(ctx: &BuildContext) -> Result<()> {
-    let protected = crate::storage::protected_paths(&ctx.home)?;
-    for version in versions::listed(&ctx.home)? {
-        let Ok(installed) = home::read_json(&version.folder.join(RELEASE_RECORD)) else {
-            continue;
-        };
-        let download = download_folder(ctx, &version.tag)?;
-        if installed["version"] != version.tag
-            || super::owned_folder(&ctx.home, &download)
-            || installed["full"]["sha256"].as_str().is_none()
-            || !players::is_file(&version.folder.join(executable()))
-            || !players::is_dir(&download)
-            || !players::is_file(&download.join(RELEASE_RECORD))
-            || !home::read_json(&download.join(RELEASE_RECORD))
-                .is_ok_and(|record| record == installed)
-            || crate::storage::overlaps_private(&download, &protected)?
-            || !only_tools(&download)?
-        {
-            continue;
-        }
-        remove_tools(&ctx.home, &download)?;
+/// Only the version whose builder just ran establishes that the installed copy works.
+fn prune_installed_download(ctx: &BuildContext, version: &versions::Version) -> Result<()> {
+    let Ok(installed) = home::read_json(&version.folder.join(RELEASE_RECORD)) else {
+        return Ok(());
+    };
+    let download = download_folder(ctx, &version.tag)?;
+    if installed["version"] != version.tag
+        || super::owned_folder(&ctx.home, &download)
+        || installed["full"]["sha256"].as_str().is_none()
+        || !players::is_file(&version.folder.join(executable()))
+        || !players::is_dir(&download)
+        || !players::is_file(&download.join(RELEASE_RECORD))
+        || !home::read_json(&download.join(RELEASE_RECORD)).is_ok_and(|record| record == installed)
+        || crate::storage::overlaps_private(
+            &download,
+            &crate::storage::protected_paths(&ctx.home)?,
+        )?
+        || !only_tools(&download)?
+    {
+        return Ok(());
     }
-    Ok(())
+    remove_tools(&ctx.home, &download)
 }
 
 /// Whole-directory pruning is only safe for a tools-only installation. Storage can

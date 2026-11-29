@@ -54,6 +54,13 @@ impl BuildIntent {
         matches!(self, Self::Update(_))
     }
 
+    fn updates_inactive(&self, ctx: &Context) -> bool {
+        self.instance().is_some_and(|target| {
+            !versions::for_profile(&ctx.home, &ctx.profile)
+                .is_ok_and(|current| current.folder == target.folder)
+        })
+    }
+
     fn check_ownership(&self, home: &Path) -> Result<()> {
         if let Some(instance) = self.instance() {
             ensure!(
@@ -88,6 +95,19 @@ impl BuildIntent {
         }
         Ok(())
     }
+}
+
+fn build_source(ctx: &Context, intent: &BuildIntent) -> Result<Option<PathBuf>> {
+    if intent.updates_inactive(ctx)
+        && let Some(source) = intent
+            .instance()
+            .and_then(|version| super::registry::record(&version.folder))
+            .and_then(|record| super::source::read(&record))
+            .filter(|source| source.is_absolute())
+    {
+        return Ok(source.exists().then_some(source));
+    }
+    Ok(super::original_game(&ctx.profile, &ctx.settings)?.filter(|source| source.exists()))
 }
 
 pub(super) fn open(
@@ -152,6 +172,7 @@ pub(super) fn open(
     };
 
     intent.check_ownership(home_dir)?;
+    let source = build_source(&ctx, &intent)?;
     if let Install::Update {
         play_after: true,
         target: Some((version, _)),
@@ -163,13 +184,9 @@ pub(super) fn open(
     g.set_update_target(pinned_update);
     location(ui, &ctx, &intent);
     g.set_track(track.into());
-    let game = super::original_game(&ctx.profile, &ctx.settings)?;
-    g.set_source_path(
-        game.filter(|p| p.exists())
-            .map_or_else(SharedString::default, |p| {
-                p.to_string_lossy().as_ref().into()
-            }),
-    );
+    g.set_source_path(source.map_or_else(SharedString::default, |p| {
+        p.to_string_lossy().as_ref().into()
+    }));
     let flag = |key: &str| ctx.settings[key] == true;
     let installed = intent
         .instance()
@@ -640,25 +657,10 @@ fn build_and_register(
         let _ = std::fs::remove_file(destination.join(versions::INSTALLING));
     }
     let selected = versions::selected(&p.ctx.home, Some(&folder))?;
-    let instance_id = if selected.id.is_empty() {
-        &p.tag
-    } else {
-        &selected.id
-    };
-    players::patch_profile(&p.ctx.profile, |o| {
-        if !p.intent.updating() {
-            o.insert("version".into(), json!(instance_id));
-        }
-        o.insert("game".into(), json!(p.game));
-    })?;
-    let mut patch = json!({"dlss": options.dlss, "fsr": options.fsr, "xess": options.xess, "language": options.language});
-    for (key, value) in super::source::fields(&p.game)? {
-        patch[key] = value;
-    }
-    home::patch_settings(&p.ctx.home, &patch)?;
+    remember_build_options(p, options, &selected)?;
     progress("Checking unused builder downloads…", None);
     record("launcher", "[INFO] Checking unused builder downloads");
-    if let Err(e) = super::prune::after_install(&p.ctx, p.intent.updating()) {
+    if let Err(e) = super::prune::after_install(&p.ctx, &selected, p.intent.updating()) {
         eprintln!("Version cleanup deferred: {e}");
     }
     let keep = home::settings(&p.ctx.home)?["keepBuildFiles"] != false;
@@ -672,6 +674,39 @@ fn build_and_register(
     }
     record("launcher", "[INFO] Build completed");
     Ok(())
+}
+
+fn remember_build_options(
+    p: &Prepared,
+    options: &Options,
+    selected: &versions::Version,
+) -> Result<()> {
+    players::with_edit_lock(&p.ctx.profile, || {
+        let mut profile = players::read_profile(&p.ctx.profile)?;
+        if p.intent.updating() {
+            let installed = versions::listed(&p.ctx.home)?;
+            if !versions::current(&installed, &profile)
+                .is_some_and(|current| current.folder == selected.folder)
+            {
+                return Ok(());
+            }
+        } else {
+            let instance_id = if selected.id.is_empty() {
+                &p.tag
+            } else {
+                &selected.id
+            };
+            profile["version"] = json!(instance_id);
+        }
+        profile["game"] = json!(p.game);
+        home::write_json(&p.ctx.profile.join("profile.json"), &profile)?;
+
+        let mut patch = json!({"dlss": options.dlss, "fsr": options.fsr, "xess": options.xess, "language": options.language});
+        for (key, value) in super::source::fields(&p.game)? {
+            patch[key] = value;
+        }
+        home::patch_settings(&p.ctx.home, &patch)
+    })
 }
 
 fn build_output(
@@ -822,6 +857,65 @@ mod tests {
         let other = real_home.join("player/versions/nightly-846/builds/default");
         fs::create_dir_all(&other)?;
         assert_eq!(built_in(&other, &linked_version), None);
+        Ok(())
+    }
+
+    #[test]
+    fn updating_an_inactive_version_uses_its_source_and_preserves_profile_defaults() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let profile = root.join("profiles/default");
+        fs::create_dir_all(&profile)?;
+        let active_source = root.join("active.nup");
+        let other_source = root.join("other.nup");
+        fs::write(&active_source, b"active")?;
+        fs::write(&other_source, b"other")?;
+        let setup = |tag: &str, source: &Path| -> Result<versions::Version> {
+            let folder = root.join("versions").join(tag);
+            crate::game::fake_version(&folder)?;
+            versions::register(root, tag, source, &folder.join("builds/default"), &[])?;
+            versions::selected(root, Some(&folder))
+        };
+        let active = setup("nightly-20-abcd", &root.join("old.nup"))?;
+        let other = setup("nightly-21-abcd", &other_source)?;
+        let profile_file = profile.join("profile.json");
+        let profile_data = json!({"v":1,"name":"Player","version":active.id,"game":active_source});
+        home::write_json(&profile_file, &profile_data)?;
+        home::patch_settings(root, &json!({"language":"en-US","nup":active_source}))?;
+        let settings = home::settings(root)?;
+        let ctx = Context {
+            home: root.into(),
+            cache: home::work(root, &settings).join("longshot-builder"),
+            profile: profile.clone(),
+            settings: settings.clone(),
+        };
+        let intent = BuildIntent::Update(other.clone());
+        assert_eq!(build_source(&ctx, &intent)?, Some(other_source.clone()));
+        assert_eq!(
+            build_source(&ctx, &BuildIntent::Update(active))?,
+            Some(active_source.clone())
+        );
+        assert_eq!(build_source(&ctx, &BuildIntent::New)?, Some(active_source));
+        let options = Options {
+            dlss: false,
+            fsr: false,
+            xess: false,
+            language: "ja-JP".into(),
+            shaders: false,
+        };
+        let prepared = Prepared {
+            ctx,
+            game: other_source.clone(),
+            exe: other.folder.join(super::super::process::executable()),
+            tag: other.tag.clone(),
+            intent,
+        };
+        remember_build_options(&prepared, &options, &other)?;
+        assert_eq!(home::read_json(&profile_file)?, profile_data);
+        assert_eq!(home::settings(root)?, settings);
+
+        fs::remove_file(other_source)?;
+        assert_eq!(build_source(&prepared.ctx, &prepared.intent)?, None);
         Ok(())
     }
 

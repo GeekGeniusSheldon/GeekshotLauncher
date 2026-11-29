@@ -1,4 +1,5 @@
 mod modules;
+mod options;
 use crate::{home, players};
 use anyhow::{Context, Result, bail, ensure};
 pub(super) use modules::set_modules;
@@ -166,14 +167,18 @@ pub(super) fn listed(home_dir: &Path) -> Result<Vec<Version>> {
     Ok(found)
 }
 
-/// All managed version directories, including prefetched tools and unfinished builds.
+/// Completed versions and any additional managed tools or unfinished builds.
 pub(crate) fn storage_versions(home: &Path) -> Result<Vec<(PathBuf, bool)>> {
-    Ok(installed(home)?
+    let mut seen = std::collections::BTreeSet::new();
+    Ok(listed(home)?
         .into_iter()
-        .map(|v| {
-            let listed = v.is_listed();
-            (v.folder, listed)
-        })
+        .map(|version| (version.folder, true))
+        .chain(
+            super::managed_folders(home)?
+                .into_iter()
+                .map(|folder| (folder, false)),
+        )
+        .filter(|(folder, _)| seen.insert(folder.canonicalize().unwrap_or_else(|_| folder.clone())))
         .collect())
 }
 
@@ -223,7 +228,7 @@ fn by_folder(home_dir: &Path, folder: &Path) -> Result<Version> {
         .context("This folder does not belong to an installed Longshot version.")
 }
 
-fn for_profile(home_dir: &Path, profile: &Path) -> Result<Version> {
+pub(super) fn for_profile(home_dir: &Path, profile: &Path) -> Result<Version> {
     let prefs = home::read_json(&profile.join("profile.json"))?;
     let versions = listed(home_dir)?;
     if let Some(id) = prefs["version"].as_str()
@@ -555,15 +560,21 @@ pub(super) fn organized_build(build: &Path) -> bool {
 }
 
 pub(super) fn safe_tree(folder: &Path) -> Result<Vec<home::FileLease>> {
-    scan_version_tree(folder, false)
+    Ok(scan_version_tree(folder, false)?.locks)
 }
 
-pub(super) fn upgrade_tree(folder: &Path) -> Result<Vec<home::FileLease>> {
-    scan_version_tree(folder, true)
+pub(super) fn installed_tree(folder: &Path) -> Result<Vec<home::FileLease>> {
+    Ok(scan_version_tree(folder, true)?.locks)
 }
 
-fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vec<home::FileLease>> {
-    let mut locks = Vec::new();
+#[derive(Default)]
+struct VersionTree {
+    locks: Vec<home::FileLease>,
+    settings: Vec<PathBuf>,
+}
+
+fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<VersionTree> {
+    let mut tree = VersionTree::default();
     ensure!(
         !linked(folder) && folder.is_dir(),
         "This version folder is missing or is a link."
@@ -599,6 +610,9 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vec<
                 "This folder contains protected data at {:?}. Its contents have been kept.",
                 path.strip_prefix(folder)?
             );
+            if runtime_settings {
+                tree.settings.push(path);
+            }
             let kind = e.file_type()?;
             ensure!(
                 !linked(&e.path()) || !e.path().is_dir(),
@@ -608,7 +622,7 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vec<
                 dirs.push(e.path());
             }
             if name == ".longshot-builder.lock" && kind.is_file() {
-                locks.push(
+                tree.locks.push(
                     home::FileLease::try_acquire(
                         fs::File::open(e.path())?,
                         crate::fsx::LockMode::Exclusive,
@@ -618,7 +632,7 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vec<
             }
         }
     }
-    Ok(locks)
+    Ok(tree)
 }
 
 pub(super) fn delete(home_dir: &Path, version: &Version) -> Result<()> {
@@ -667,7 +681,10 @@ pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()>
     } else {
         super::library::removable_contents(folder)?;
     }
-    let guards = safe_tree(&version.folder)?;
+    let tree = scan_version_tree(folder, true)?;
+    options::recover(home_dir, version, &tree.settings)
+        .context("Could not preserve the build’s game settings before removal")?;
+    let guards = tree.locks;
     let parent = version.folder.parent().unwrap();
     let quarantine = tempfile::Builder::new()
         .prefix(".removing-")
@@ -720,7 +737,7 @@ mod removal {
             &folder,
             &json!({"format":1,"id":"copy","version":"nightly-1"}),
         )?;
-        home::patch_settings(&home, &json!({"dataFolder": data}))?;
+        home::patch_settings(&home, &json!({"dataFolder": &data}))?;
         assert!(!super::super::owned_folder(&home, &folder));
         let version = selected(&home, Some(&folder))?;
         let build = folder.join("builds/default");
@@ -745,7 +762,33 @@ mod removal {
         );
         fs::remove_file(source)?;
 
+        let runtime_config = build.join("config/settings.ini");
+        fs::create_dir_all(runtime_config.parent().unwrap())?;
+        fs::write(&runtime_config, b"fixture runtime settings")?;
+        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(runtime_config.is_file());
+
+        let image = build.join("data/image.bin");
+        fs::create_dir_all(image.parent().unwrap())?;
+        fs::write(image, [])?;
+        let outside_config = build.join("settings.ini");
+        fs::write(&outside_config, b"fixture unrecognized settings")?;
+        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(outside_config.is_file());
+        fs::remove_file(outside_config)?;
+
+        let save = build.join("user/save");
+        fs::create_dir_all(&save)?;
+        fs::write(save.join("slot.sav"), b"fixture save")?;
+        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(save.join("slot.sav").is_file());
+        fs::remove_dir_all(build.join("user"))?;
+
         delete_when_idle(&home, &version)?;
+        let saved =
+            fs::read_dir(data.join("recovered-settings"))?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(fs::read(saved[0].path())?, b"fixture runtime settings");
         assert!(!folder.exists());
         assert!(neighbor.join(executable()).is_file());
         assert!(listed(&home)?.is_empty());
@@ -790,6 +833,17 @@ mod removal {
         register(home, "nightly-1", home, &build, &[])?;
         let version = installed(home)?.pop().unwrap();
         assert!(version.default);
+        let profile = home.join("profiles/default");
+        fs::create_dir_all(&profile)?;
+        home::write_json(
+            &profile.join("profile.json"),
+            &json!({"v": 1, "name": "Player", "version": version.id}),
+        )?;
+        fs::create_dir_all(build.join("data"))?;
+        fs::write(build.join("data/image.bin"), [])?;
+        fs::create_dir_all(build.join("config"))?;
+        let runtime_config = build.join("config/settings.ini");
+        fs::write(&runtime_config, b"fps=60")?;
         let error = delete_when_idle(home, &version).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -800,6 +854,7 @@ mod removal {
 
         drop(guard);
         delete_when_idle(home, &version)?;
+        assert_eq!(fs::read(profile.join("settings.ini"))?, b"fps=60");
         assert!(!folder.exists());
         assert!(listed(home)?.is_empty());
         assert_eq!(super::super::registry::default_id(home), None);

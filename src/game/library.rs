@@ -233,7 +233,7 @@ pub(super) fn discard_build(home: &Path, folder: &Path, game: Option<&Path>) -> 
         "The cancelled build folder is still referenced by an installation or contains a game source."
     );
     players::ensure_paths_idle(&[folder])?;
-    let guards = versions::upgrade_tree(folder)?;
+    let guards = versions::installed_tree(folder)?;
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name();

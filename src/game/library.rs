@@ -439,7 +439,8 @@ pub(super) fn removable_contents(folder: &Path) -> Result<()> {
         let name = item?.file_name();
         ensure!(
             tool_file(&name) || name == "builds" || name == super::registry::RECORD,
-            "This custom version folder contains additional files and has been kept."
+            "This custom version folder contains an additional entry at {:?}. Its contents have been kept.",
+            name
         );
     }
     Ok(())

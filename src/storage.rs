@@ -694,18 +694,25 @@ impl InstallationProtection {
     }
 }
 
+pub(crate) enum InstallationCheck {
+    Replace,
+    Remove,
+}
+
 pub(crate) fn installation_protection(
     root: &Path,
     folder: &Path,
-    removing_discovered_version: bool,
+    check: InstallationCheck,
 ) -> Result<Option<InstallationProtection>> {
     let folder = folder.canonicalize()?;
+    let removing = matches!(check, InstallationCheck::Remove);
     let stable = crate::game::registry::stable_view(root)?;
     let stable_folders = stable["builds"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|row| field_path(row, "folder"))
+        .filter(|path| !removing || path.try_exists().unwrap_or(true))
         .collect::<Vec<_>>();
     if let Some(path) = protected_overlap(&folder, &stable_folders) {
         return Ok(Some(InstallationProtection::StableRegistry(path)));
@@ -716,7 +723,7 @@ pub(crate) fn installation_protection(
             root,
             &stable,
             false,
-            removing_discovered_version.then_some(folder.as_path()),
+            removing.then_some(folder.as_path()),
         )?,
     )
     .map(InstallationProtection::Other))
@@ -731,7 +738,7 @@ fn protected_inputs_from_registry(
     root: &Path,
     stable: &Value,
     include_stable_folders: bool,
-    removing_discovered_version: Option<&Path>,
+    removing_version: Option<&Path>,
 ) -> Result<Vec<PathBuf>> {
     use crate::game::registry;
     let mut protected = Vec::new();
@@ -753,10 +760,11 @@ fn protected_inputs_from_registry(
             }
         }
         if let Some(path) = field_path(row, "folder")
+            && (removing_version.is_none() || path.try_exists().unwrap_or(true))
             && !path.parent().and_then(Path::parent).is_some_and(|version| {
                 path.parent() == Some(version.join("builds").as_path())
                     && (crate::game::owned_folder(root, version)
-                        || removing_discovered_version.is_some_and(|target| {
+                        || removing_version.is_some_and(|target| {
                             version
                                 .canonicalize()
                                 .is_ok_and(|version| version == target)
@@ -768,11 +776,14 @@ fn protected_inputs_from_registry(
     }
     if home::data_dir(root)?.join("profiles").try_exists()? {
         for profile in crate::players::list_profiles(root)? {
-            ensure!(
-                profile.problem.is_none(),
-                "Repair unreadable profile {} before clearing storage.",
-                profile.name()
-            );
+            if profile.problem.is_some() {
+                ensure!(
+                    removing_version.is_some(),
+                    "Repair unreadable profile {} before clearing storage.",
+                    profile.name()
+                );
+                continue;
+            }
             if let Some(game) = profile.game_path() {
                 protected.push(game);
             }

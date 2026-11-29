@@ -766,8 +766,8 @@ fn build_output(
 }
 
 fn check_upgrade_paths(home: &Path, folder: &Path) -> Result<()> {
-    use crate::storage::InstallationProtection;
-    match crate::storage::installation_protection(home, folder, false)? {
+    use crate::storage::{InstallationCheck, InstallationProtection};
+    match crate::storage::installation_protection(home, folder, InstallationCheck::Replace)? {
         Some(InstallationProtection::StableRegistry(_)) => bail!(
             "The previous launcher's build list still references this installation. Choose Add version to install the update separately."
         ),

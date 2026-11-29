@@ -145,14 +145,7 @@ pub(super) fn completed_disk_release(folder: &Path) -> Option<String> {
     (release["v"] == 1
         && record["format"] == 1
         && record["builder"] == tag
-        && [
-            "longshot",
-            "longshot.exe",
-            "bin/longshot",
-            "bin/longshot.exe",
-        ]
-        .iter()
-        .any(|name| players::is_file(&build.join(name))))
+        && has_game_program(&build))
     .then(|| tag.to_owned())
 }
 
@@ -609,17 +602,17 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vers
     );
     let mut dirs = vec![folder.to_owned()];
     while let Some(dir) = dirs.pop() {
+        ensure!(
+            !players::is_dir(&dir.join("romfs")) || !players::is_file(&dir.join("exefs/main")),
+            "This folder contains an original game dump at {:?}. Its contents have been kept.",
+            dir.strip_prefix(folder)?
+        );
         for e in fs::read_dir(&dir)? {
             let e = e?;
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             let path = e.path();
             let runtime_settings = allow_runtime_settings
-                && name == "settings.ini"
-                && dir.file_name().is_some_and(|name| name == "config")
-                && dir.parent().is_some_and(|build| {
-                    build.parent() == Some(folder.join("builds").as_path())
-                        && organized_build(build)
-                })
+                && is_build_settings(folder, &dir, &name)
                 && players::is_file(&path);
             ensure!(
                 runtime_settings
@@ -633,6 +626,7 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vers
                             | "profiles"
                             | "profile.json"
                             | "settings.ini"
+                            | "longshot_options.ini"
                     ) && !name.ends_with(".nup")
                         && !name.ends_with(".nx")),
                 "This folder contains protected data at {:?}. Its contents have been kept.",
@@ -663,6 +657,29 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vers
     Ok(tree)
 }
 
+fn is_build_settings(version: &Path, dir: &Path, name: &str) -> bool {
+    let build = if name == "settings.ini" && dir.file_name().is_some_and(|name| name == "config") {
+        dir.parent().unwrap_or(dir)
+    } else if matches!(name, "settings.ini" | "longshot_options.ini") {
+        dir
+    } else {
+        return false;
+    };
+    build.parent() == Some(version.join("builds").as_path())
+        && (organized_build(build) || has_game_program(build))
+}
+
+fn has_game_program(build: &Path) -> bool {
+    [
+        "longshot",
+        "longshot.exe",
+        "bin/longshot",
+        "bin/longshot.exe",
+    ]
+    .iter()
+    .any(|name| players::is_file(&build.join(name)))
+}
+
 pub(super) fn delete(home_dir: &Path, version: &Version) -> Result<()> {
     let _library = super::move_lease(home_dir)?;
     players::ensure_idle()?;
@@ -690,7 +707,11 @@ pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()>
             "This version folder or one of its parents is a link."
         );
     }
-    if let Some(protection) = crate::storage::installation_protection(home_dir, folder, !owned)? {
+    if let Some(protection) = crate::storage::installation_protection(
+        home_dir,
+        folder,
+        crate::storage::InstallationCheck::Remove,
+    )? {
         let reason = match protection {
             crate::storage::InstallationProtection::StableRegistry(_) => {
                 "The previous launcher's build list still references this folder"
@@ -778,7 +799,11 @@ mod removal {
                 .to_string()
                 .contains("previous launcher")
         );
-        fs::remove_file(stable)?;
+        let stale = build.join("old-build");
+        home::write_json(&stable, &json!({"format":1,"builds":[{"folder":stale}]}))?;
+        let unreadable = data.join("profiles/default");
+        fs::create_dir_all(&unreadable)?;
+        fs::write(unreadable.join("profile.json"), b"{")?;
 
         let source = build.join("original.nup");
         fs::write(&source, b"fixture")?;
@@ -790,6 +815,19 @@ mod removal {
         );
         fs::remove_file(source)?;
 
+        let dump = build.join("original");
+        fs::create_dir_all(dump.join("romfs"))?;
+        fs::create_dir_all(dump.join("exefs"))?;
+        fs::write(dump.join("exefs/main"), b"fixture")?;
+        assert!(
+            delete_when_idle(&home, &version)
+                .unwrap_err()
+                .to_string()
+                .contains("original game dump")
+        );
+        assert!(dump.join("exefs/main").is_file());
+        fs::remove_dir_all(dump)?;
+
         let runtime_config = build.join("config/settings.ini");
         fs::create_dir_all(runtime_config.parent().unwrap())?;
         fs::write(&runtime_config, b"fixture runtime settings")?;
@@ -799,7 +837,11 @@ mod removal {
         let image = build.join("data/image.bin");
         fs::create_dir_all(image.parent().unwrap())?;
         fs::write(image, [])?;
-        let outside_config = build.join("settings.ini");
+        let misplaced_config = build.join("settings.ini");
+        let legacy_config = build.join("longshot_options.ini");
+        fs::write(misplaced_config, b"fixture misplaced settings")?;
+        fs::write(legacy_config, b"fixture legacy settings")?;
+        let outside_config = build.join("data/settings.ini");
         fs::write(&outside_config, b"fixture unrecognized settings")?;
         assert!(delete_when_idle(&home, &version).is_err());
         assert!(outside_config.is_file());
@@ -813,10 +855,19 @@ mod removal {
         fs::remove_dir_all(build.join("user"))?;
 
         delete_when_idle(&home, &version)?;
-        let saved =
-            fs::read_dir(data.join("recovered-settings"))?.collect::<std::io::Result<Vec<_>>>()?;
-        assert_eq!(saved.len(), 1);
-        assert_eq!(fs::read(saved[0].path())?, b"fixture runtime settings");
+        let saved = fs::read_dir(data.join("recovered-settings"))?
+            .map(|entry| fs::read(entry?.path()))
+            .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
+        assert_eq!(
+            saved,
+            [
+                b"fixture runtime settings".to_vec(),
+                b"fixture misplaced settings".to_vec(),
+                b"fixture legacy settings".to_vec(),
+            ]
+            .into()
+        );
+        assert!(unreadable.join("profile.json").is_file());
         assert!(!folder.exists());
         assert!(neighbor.join(executable()).is_file());
         assert!(listed(&home)?.is_empty());

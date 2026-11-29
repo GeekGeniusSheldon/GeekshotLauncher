@@ -1970,5 +1970,12 @@
   "{0} h ago": "{0}시간 전",
   "{0} days ago": "{0}일 전",
   "1 error": "오류 1개",
-  "{0} errors": "오류 {0}개"
+  "{0} errors": "오류 {0}개",
+  "Needs AVX2; your processor has none.": "AVX2가 필요합니다. 프로세서가 지원하지 않습니다.",
+  "YOUR PROCESSOR": "사용 중인 프로세서",
+  "Build Longshot from source": "소스에서 Longshot 빌드",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "사용 중인 프로세서가 미리 빌드된 버전의 요구 사항보다 오래되었습니다: {0}이(가) 없습니다.",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "그래도 플레이할 수 있습니다. 버전 추가에서 main 브랜치나 풀 리퀘스트를 고르면 런처가 이 PC에서 프로세서에 맞게 빌드합니다.",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "첫 빌드는 더 오래 걸립니다. main 브랜치와 풀 리퀘스트는 테스트된 릴리스가 아닙니다.",
+  "Got it": "확인"
 }

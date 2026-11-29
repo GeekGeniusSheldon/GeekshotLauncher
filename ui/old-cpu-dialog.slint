@@ -1,0 +1,32 @@
+import { ModalLayer, SideSheet } from "modal-layer.slint";
+import { Action, Ink, Kicker, Locale, SideCard } from "widgets.slint";
+import { PanelTitle, Note, Rule } from "game-controls.slint";
+import { Game } from "game-model.slint";
+
+// Shown once, on the first start on a processor older than the prebuilt versions need (x86-64-v3).
+export component OldCpuDialog inherits ModalLayer {
+    dismiss-on-backdrop: true;
+    dismissed => { Game.cpu-notice = false; Game.cpu-notice-seen(); }
+    wrap-focus(backwards) => { ok.focus(); }
+
+    SideSheet {
+        viewport-width: root.width;
+        viewport-height: root.height;
+        SideCard {
+            colour: Ink.mustard;
+            Kicker { text: Locale.t("YOUR PROCESSOR"); }
+            PanelTitle { text: Locale.t("Build Longshot from source"); }
+            Rule { }
+            Note { text: Locale.fill(Locale.t("Your processor is older than the prebuilt versions need: it has no {0}."), Game.cpu-missing, ""); }
+            Note { text: Locale.t("You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor."); }
+            Note { text: Locale.t("The first build takes longer. The main branch and pull requests are not tested releases."); }
+            Rectangle { vertical-stretch: 1; }
+            ok := Action {
+                primary: true;
+                label: Locale.t("Got it");
+                clicked => { root.dismissed(); }
+            }
+        }
+    }
+    init => { ok.focus(); }
+}

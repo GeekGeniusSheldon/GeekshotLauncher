@@ -2064,5 +2064,12 @@
   "{0} h ago": "{0} h fa",
   "{0} days ago": "{0} giorni fa",
   "1 error": "1 errore",
-  "{0} errors": "{0} errori"
+  "{0} errors": "{0} errori",
+  "Needs AVX2; your processor has none.": "Richiede AVX2; il tuo processore non lo ha.",
+  "YOUR PROCESSOR": "IL TUO PROCESSORE",
+  "Build Longshot from source": "Compila Longshot dai sorgenti",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "Il tuo processore è più vecchio di quanto richiedono le versioni precompilate: gli manca {0}.",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "Puoi comunque giocare: scegli Aggiungi versione, poi il ramo principale o una pull request. Il launcher le compila su questo PC per il tuo processore.",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "La prima compilazione richiede più tempo. Il ramo principale e le pull request non sono versioni testate.",
+  "Got it": "Ho capito"
 }

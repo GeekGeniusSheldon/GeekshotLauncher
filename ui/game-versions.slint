@@ -20,19 +20,19 @@ import {
 
 export component TrackMenu inherits Rectangle {
     callback closed();
-    private property <int> first: Game.stable-available ? 0 : 1;
+    private property <int> first: !Game.cpu-prebuilt ? 3 : Game.stable-available ? 0 : 1;
     private property <int> current: root.first;
     private property <[{ track: string, title: string, detail: string }]> choices: [
         {
             track: "Stable",
             title: Locale.t("Stable"),
-            detail: Game.stable-available ? Locale.t("Tested releases.") : Locale.t("Available after the next stable promotion.")
+            detail: !Game.cpu-prebuilt ? Locale.t("Needs AVX2; your processor has none.") : Game.stable-available ? Locale.t("Tested releases.") : Locale.t("Available after the next stable promotion.")
         },
-        { track: "Nightly", title: Locale.t("Nightly"), detail: Locale.t("Daily builds with the latest fixes.") },
+        { track: "Nightly", title: Locale.t("Nightly"), detail: !Game.cpu-prebuilt ? Locale.t("Needs AVX2; your processor has none.") : Locale.t("Daily builds with the latest fixes.") },
         {
             track: "Earlier release",
             title: Locale.t("Earlier release"),
-            detail: Locale.t("Choose a previous release.")
+            detail: !Game.cpu-prebuilt ? Locale.t("Needs AVX2; your processor has none.") : Locale.t("Choose a previous release.")
         },
         { track: "Main", title: Locale.t("The main branch"), detail: Locale.t("Build the newest code on this PC.") },
         {

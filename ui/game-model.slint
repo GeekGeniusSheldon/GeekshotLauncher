@@ -122,6 +122,11 @@ export global Game {
     in-out property <bool> playing;
     in-out property <GameStep> step;
     in property <bool> stable-available;
+    // Whether this processor runs the prebuilt versions (x86-64-v3), and what it lacks when not.
+    in property <bool> cpu-prebuilt: true;
+    in property <string> cpu-missing;
+    in-out property <bool> cpu-notice;
+    callback cpu-notice-seen();
     in property <bool> stable-installations;
     pure callback buildable-release(string) -> bool;
     in property <[string]> build-releases;

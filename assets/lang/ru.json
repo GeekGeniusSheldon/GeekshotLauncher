@@ -2111,5 +2111,12 @@
   "{0} h ago": "{0} ч назад",
   "{0} days ago": "{0} дн. назад",
   "1 error": "1 ошибка",
-  "{0} errors": "Ошибок: {0}"
+  "{0} errors": "Ошибок: {0}",
+  "Needs AVX2; your processor has none.": "Нужен AVX2; у вашего процессора его нет.",
+  "YOUR PROCESSOR": "ВАШ ПРОЦЕССОР",
+  "Build Longshot from source": "Собрать Longshot из исходного кода",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "Ваш процессор старше, чем нужно готовым версиям: в нём нет {0}.",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "Играть всё равно можно: выберите «Добавить версию», затем основную ветку или пул-реквест. Лаунчер соберёт их на этом ПК для вашего процессора.",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "Первая сборка длится дольше. Основная ветка и пул-реквесты — не проверенные релизы.",
+  "Got it": "Понятно"
 }

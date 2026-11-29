@@ -2111,5 +2111,12 @@
   "{0} h ago": "{0} godz. temu",
   "{0} days ago": "{0} dni temu",
   "1 error": "1 błąd",
-  "{0} errors": "Błędy: {0}"
+  "{0} errors": "Błędy: {0}",
+  "Needs AVX2; your processor has none.": "Wymaga AVX2; Twój procesor go nie ma.",
+  "YOUR PROCESSOR": "TWÓJ PROCESOR",
+  "Build Longshot from source": "Zbuduj Longshot ze źródeł",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "Twój procesor jest starszy, niż wymagają gotowe wersje: brakuje mu {0}.",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "Nadal możesz grać: wybierz Dodaj wersję, a potem gałąź główną lub pull request. Launcher zbuduje je na tym komputerze dla Twojego procesora.",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "Pierwsza kompilacja trwa dłużej. Gałąź główna i pull requesty nie są testowanymi wydaniami.",
+  "Got it": "Rozumiem"
 }

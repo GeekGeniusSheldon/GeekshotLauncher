@@ -534,7 +534,7 @@ export component FilesStep inherits Rectangle {
                                     if Game.install-tag == "" && Game.update-target == "": Dropdown {
                                         accessible-label: Locale.t("Channel");
                                         enabled: !Game.busy;
-                                        model: Game.stable-available ? ["Stable", "Nightly", "Earlier release", "Main", "Pull request"] : ["Nightly", "Earlier release", "Main", "Pull request"];
+                                        model: !Game.cpu-prebuilt ? ["Main", "Pull request"] : Game.stable-available ? ["Stable", "Nightly", "Earlier release", "Main", "Pull request"] : ["Nightly", "Earlier release", "Main", "Pull request"];
                                         current-value <=> Game.track;
                                         selected(_) => {
                                             Game.step = GameStep.files;

@@ -130,6 +130,12 @@ pub(super) fn open(
                 channel != "Stable" || super::STABLE_BUILDS_AVAILABLE,
                 super::STABLE_UNAVAILABLE
             );
+            ensure!(
+                matches!(channel.as_str(), "Main" | "Pull request")
+                    || crate::cpu::this_pc().runs_prebuilt(),
+                "Your processor has no {}, which the prebuilt versions need. Build from source instead: the main branch or a pull request.",
+                crate::cpu::this_pc().missing().join(", ")
+            );
             track = channel;
             SharedString::default()
         }

@@ -2017,5 +2017,12 @@
   "{0} h ago": "{0} u geleden",
   "{0} days ago": "{0} dagen geleden",
   "1 error": "1 fout",
-  "{0} errors": "{0} fouten"
+  "{0} errors": "{0} fouten",
+  "Needs AVX2; your processor has none.": "Vereist AVX2; je processor heeft dat niet.",
+  "YOUR PROCESSOR": "JOUW PROCESSOR",
+  "Build Longshot from source": "Longshot vanaf de broncode bouwen",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "Je processor is ouder dan de voorgebouwde versies nodig hebben: hij mist {0}.",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "Je kunt nog steeds spelen: kies Versie toevoegen en dan de hoofdtak of een pull request. De launcher bouwt ze op deze pc voor jouw processor.",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "De eerste build duurt langer. De hoofdtak en pull requests zijn geen geteste releases.",
+  "Got it": "Begrepen"
 }

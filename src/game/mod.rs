@@ -149,6 +149,9 @@ pub(crate) fn mod_command_for(
 
 pub fn first_run(ui: &MainWindow, root: &Path) -> Result<()> {
     let game = ui.global::<Game>();
+    if !crate::cpu::this_pc().runs_prebuilt() && home::settings(root)?["oldCpuNoticeSeen"] != true {
+        game.set_cpu_notice(true);
+    }
     if game.get_version_rows().row_count() == 0 && home::settings(root)?["setupVisited"] != true {
         let ctx = process::Context::load(root)?;
         wizard::location(ui, &ctx, &wizard::BuildIntent::New);
@@ -426,7 +429,9 @@ fn selectable_release(tag: &str) -> bool {
 }
 
 fn default_track() -> &'static str {
-    if STABLE_BUILDS_AVAILABLE {
+    if !crate::cpu::this_pc().runs_prebuilt() {
+        "Main"
+    } else if STABLE_BUILDS_AVAILABLE {
         "Stable"
     } else {
         "Nightly"

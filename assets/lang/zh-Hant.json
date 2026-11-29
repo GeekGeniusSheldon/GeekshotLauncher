@@ -1970,5 +1970,12 @@
   "{0} h ago": "{0} 小時前",
   "{0} days ago": "{0} 天前",
   "1 error": "1 個錯誤",
-  "{0} errors": "{0} 個錯誤"
+  "{0} errors": "{0} 個錯誤",
+  "Needs AVX2; your processor has none.": "需要 AVX2；你的處理器不支援。",
+  "YOUR PROCESSOR": "你的處理器",
+  "Build Longshot from source": "從原始碼建置 Longshot",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "你的處理器比預先建置版本的需求舊：缺少 {0}。",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "你仍然可以玩：選擇「新增版本」，再選主分支或拉取請求。啟動器會在這台電腦上為你的處理器建置。",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "首次建置耗時較長。主分支和拉取請求不是經過測試的版本。",
+  "Got it": "知道了"
 }

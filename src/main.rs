@@ -13,6 +13,7 @@ impl<T> UiMutexExt<T> for std::sync::Mutex<T> {
 }
 
 mod controller;
+mod cpu;
 mod desktop;
 mod diagnostics;
 mod dlss5;

@@ -3,6 +3,7 @@ import { Avatar } from "widgets.slint";
 import { StopBuildDialog } from "game.slint";
 import { Pressable } from "widgets.slint";
 import { LauncherChannelDialog } from "launcher-channel-dialog.slint";
+import { OldCpuDialog } from "old-cpu-dialog.slint";
 
 import { BuildLogDialog } from "build-log-dialog.slint";
 import { BuildFolders } from "build-folders.slint";
@@ -507,6 +508,7 @@ export component MainWindow inherits Window {
             confirm-review => { Preferences.dlss5-answer(true); }
         }
         if Updates.channel-prompt: LauncherChannelDialog { }
+        if Game.cpu-notice: OldCpuDialog { }
         if StorageReview.open: StorageReviewDialog { }
         if Players.prompt != "": PlayerPrompt { }
         if Shell.popup != Popup.closed: Switcher { }

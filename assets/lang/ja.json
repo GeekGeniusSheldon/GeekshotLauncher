@@ -1970,5 +1970,12 @@
   "{0} h ago": "{0} 時間前",
   "{0} days ago": "{0} 日前",
   "1 error": "エラー 1 件",
-  "{0} errors": "エラー {0} 件"
+  "{0} errors": "エラー {0} 件",
+  "Needs AVX2; your processor has none.": "AVX2 が必要です。お使いのプロセッサーは非対応です。",
+  "YOUR PROCESSOR": "お使いのプロセッサー",
+  "Build Longshot from source": "Longshot をソースからビルド",
+  "Your processor is older than the prebuilt versions need: it has no {0}.": "お使いのプロセッサーはビルド済み版の要件より古く、{0} がありません。",
+  "You can still play: choose Add version, then the main branch or a pull request. The launcher builds them on this PC for your processor.": "それでも遊べます。「バージョンを追加」から main ブランチかプルリクエストを選ぶと、ランチャーがこの PC でお使いのプロセッサー向けにビルドします。",
+  "The first build takes longer. The main branch and pull requests are not tested releases.": "初回のビルドは時間がかかります。main ブランチとプルリクエストはテスト済みのリリースではありません。",
+  "Got it": "OK"
 }

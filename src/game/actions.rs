@@ -152,6 +152,18 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
             .map_or_else(SharedString::default, |c| c.notes(&tag).into())
     });
     g.set_stable_available(super::STABLE_BUILDS_AVAILABLE);
+    let cpu = crate::cpu::this_pc();
+    g.set_cpu_prebuilt(cpu.runs_prebuilt());
+    g.set_cpu_missing(cpu.missing().join(", ").into());
+    if !cpu.runs_prebuilt() {
+        g.set_track(super::default_track().into());
+    }
+    let home = session.home.clone();
+    g.on_cpu_notice_seen(move || {
+        if let Err(error) = home::patch_settings(&home, &json!({"oldCpuNoticeSeen":true})) {
+            eprintln!("Could not remember the processor notice: {error:#}");
+        }
+    });
     g.on_buildable_release(|tag| super::selectable_release(&tag));
     g.on_get_started(session.action(|ui, home, work| {
         home::patch_settings(home, &json!({"setupVisited":true}))?;

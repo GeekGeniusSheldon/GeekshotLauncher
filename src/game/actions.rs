@@ -217,11 +217,6 @@ fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
     game.on_begin_build(
         session.action(|window, home, work| wizard::open(window, home, work, wizard::Install::New)),
     );
-    game.on_rebuild(
-        session.action(|window, home, work| {
-            wizard::open(window, home, work, wizard::Install::Rebuild)
-        }),
-    );
     game.on_schedule_check(session.action(|ui, home, work| {
         super::autocheck::schedule(ui, home, work, false);
         Ok(())
@@ -250,8 +245,37 @@ fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
         Ok(())
     }));
     game.on_update_version(session.with_argument(|window, home, work, play_after| {
-        wizard::open(window, home, work, wizard::Install::Update { play_after })
+        wizard::open(
+            window,
+            home,
+            work,
+            wizard::Install::Update {
+                play_after,
+                target: None,
+            },
+        )
     }));
+    let bindings = session.clone();
+    game.on_update_version_at(move |index, play_after| {
+        bindings.call(|window, home, work| {
+            let version = version_at(window, home, index)?;
+            let tag = super::CATALOG
+                .read()
+                .unwrap()
+                .as_ref()
+                .and_then(|catalog| catalog.update_for(&version.tag))
+                .context("Check for updates first.")?;
+            wizard::open(
+                window,
+                home,
+                work,
+                wizard::Install::Update {
+                    play_after,
+                    target: Some((version, tag.into())),
+                },
+            )
+        });
+    });
 }
 
 fn module_page(window: &MainWindow) -> Result<crate::Page> {
@@ -295,7 +319,7 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
             let license = super::licenses::for_module(key, cfg!(windows))?;
             let settings = home::settings(home)?;
             let (version, active, library) = if page == crate::Page::Versions {
-                let v = versions::selected(home, None)?;
+                let v = inspected_version(window, home)?;
                 let active = v.modules()?.contains(&key);
                 let lib = super::upscaler::library_for(&v.folder).or_else(|| {
                     settings["fsrLibraryPath"]
@@ -360,7 +384,7 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
                 "Open the module again for the selected installation."
             );
             let _lease = super::move_lease(home)?;
-            let v = versions::selected(home, None)?;
+            let v = inspected_version(window, home)?;
             ensure!(
                 v.folder == folder,
                 "The selected installation changed. Open the module again."
@@ -404,20 +428,64 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
     }));
 }
 
+fn version_at(window: &MainWindow, home: &Path, index: i32) -> Result<versions::Version> {
+    let row = window
+        .global::<Game>()
+        .get_version_rows()
+        .row_data(usize::try_from(index)?)
+        .context("Choose a version.")?;
+    versions::listed(home)?
+        .into_iter()
+        .find(|v| v.id == row.id.as_str())
+        .context("This version is no longer in the library.")
+}
+
+fn inspected_version(window: &MainWindow, home: &Path) -> Result<versions::Version> {
+    let id = window.global::<Game>().get_inspected_version();
+    if id.is_empty() {
+        return versions::selected(home, None);
+    }
+    versions::listed(home)?
+        .into_iter()
+        .find(|v| v.id == id.as_str())
+        .context("This version is no longer in the library.")
+}
+
+fn activate_version(window: &MainWindow, home: &Path, index: i32) -> Result<()> {
+    let v = version_at(window, home, index)?;
+    versions::remember(home, &v, false)?;
+    window.global::<Game>().set_inspected_version(v.id.into());
+    window.global::<Game>().set_status("".into());
+    refresh(window, home);
+    Ok(())
+}
+
 fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
-    game.on_select_version(session.with_argument(|window, home, _, index| {
-        let versions = versions::listed(home)?;
-        let v = versions
-            .get(usize::try_from(index)?)
-            .context("Choose a version.")?;
-        versions::remember(home, v, false)?;
-        window.global::<Game>().set_status("".into());
+    game.on_select_version(
+        session.with_argument(|window, home, _, index| activate_version(window, home, index)),
+    );
+    game.on_inspect_version(session.with_argument(|window, home, _, index| {
+        let inspected = version_at(window, home, index)?;
+        window
+            .global::<Game>()
+            .set_inspected_version(inspected.id.into());
         refresh(window, home);
         Ok(())
     }));
-    game.on_open_folder(session.action(|_, home, _| {
-        let v = versions::selected(home, None)?;
+    game.on_play_version(session.with_argument(|window, home, work, index| {
+        activate_version(window, home, index)?;
+        work.guard().finished_build = None;
+        super::mod_review::play(window, home, work)
+    }));
+    game.on_open_folder(session.action(|window, home, _| {
+        let v = inspected_version(window, home)?;
         open::that_detached(v.folder)?;
+        Ok(())
+    }));
+    game.on_open_versions_folder(session.action(|_, home, _| {
+        let folder = super::install_root(home, &home::settings(home)?);
+        std::fs::create_dir_all(&folder).context("Could not prepare the versions folder.")?;
+        open::that_detached(folder).context("Could not open the versions folder.")?;
         Ok(())
     }));
     game.on_play(session.action(|ui, home, work| {
@@ -429,20 +497,39 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
         check_updates(window, home, work, true);
         Ok(())
     }));
-    game.on_remove(session.action(|window, home, _| {
-        let v = versions::selected(home, None)?;
-        let g = window.global::<Game>();
-        g.set_current_tag(v.tag.into());
-        g.set_confirming_removal(true);
-        g.set_status("".into());
+    game.on_version_check_age(|checked, _tick| {
+        checked.as_str().parse::<i64>().map_or(0, |timestamp| {
+            let seconds = chrono::Utc::now().timestamp().saturating_sub(timestamp);
+            i32::try_from(seconds.max(0) / 60).unwrap_or(i32::MAX)
+        })
+    });
+    game.on_remove(session.action(|window, home, work| {
+        let v = inspected_version(window, home)?;
+        request_removal(window, work, v);
         Ok(())
     }));
+    game.on_remove_folder(
+        session.with_argument(|window, home, work, folder: SharedString| {
+            let p = window.global::<crate::Preferences>();
+            let version = versions::listed(home).and_then(|versions| {
+                versions
+                    .into_iter()
+                    .find(|v| v.folder == Path::new(folder.as_str()))
+                    .context("The selected version is no longer in this library.")
+            });
+            match version {
+                Ok(version) => request_removal(window, work, version),
+                Err(error) => p.set_status(format!("{error:#}").into()),
+            }
+            Ok(())
+        }),
+    );
     game.on_confirm_remove(session.action(|window, home, work| {
-        let v = versions::selected(home, None)?;
-        ensure!(
-            v.tag == window.global::<Game>().get_current_tag().as_str(),
-            "The selected version changed."
-        );
+        let v = work
+            .guard()
+            .pending_removal
+            .clone()
+            .context("Choose a version.")?;
         let dir = home.to_owned();
         worker(window, home, work, move |_, _| {
             versions::delete(&dir, &v)?;
@@ -451,7 +538,7 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
         Ok(())
     }));
     game.on_steam_shortcut(session.with_argument(|window, home, work, remove| {
-        let v = versions::selected(home, None)?;
+        let v = inspected_version(window, home)?;
         let ctx = Context::load(home)?;
         worker(window, home, work, move |cancel, progress| {
             Ok(Progress::Message(steam::shortcut(
@@ -460,6 +547,19 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
         });
         Ok(())
     }));
+}
+
+fn request_removal(
+    window: &MainWindow,
+    work: &super::jobs::SharedWork,
+    version: versions::Version,
+) {
+    let g = window.global::<Game>();
+    g.set_removal_tag(version.tag.as_str().into());
+    g.set_removal_folder(home::display(&version.folder).into());
+    work.guard().pending_removal = Some(version);
+    g.set_status("".into());
+    g.set_confirming_removal(true);
 }
 
 fn bind_reports(game: &crate::BuildReport<'_>, session: &Rc<Bindings>) {
@@ -537,7 +637,7 @@ mod module_tests {
     };
 
     #[test]
-    fn version_module_dialog_preserves_the_build_wizard_and_handles_busy_state() -> Result<()> {
+    fn inspecting_a_version_preserves_activation_and_targets_its_modules() -> Result<()> {
         struct Display;
         impl Platform for Display {
             fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
@@ -550,6 +650,11 @@ mod module_tests {
         let tag = "nightly-32-12345678";
         let instance = home.join("versions").join(tag);
         crate::game::fake_version(&instance)?;
+        versions::register(home, tag, home, &instance.join("builds/default"), &[])?;
+        let other_tag = "nightly-34-abcdef01";
+        let other = home.join("versions").join(other_tag);
+        crate::game::fake_version(&other)?;
+        versions::register(home, other_tag, home, &other.join("builds/default"), &[])?;
         let profile = home.join("profiles/default");
         std::fs::create_dir_all(&profile)?;
         home::write_json(
@@ -563,15 +668,23 @@ mod module_tests {
 
         let ui = MainWindow::new()?;
         let game = ui.global::<Game>();
-        bind_upscalers(
-            &game,
-            &Rc::new(Bindings {
-                window: ui.as_weak(),
-                home: home.into(),
-                work: Default::default(),
-            }),
-        );
+        let session = Rc::new(Bindings {
+            window: ui.as_weak(),
+            home: home.into(),
+            work: Default::default(),
+        });
+        bind_upscalers(&game, &session);
+        bind_library(&game, &session);
+        refresh(&ui, home);
         ui.set_page(crate::Page::Versions);
+        let other_index = game
+            .get_version_rows()
+            .iter()
+            .position(|row| row.tag == other_tag)
+            .unwrap() as i32;
+        game.invoke_inspect_version(other_index);
+        assert_eq!(game.get_inspected_index(), other_index);
+        assert_eq!(versions::selected(home, None)?.tag, tag);
         game.set_busy(true);
         game.invoke_ask_license("dlss".into());
         assert!(game.get_license().is_empty());
@@ -585,16 +698,38 @@ mod module_tests {
         assert!(!game.get_license_expanded());
         game.invoke_accept_license();
         assert!(game.get_license().is_empty(), "{}", game.get_status());
-        assert_eq!(versions::selected(home, None)?.modules()?, ["dlss"]);
+        assert!(versions::selected(home, None)?.modules()?.is_empty());
+        assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
         assert!(!game.get_dlss());
         game.invoke_ask_license("dlss".into());
         assert!(game.get_license_active());
         game.set_playing(true);
         game.invoke_accept_license();
-        assert_eq!(versions::selected(home, None)?.modules()?, ["dlss"]);
+        assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
         game.set_playing(false);
         game.invoke_accept_license();
-        assert!(versions::selected(home, None)?.modules()?.is_empty());
+        assert!(inspected_version(&ui, home)?.modules()?.is_empty());
+        game.invoke_select_version(other_index);
+        assert_eq!(game.get_selected(), other_index);
+        assert_eq!(versions::selected(home, None)?.tag, other_tag);
+
+        ui.set_page(crate::Page::Settings);
+        ui.global::<crate::Preferences>()
+            .set_section(crate::SettingsGroup::Storage);
+        game.invoke_remove_folder(instance.to_str().unwrap().into());
+        assert_eq!(game.get_removal_tag(), tag);
+        assert!(game.get_confirming_removal());
+        assert_eq!(
+            session
+                .work
+                .guard()
+                .pending_removal
+                .as_ref()
+                .unwrap()
+                .folder,
+            instance
+        );
+        assert_eq!(versions::selected(home, None)?.tag, other_tag);
         Ok(())
     }
 }

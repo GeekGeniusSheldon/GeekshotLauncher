@@ -70,6 +70,17 @@ impl Screen {
             )?;
         }
         let (result, mut notes) = self.run(root, command)?;
+        if matches!(action, Some("enable" | "disable"))
+            && let Some(id) = command.get(1).and_then(|id| id.to_str())
+            && self.rows.iter().any(|row| {
+                row["id"] == id
+                    && row["on"]
+                        .as_bool()
+                        .is_some_and(|on| on != (action == Some("enable")))
+            })
+        {
+            self.changed_switch = Some(id.to_owned());
+        }
         for item in result.as_array().into_iter().flatten() {
             let left = names(&item["left_out"]);
             if !left.is_empty() {
@@ -486,6 +497,7 @@ impl Screen {
                         Path::new(folder),
                         row["on"] == false,
                     )?;
+                    self.changed_switch = Some(field(&row, "id").to_owned());
                     let index = self.selection;
                     self.load(root, Section::Installed)?;
                     if index < self.rows.len() {

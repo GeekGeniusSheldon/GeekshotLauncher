@@ -182,12 +182,20 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
         let selected = versions::current(&versions, &record);
         let index = selected.and_then(|s| versions.iter().position(|v| std::ptr::eq(v, s)));
         let global = ui.global::<Game>();
+        let inspected_id = global.get_inspected_version();
+        let inspected = versions
+            .iter()
+            .position(|v| v.id == inspected_id.as_str())
+            .or(index);
+        let details = inspected.map(|i| &versions[i]);
+        global.set_inspected_index(inspected.map_or(-1, |i| i as i32));
+        global.set_inspected_version(details.map_or("", |v| v.id.as_str()).into());
         global.set_stable_installations(
             registry::stable_only(home_dir).is_ok_and(|folders| !folders.is_empty()),
         );
         global.set_selected(index.map_or(-1, |i| i as i32));
         global.set_playable(selected.is_some());
-        global.set_steam_shortcut_present(selected.is_some_and(|v| {
+        global.set_steam_shortcut_present(details.is_some_and(|v| {
             steam::installed(
                 home_dir,
                 &profile,
@@ -197,12 +205,11 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
         }));
         let catalog = CATALOG.read().unwrap();
         let sizes = SIZES.read().unwrap();
-        let total: Option<u64> = versions.iter().map(|v| sizes.get(&v.folder).copied()).sum();
         let nightly = crate::i18n::lookup(
             ui.global::<crate::Locale>().get_language().as_str(),
             "Nightly",
         );
-        let selected_modules = selected
+        let inspected_modules = details
             .map(versions::Version::modules)
             .transpose()?
             .unwrap_or_default();
@@ -230,11 +237,12 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
                 } else {
                     SharedString::default()
                 };
-                let selected = selected.is_some_and(|v| v.folder == version.folder);
+                let inspected = details.is_some_and(|v| v.folder == version.folder);
                 crate::VersionRow {
-                    dlss: selected && selected_modules.contains(&"dlss"),
-                    fsr: selected && selected_modules.contains(&"fsr4"),
-                    xess: selected && selected_modules.contains(&"xess"),
+                    id: version.id.as_str().into(),
+                    dlss: inspected && inspected_modules.contains(&"dlss"),
+                    fsr: inspected && inspected_modules.contains(&"fsr4"),
+                    xess: inspected && inspected_modules.contains(&"xess"),
                     copy_suffix,
                     title: version_title(&version.tag, &nightly).into(),
                     tag: version.tag.as_str().into(),
@@ -250,21 +258,10 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
                         .map(|tag| tag.strip_prefix("nightly-").unwrap_or(tag))
                         .unwrap_or_default()
                         .into(),
-                    share: sizes
-                        .get(&version.folder)
-                        .zip(total)
-                        .filter(|(_, total)| *total > 0)
-                        .map_or(0., |(size, total)| *size as f32 / total as f32),
                 }
             })
             .collect::<Vec<_>>();
         global.set_version_rows(ModelRc::new(slint::VecModel::from(rows)));
-        global.set_library_size(
-            total
-                .map(crate::storage::format_size)
-                .unwrap_or_default()
-                .into(),
-        );
         global.set_current_tag(selected.map_or("", |v| v.tag.as_str()).into());
         global.set_update_tag(
             catalog
@@ -298,6 +295,9 @@ fn check_updates(ui: &MainWindow, home_dir: &Path, work: &jobs::SharedWork, manu
     let g = ui.global::<Game>();
     if g.get_checking() {
         return;
+    }
+    if manual {
+        g.set_status("".into());
     }
     let installed: Vec<_> = g
         .get_version_rows()
@@ -347,17 +347,8 @@ fn check_updates(ui: &MainWindow, home_dir: &Path, work: &jobs::SharedWork, manu
                     g.set_pulls(labels(catalog.trusted_pulls()));
                     *CATALOG.write().unwrap() = Some(catalog);
                     g.set_catalog_generation(g.get_catalog_generation().wrapping_add(1));
+                    g.set_last_version_check(chrono::Utc::now().timestamp().to_string().into());
                     refresh(&ui, &dir);
-                    if manual && !g.get_busy() {
-                        let rows = g.get_version_rows();
-                        let updates = rows.iter().filter(|row| !row.update.is_empty()).count();
-                        let language = ui.global::<crate::Locale>().get_language();
-                        let message =
-                            crate::i18n::lookup(&language, "{0} checked · {1} with updates")
-                                .replace("{0}", &rows.row_count().to_string())
-                                .replace("{1}", &updates.to_string());
-                        g.set_status(message.into());
-                    }
                 }
                 Err(e) if manual => {
                     g.set_status(format!("Could not check for versions: {e:#}").into())

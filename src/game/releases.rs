@@ -16,7 +16,7 @@ pub(super) const PLATFORM: &str = if cfg!(windows) {
 } else {
     "linux-x64"
 };
-const RELEASE_RECORD: &str = "longshot_release.json";
+pub(super) const RELEASE_RECORD: &str = "longshot_release.json";
 const PULLS: &str = "https://beanstalk.magicbean.dev/api/v1/public/pulls";
 const FORGE_PULLS: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/pulls";
 
@@ -427,7 +427,7 @@ fn copy_prefetch(source: &Path, dest: &Path, tag: &str, cancel: &Cancel) -> Resu
     Ok(true)
 }
 
-fn download_folder(ctx: &Context, tag: &str) -> Result<PathBuf> {
+pub(super) fn download_folder(ctx: &Context, tag: &str) -> Result<PathBuf> {
     ensure!(valid_name(tag), "Invalid release tag.");
     let root = ctx.cache.parent().context("Missing cache folder.")?;
     let cache_name = ctx
@@ -515,22 +515,21 @@ fn release_into_with(
     if exe.is_file() {
         return Ok(exe);
     }
+    let mut bases = installed(&ctx.home)?
+        .into_iter()
+        .filter(|v| v.folder != dest && v.folder.join(RELEASE_RECORD).is_file())
+        .collect::<Vec<_>>();
+    // An installed instance can supply the verified builder without a separate download.
+    for cached in bases.iter().filter(|v| v.tag == tag) {
+        if copy_prefetch(&cached.folder, &dest, tag, cancel)? {
+            return Ok(exe);
+        }
+    }
     let downloaded = download_folder(ctx, tag)?;
     if downloaded != dest
         && crate::players::is_file(&downloaded.join(executable()))
         && crate::players::is_file(&downloaded.join(RELEASE_RECORD))
         && copy_prefetch(&downloaded, &dest, tag, cancel)?
-    {
-        return Ok(exe);
-    }
-    let mut bases = installed(&ctx.home)?
-        .into_iter()
-        .filter(|v| v.folder != dest && v.folder.join(RELEASE_RECORD).is_file())
-        .collect::<Vec<_>>();
-    // A previous library may already contain this verified release's tools. The
-    // next game build belongs in the chosen library even in an offline session.
-    if let Some(cached) = bases.iter().find(|v| v.tag == tag)
-        && copy_prefetch(&cached.folder, &dest, tag, cancel)?
     {
         return Ok(exe);
     }
@@ -996,13 +995,14 @@ mod tests {
     }
 
     #[test]
-    fn prefetched_builder_stays_in_cache_until_installation() -> Result<()> {
+    fn adding_the_same_release_twice_creates_distinct_instances() -> Result<()> {
         let t = tempfile::tempdir()?;
+        let settings = home::settings(t.path())?;
         let ctx = Context {
             home: t.path().into(),
-            settings: json!({}),
             profile: t.path().join("profiles/example"),
-            cache: t.path().join("cache/longshot-builder"),
+            cache: home::work(t.path(), &settings).join("longshot-builder"),
+            settings,
         };
         let tag = "nightly-20-abcd";
         let cached = download_folder(&ctx, tag)?;
@@ -1017,11 +1017,42 @@ mod tests {
             cached.join(executable())
         );
         assert!(!ctx.home.join("versions").exists());
-        let dest = super::super::library::new_build(&ctx.home, &ctx.settings, tag)?;
-        let installed = release_into(&ctx, tag, dest.clone(), &Cancel::default(), &mut |_, _| {})?;
-        fs::remove_file(cached.join(executable()))?;
-        assert_eq!(installed, dest.join(executable()));
-        assert_eq!(fs::read(installed)?, b"fixture executable");
+        let add = || -> Result<PathBuf> {
+            let installed = ensure_build_destination(
+                &ctx,
+                &Target::Release(tag.into()),
+                &Cancel::default(),
+                &mut |_, _| {},
+            )?;
+            let build = installed.parent().unwrap().join("builds/default");
+            fs::create_dir_all(&build)?;
+            super::super::versions::register(&ctx.home, tag, &ctx.home, &build, &[])?;
+            Ok(installed)
+        };
+        let first = add()?;
+        let manifest = cached.join(RELEASE_RECORD);
+        let verified = fs::read(&manifest)?;
+        fs::write(&manifest, b"invalid prefetch")?;
+        let second = add()?;
+        fs::write(&manifest, verified)?;
+        let future = download_folder(&ctx, "nightly-21-abcd")?;
+        fs::create_dir_all(&future)?;
+        fs::write(future.join(executable()), b"future prefetch")?;
+        let protected = cached.join("personal-file");
+        fs::write(&protected, b"keep this")?;
+        super::super::prune::after_install(&ctx, false)?;
+        assert!(protected.is_file());
+        fs::remove_file(protected)?;
+        super::super::prune::after_install(&ctx, false)?;
+        assert!(!cached.exists());
+        assert!(future.is_dir());
+        assert_ne!(first, second);
+        assert_eq!(fs::read(first)?, b"fixture executable");
+        assert_eq!(fs::read(second)?, b"fixture executable");
+        let versions = super::super::versions::listed(&ctx.home)?;
+        assert_eq!(versions.len(), 2);
+        assert_ne!(versions[0].id, versions[1].id);
+        assert!(versions.iter().all(|version| version.tag == tag));
         Ok(())
     }
 

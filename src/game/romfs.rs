@@ -13,6 +13,8 @@ use std::{
 pub(super) fn bind(ui: &MainWindow, root: PathBuf) {
     let active = Rc::new(RefCell::new(None::<process::Cancel>));
     let request = active.clone();
+    let destination = Rc::new(RefCell::new(None::<PathBuf>));
+    let requested_destination = destination.clone();
     let weak = ui.as_weak();
     ui.global::<Preferences>().on_extract_romfs(move || {
         let Some(ui) = weak.upgrade() else {
@@ -44,9 +46,12 @@ pub(super) fn bind(ui: &MainWindow, root: PathBuf) {
             return;
         };
 
+        let path = out.join("romfs");
         prefs.set_status("".into());
-        prefs.set_romfs_destination(out.join("romfs").to_string_lossy().as_ref().into());
+        prefs.set_romfs_destination(crate::home::display(&path).into());
+        *requested_destination.borrow_mut() = Some(path);
         prefs.set_romfs_error("".into());
+        prefs.set_romfs_open_error("".into());
         prefs.set_romfs_progress(-1.0);
         prefs.set_romfs_cancelling(false);
         prefs.set_romfs_running(true);
@@ -81,6 +86,32 @@ pub(super) fn bind(ui: &MainWindow, root: PathBuf) {
             cancel.request();
         }
     });
+    let weak = ui.as_weak();
+    ui.global::<Preferences>()
+        .on_open_romfs_destination(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let prefs = ui.global::<Preferences>();
+            if !prefs.get_romfs_open()
+                || prefs.get_romfs_running()
+                || !prefs.get_romfs_error().is_empty()
+            {
+                return;
+            }
+            let result = (|| -> Result<()> {
+                let destination = destination.borrow();
+                let path = destination
+                    .as_deref()
+                    .context("The RomFS destination is unavailable.")?;
+                ensure!(path.is_dir(), "The RomFS destination no longer exists.");
+                open::that_detached(path).context("Could not open the RomFS destination.")
+            })();
+            prefs.set_romfs_open_error(
+                result
+                    .err()
+                    .map_or_else(String::new, |error| format!("{error:#}"))
+                    .into(),
+            );
+        });
 }
 
 fn extract(
@@ -185,8 +216,8 @@ mod tests {
             r#"#!/bin/sh
 set -eu
 case "$1" in
-    --help)
-        echo "       longshot-builder extract-romfs --game <file> --out <folder>"
+    info)
+        printf '%s\n' '{"v":1,"type":"info","protocol":2}'
         ;;
     extract-romfs)
         test "$2" = --game && test "$4" = --out
@@ -200,6 +231,10 @@ esac
 "#,
         )?;
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
+        super::super::registry::write_record(
+            &version,
+            &serde_json::json!({"format":1,"id":"example","version":"nightly-1"}),
+        )?;
         crate::players::initialize(root)?;
         let ctx = process::Context::load(root)?;
         let source = root.join("synthetic.nup");

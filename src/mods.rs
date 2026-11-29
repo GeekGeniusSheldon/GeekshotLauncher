@@ -61,6 +61,7 @@ struct Screen {
     dependency: Option<Dependency>,
     message: String,
     identity: Option<(PathBuf, PathBuf)>,
+    changed_switch: Option<String>,
 }
 
 enum Dependency {
@@ -176,16 +177,39 @@ pub fn bind(ui: &MainWindow, root: &Path) {
             m.set_entry("".into());
         }
         m.set_busy(true);
+        let game = ui.global::<crate::Game>();
+        let during_play = game.get_playing() && game.get_launch_phase() == "running";
         let root = root.clone();
         let weak = ui.as_weak();
         let screen = Arc::clone(&screen);
         std::thread::spawn(move || {
-            {
+            let changed = {
                 let mut state = screen.guard();
+                state.changed_switch = None;
                 state.run_job(|state| state.act(&root, &action, &entry, selected));
-            }
+                state
+                    .changed_switch
+                    .take()
+                    .zip(state.identity.as_ref().map(|(profile, _)| profile.clone()))
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.global::<Mods>().set_busy(false);
+                let mods = ui.global::<Mods>();
+                if during_play
+                    && ui.global::<crate::Game>().get_playing()
+                    && let Some((key, profile)) = changed
+                    && mods.get_playing_profile().as_str() == profile.to_string_lossy()
+                {
+                    use slint::Model as _;
+                    let model = mods.get_changed_switches();
+                    let mut changes: Vec<_> = model.iter().collect();
+                    if let Some(index) = changes.iter().position(|name| name.as_str() == key) {
+                        changes.remove(index);
+                    } else {
+                        changes.push(key.into());
+                    }
+                    mods.set_changed_switches(slint::ModelRc::from(changes.as_slice()));
+                }
+                mods.set_busy(false);
                 screen.lock().unwrap_or_else(|e| e.into_inner()).paint(&ui);
             });
         });

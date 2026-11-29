@@ -1,7 +1,7 @@
 import { GaugeArc } from "widgets.slint";
 import { Ink, Locale } from "widgets.slint";
 import { SlotRow } from "player-model.slint";
-import { Kicker } from "game-controls.slint";
+import { ActiveStar, Kicker } from "game-controls.slint";
 
 component Marks inherits HorizontalLayout {
     accessible-role: text;
@@ -33,6 +33,7 @@ component Marks inherits HorizontalLayout {
 export component QuestStrip inherits HorizontalLayout {
     in property <SlotRow> slot;
     in property <bool> expanded;
+    in property <bool> show-star;
     spacing: 8px;
     cross-axis-alignment: center;
     if root.slot.health != "": VerticalLayout {
@@ -50,6 +51,7 @@ export component QuestStrip inherits HorizontalLayout {
             accessible-label: root.slot.health + " " + Locale.t("hearts");
         }
     }
+    if root.show-star: ActiveStar {}
     if root.slot.medals.length > 0: VerticalLayout {
         alignment: center;
         spacing: 8px;

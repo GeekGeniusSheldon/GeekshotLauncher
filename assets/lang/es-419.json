@@ -1,6 +1,5 @@
 {
   "Install (Recommended)": "Instalar (recomendado)",
-  "{0} checked · {1} with updates": "Versiones revisadas: {0} · Con actualizaciones: {1}",
   "@language": "Spanish (Latin America)",
   "@note": "Only what differs from es.json: simple past instead of the Spain perfect (se detuvo, no se pudo), computadora for PC, Configuración for settings, reemplazar for sustituir.",
   "The new launcher ({0}) did not start on this PC, so it was not put in place.": "El nuevo launcher ({0}) no se inició en esta computadora, así que no se instaló.",

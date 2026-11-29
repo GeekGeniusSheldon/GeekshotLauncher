@@ -1,6 +1,6 @@
 import { Pressable } from "widgets.slint";
 import { Game, VersionRow } from "game-model.slint";
-import { GameAction, Kicker } from "game-controls.slint";
+import { ActiveStar, GameAction, Kicker, ListCard } from "game-controls.slint";
 import { Locale, Ink } from "widgets.slint";
 
 component VersionCell inherits Rectangle {
@@ -20,26 +20,25 @@ component VersionCell inherits Rectangle {
 
 // The header and data rows share the same cells. The version gets the remaining
 // width after the badge, status, size and actions take their space.
-export component VersionEntry inherits Rectangle {
+export component VersionEntry inherits ListCard {
     in property <VersionRow> entry;
     in property <int> index: -1;
-    in property <bool> header;
+    private property <length> side-inset: 12px;
     private property <bool> compact: self.width < 640px;
-    private property <bool> selected: !root.header && root.index == Game.selected;
     private property <string> status-text: Locale.t(root.entry.status);
-    height: header ? 28px : 60px;
-    background: selected ? Ink.raised : transparent;
-    border-width: header ? 0 : 1px;
-    border-color: (Ink.focus-visible && select-key.has-focus) || selected ? Ink.mustard : Ink.line;
-    border-radius: 8px;
+    height: root.header ? storage-action.preferred-height : 60px;
+    private property <bool> active: !root.header && root.index == Game.selected;
+    inspected: !root.header && root.index == Game.inspected-index;
+    hovered: !root.header && select-key.hovered;
+    keyboard-focused: !root.header && Ink.focus-visible && select-key.has-focus;
 
     select-key := Pressable {
         visible: !root.header;
         accessible-role: button;
         accessible-label: root.entry.tag + root.entry.copy-suffix;
-        accessible-action-default => { Game.select-version(root.index); }
+        accessible-action-default => { Game.inspect-version(root.index); }
         enabled: !root.header && !Game.busy;
-        activate => { Game.select-version(root.index); }
+        activate => { Game.inspect-version(root.index); }
     }
 
     HorizontalLayout {
@@ -47,8 +46,8 @@ export component VersionEntry inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.height;
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: root.side-inset;
+        padding-right: root.side-inset;
         spacing: 10px;
         cross-axis-alignment: center;
 
@@ -62,12 +61,22 @@ export component VersionEntry inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
 
-                Text {
-                    text: root.entry.tag + root.entry.copy-suffix;
-                    color: Ink.text;
-                    font-weight: 750;
-                    font-size: 15px;
-                    overflow: elide;
+                HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: root.entry.tag + root.entry.copy-suffix;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        color: Ink.text;
+                        font-weight: 750;
+                        font-size: 15px;
+                        wrap: root.compact ? word-wrap : no-wrap;
+                        max-lines: root.compact ? 2 : 1;
+                        overflow: elide;
+                    }
+                    if root.active: ActiveStar {}
                 }
 
                 if root.compact: Text {
@@ -123,7 +132,7 @@ export component VersionEntry inherits Rectangle {
         }
         VersionCell {
             height: root.height;
-            width: 100px;
+            width: 74px;
             heading: root.header;
             heading-text: Locale.t("SIZE");
             if !root.header: Text {
@@ -140,24 +149,38 @@ export component VersionEntry inherits Rectangle {
             }
         }
 
-        actions := HorizontalLayout {
+        Rectangle {
             height: root.height;
-            width: self.min-width;
-            alignment: end;
-            cross-axis-alignment: center;
-            spacing: 5px;
-            // Reserve the same measured space in the header and every row.
-            if !root.compact: GameAction {
-                text: Locale.t("Update");
-                visible: !root.header && root.entry.update != "";
-                enabled: self.visible && !Game.busy;
-                clicked => { Game.select-version(root.index); Game.update-version(false); }
+            width: max(row-actions.min-width, storage-action.min-width - root.side-inset);
+
+            storage-action := GameAction {
+                x: parent.width - self.width + root.side-inset;
+                y: (parent.height - self.height) / 2;
+                width: self.min-width;
+                visible: root.header;
+                enabled: root.header;
+                quiet: true;
+                text: Locale.t("Manage storage") + "  ›";
+                clicked => { Game.show-storage(); }
             }
-            GameAction {
-                text: Locale.t("Play");
-                visible: !root.header;
-                enabled: self.visible && !Game.busy && !Game.playing;
-                clicked => { Game.select-version(root.index); Game.play(); }
+
+            // Reserve the same measured space in the header and every row.
+            row-actions := HorizontalLayout {
+                alignment: end;
+                cross-axis-alignment: center;
+                spacing: 5px;
+                if !root.compact: GameAction {
+                    text: Locale.t("Update");
+                    visible: !root.header && root.entry.update != "";
+                    enabled: self.visible && !Game.busy;
+                    clicked => { Game.update-version-at(root.index, false); }
+                }
+                GameAction {
+                    text: Locale.t("Play");
+                    visible: !root.header;
+                    enabled: self.visible && !Game.busy && !Game.playing;
+                    clicked => { Game.play-version(root.index); }
+                }
             }
         }
     }

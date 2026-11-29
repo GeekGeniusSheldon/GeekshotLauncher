@@ -52,6 +52,7 @@ pub(super) struct Work {
     pub(super) report: Option<String>,
     pub(super) intent: super::wizard::BuildIntent,
     pub(super) finished_build: Option<(PathBuf, PathBuf, std::time::Duration)>,
+    pub(super) pending_removal: Option<super::versions::Version>,
     /// The pull request box's text whose own row, or reason for having none, the list shows.
     pub(super) pull_shown: Option<String>,
     /// Whether the displayed row came from a successful lookup.
@@ -234,9 +235,17 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
         }
         Ok(Progress::Removed) => {
             g.set_confirming_removal(false);
-            g.set_status("Version removed.".into());
-            g.invoke_show_home();
+            let prefs = ui.global::<crate::Preferences>();
+            let in_storage = ui.get_page() == crate::Page::Settings
+                && prefs.get_section() == crate::SettingsGroup::Storage;
+            if !in_storage {
+                g.set_status("Version removed.".into());
+                g.invoke_show_home();
+            }
             refresh(ui, home_dir);
+            if in_storage {
+                prefs.invoke_measure();
+            }
         }
         Ok(Progress::Message(msg)) => {
             refresh(ui, home_dir);
@@ -275,10 +284,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             g.set_first_run(false);
             super::info::invalidate();
             g.set_step(crate::GameStep::Ready);
-            g.set_status(
-                "Longshot is ready. Your profile's saves and settings follow you when you play."
-                    .into(),
-            );
+            g.set_status("".into());
             refresh(ui, home_dir);
             if play && ui.get_page() == crate::Page::Build && !g.get_playing() {
                 g.invoke_play_completed_build();

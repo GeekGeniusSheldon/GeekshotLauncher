@@ -9,6 +9,7 @@ import {
     SideCard,
     StateTitle,
 } from "widgets.slint";
+import { PanelTitle } from "game-controls.slint";
 import { Game } from "game.slint";
 import { Players } from "players.slint";
 import { SavePicture } from "saves.slint";
@@ -80,6 +81,11 @@ component Selector inherits Rectangle {
     }
 }
 
+component FactValue inherits Text {
+    font-size: 17px;
+    color: Ink.text;
+}
+
 component Fact inherits Rectangle {
     in property <string> label;
     in property <string> value;
@@ -90,12 +96,12 @@ component Fact inherits Rectangle {
 
     Rectangle { y: 0px; height: 1px; background: Ink.line; }
     VerticalLayout {
+        alignment: start;
         padding-top: 14px;
         spacing: 8px;
         Kicker { text: root.label; }
-        Text {
+        FactValue {
             text: root.value;
-            font-size: 17px;
             color: root.value-color;
             overflow: elide;
         }
@@ -113,6 +119,68 @@ component FactLink inherits Fact {
     border-color: Ink.mustard;
     key := Pressable {
         activate => { Shell.navigate(root.destination); }
+    }
+}
+
+component UpdateFact inherits Rectangle {
+    private property <int> clock-tick;
+    private property <int> minutes: Game.version-check-age(Game.last-version-check, root.clock-tick);
+    private property <string> age: root.minutes == 0 ? Locale.t("now")
+        : root.minutes < 60 ? Locale.fill(Locale.t("{0}m ago"), root.minutes, "")
+        : root.minutes < 1440 ? Locale.fill(Locale.t("{0}h ago"), floor(root.minutes / 60), "")
+        : Locale.fill(Locale.t("{0}d ago"), floor(root.minutes / 1440), "");
+    min-width: 0px;
+    preferred-width: 0px;
+    min-height: content.preferred-height;
+    horizontal-stretch: 1;
+
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+
+    Timer {
+        interval: 15s;
+        running: Game.last-version-check != "";
+        triggered => { root.clock-tick += 1; }
+    }
+
+    content := VerticalLayout {
+        alignment: start;
+        padding-top: 14px;
+        spacing: 8px;
+        Kicker { text: Locale.t("Update").to-uppercase(); }
+        HorizontalLayout {
+            alignment: start;
+            cross-axis-alignment: start;
+            spacing: 7px;
+            FactValue {
+                text: Game.checking ? Locale.t("Checking") + "…" : Game.last-version-check == ""
+                    ? Locale.t("Not checked yet")
+                    : Locale.fill(Locale.t("Checked: {0}."), root.age, "");
+                wrap: word-wrap;
+                min-width: 0px;
+            }
+            VerticalLayout {
+                width: check-link.preferred-width;
+                padding-top: 2px;
+                check-link := Text {
+                    private property <bool> available: !Game.checking && !Game.busy;
+                    text: Game.last-version-check == "" ? Locale.t("Check now") : Locale.t("Check again?");
+                    font-size: 14px;
+                    color: !self.available ? Ink.muted : key.hovered || key.has-focus ? Ink.text : Ink.gold;
+                    width: self.preferred-width;
+                    forward-focus: key;
+                    accessible-role: button;
+                    accessible-label: self.text;
+                    accessible-enabled: self.available;
+                    accessible-action-default => { if self.available { Game.check-updates(); } }
+                    key := Pressable {
+                        width: parent.width;
+                        height: parent.height;
+                        enabled: check-link.available;
+                        activate => { Game.check-updates(); }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -217,6 +285,8 @@ export component HomePage inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 13px;
+                    padding-top: root.short-window ? 4px : 10px;
+                    padding-bottom: root.short-window ? 4px : 8px;
                     max-width: 615px;
 
                     version-picker := Selector {
@@ -247,7 +317,6 @@ export component HomePage inherits Rectangle {
                         height: 60px;
                         size: 20px;
                         label: Shell.crash-message != "" ? Locale.t("Play again") : Game.playing ? Locale.t("Playing") : root.updating ? Locale.t("Update and play") : root.installed ? Locale.t("Play Longshot") : Locale.t("Build Longshot");
-                        trailing-icon: root.installed && !Game.playing && (!root.updating || Shell.crash-message != "") ? @image-url("icons/play.svg") : @image-url("");
                         enabled: !Game.busy && !Game.playing;
                         clicked => { if Shell.crash-message != "" { Game.play(); } else if root.updating { Game.update-version(true); } else if root.installed { Game.play(); } else { Game.begin-build(); } }
                     }
@@ -306,8 +375,8 @@ export component HomePage inherits Rectangle {
             x: left.inset;
             y: left.height - self.height - (root.short-window ? 14px : 40px);
             width: available.width;
-            height: 65px;
-            spacing: 24px;
+            height: max(65px, self.min-height);
+            spacing: root.compact ? 12px : 24px;
 
             FactLink {
                 destination: Page.mods;
@@ -315,15 +384,19 @@ export component HomePage inherits Rectangle {
                 value: Shell.profile-mods + " " + (Shell.profile-mods == 1 ? Locale.t("mod") : Locale.t("mods"));
             }
 
+            FactLink {
+                destination: Page.saves;
+                label: Locale.t("SAVES");
+                value: Players.slots.length + " " + (Players.slots.length == 1 ? Locale.t("save") : Locale.t("saves"));
+            }
+
             Fact {
                 label: Locale.t("LAST PLAYED");
                 value: Shell.last-played;
             }
 
-            FactLink {
-                destination: Page.saves;
-                label: Locale.t("SAVES");
-                value: Players.slots.length + " " + (Players.slots.length == 1 ? Locale.t("save") : Locale.t("saves"));
+            UpdateFact {
+                width: max((facts.width - 3 * facts.spacing) / 4, min(225px, facts.width * 0.45));
             }
         }
     }
@@ -335,31 +408,31 @@ export component HomePage inherits Rectangle {
         width: Ink.detail-width(root.width);
         colour: Players.colour;
 
-        HorizontalLayout {
-            spacing: 6px;
-            cross-axis-alignment: center;
+        VerticalLayout {
+            spacing: 10px;
 
-            VerticalLayout {
-                spacing: 4px;
-
-                Text {
-                    text: Locale.t("News");
-                    font-family: "Inter";
-                    font-weight: 900;
-                    font-size: 28px;
-                    color: Ink.text;
-                }
-
-                Kicker {
-                    text: Locale.t("FROM TEAM MAGICBEAN");
-                }
+            Kicker {
+                text: Locale.t("FROM TEAM MAGICBEAN");
+                wrap: word-wrap;
             }
 
-            Action {
-                quiet: true;
-                size: 14px;
-                label: Locale.t("All posts") + "  ↗";
-                clicked => { Shell.open-posts(); }
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                PanelTitle {
+                    text: Locale.t("News");
+                    font-size: 28px;
+                    horizontal-stretch: 1;
+                }
+
+                Action {
+                    width: self.min-width;
+                    quiet: true;
+                    size: 14px;
+                    label: Locale.t("All posts") + "  ↗";
+                    clicked => { Shell.open-posts(); }
+                }
             }
         }
 
@@ -370,6 +443,7 @@ export component HomePage inherits Rectangle {
 
         news-feed := ScrollView {
             VerticalLayout {
+                padding-top: 8px;
                 alignment: start;
                 spacing: 20px;
                 VerticalLayout {

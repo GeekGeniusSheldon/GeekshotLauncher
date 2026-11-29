@@ -3,6 +3,7 @@ export enum GameStep { files, welcome, settings, building, ready, problem }
 
 export struct BuildStageRow { marker: string, title: string, detail: string }
 export struct VersionRow {
+    id: string,
     tag: string,
     copy-suffix: string,
     dlss: bool,
@@ -12,8 +13,7 @@ export struct VersionRow {
     track: string,
     status: string,
     size: string,
-    update: string,
-    share: float
+    update: string
 }
 export struct ReleaseNote { tag: string, body: string }
 export struct NoteBlock {
@@ -50,7 +50,6 @@ export global Game {
     in-out property <bool> low-build-space;
     in-out property <bool> space-measured;
     in-out property <string> work-folder;
-    in-out property <string> library-size;
     in-out property <[float]> stage-fractions;
     in property <[LogEntry]> log-rows;
     in property <bool> log-tail;
@@ -78,6 +77,8 @@ export global Game {
     in-out property <string> update-tag;
     in property <string> update-target;
     in-out property <bool> checking;
+    in property <string> last-version-check;
+    pure callback version-check-age(string, int) -> int;
     in property <[ReleaseNote]> releases;
     pure callback filter-notes([ReleaseNote], string) -> [ReleaseNote];
     pure callback note-index([ReleaseNote], string) -> int;
@@ -87,10 +88,14 @@ export global Game {
     in-out property <[string]> found;
     callback check-updates();
     callback update-version(play-after: bool);
+    callback update-version-at(index: int, play-after: bool);
     in-out property <bool> play-after-build;
     in property <bool> steam-shortcut-present;
     callback remove();
+    callback remove-folder(string);
     in-out property <bool> confirming-removal;
+    in property <string> removal-tag;
+    in property <string> removal-folder;
     callback confirm-remove();
     callback steam-shortcut(bool);
     callback find-files();
@@ -160,11 +165,15 @@ export global Game {
     callback cancel();
     callback confirm-stop();
     callback begin-build();
-    callback rebuild();
     callback play();
     callback play-completed-build();
     callback open-folder();
+    callback open-versions-folder();
     callback select-version(int);
+    callback inspect-version(int);
+    callback play-version(int);
+    in property <string> inspected-version;
+    in property <int> inspected-index: -1;
     callback ask-license(string);
     callback open-license();
     callback accept-license();

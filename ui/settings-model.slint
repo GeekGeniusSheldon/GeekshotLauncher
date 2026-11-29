@@ -2,7 +2,7 @@ import { Game } from "game-model.slint";
 import { Page } from "widgets.slint";
 
 export struct SettingToggle { key: string, label: string, checked: bool, enabled: bool }
-export struct DiskPart { label: string, size: string, path: string, group: string, cache: string }
+export struct DiskPart { label: string, size: string, path: string, group: string, cache: string, removable-version: bool }
 export struct DiskGroup { name: string, size: string, fraction: float, offset: float, tone: color, parts: [DiskPart] }
 // (Windows) one of the player's two DLSS 5 files: its title, what it is, what is in place (a key and its {0}), and whether it
 // is the launcher's copy (only that one has a Remove)
@@ -33,12 +33,14 @@ export global Preferences {
     callback select-source(string) -> bool;
     callback extract-romfs();
     callback cancel-romfs();
+    callback open-romfs-destination();
     in-out property <bool> romfs-open;
     in property <bool> romfs-running;
     in-out property <bool> romfs-cancelling;
     in property <float> romfs-progress;
     in property <string> romfs-destination;
     in property <string> romfs-error;
+    in property <string> romfs-open-error;
     in property <string> data-folder;
     in property <bool> custom-data-folder;
     in-out property <bool> moving-data-folder;
@@ -59,6 +61,9 @@ export global Preferences {
     callback choose-drive(int);
     in property <bool> keep-build-files;
     in property <string> status;
+    in property <string> steam-status;
+    in property <string> menu-status;
+    in property <string> diagnostics-status;
     in property <string> version;
     callback language(int);
     callback toggle(string, bool);

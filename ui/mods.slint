@@ -16,6 +16,7 @@ import {
 } from "widgets.slint";
 import { Players } from "player-model.slint";
 import { Game } from "game-model.slint";
+import { HeaderStatus, ListCard } from "game-controls.slint";
 
 export struct ModRow {
     name: string,
@@ -34,7 +35,9 @@ export global Mods {
     in property <int> index: -1;
     in property <[string]> categories;
     in property <int> category-index;
-    in property <int> enabled-count;
+    in property <string> active-profile;
+    in property <string> playing-profile;
+    in property <[string]> changed-switches;
     callback filter-category(int);
     in property <bool> basic;
     in property <bool> needs-import;
@@ -100,22 +103,7 @@ export component ModsPage inherits Rectangle {
     HorizontalLayout {
         Rectangle {
             width: root.width - Ink.detail-width(root.width);
-            banner := Rectangle {
-                y: 0px;
-                width: parent.width;
-                height: 32px;
-                background: #3b2e1b;
-                Kicker {
-                    x: Ink.page-inset(root.width);
-                    height: parent.height;
-                    text: Locale.t("Experimental");
-                    color: Ink.gold;
-                    vertical-alignment: center;
-                }
-            }
             if Mods.showing-details: VerticalLayout {
-                y: banner.height;
-                height: parent.height - self.y;
                 padding: 28px;
                 spacing: 15px;
 
@@ -161,61 +149,57 @@ export component ModsPage inherits Rectangle {
                 }
             }
             if !Mods.showing-details: VerticalLayout {
-                y: banner.height;
-                height: parent.height - self.y;
                 padding-left: Ink.page-inset(root.width);
                 padding-right: Ink.page-inset(root.width);
                 padding-top: Ink.page-top(root.width);
                 padding-bottom: 16px;
                 spacing: 12px;
 
-                VerticalLayout {
-                    spacing: 2px;
-
-                    HorizontalLayout {
-                        spacing: root.width < 1050px ? 4px : 8px;
-                        cross-axis-alignment: center;
-                        if Mods.section != "installed": ModButton {
-                            label: "‹";
-                            accessible-label: Locale.t("Back") + " · " + Locale.t("Mods");
-                            command: "installed";
-                            quiet: true;
-                            width: 40px;
-                            size: 30px;
-                        }
-                        PageTitle {
-                            page-width: root.width;
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            text: Mods.section == "installed" ? Locale.t("Mods") : Locale.t("Add mods");
-                        }
-
-                        if Mods.section == "installed": ModButton {
-                            label: Locale.t("Open mods folder");
-                            command: "folder";
-                        }
-                        if Mods.section == "installed": ModButton {
-                            label: "+  " + Locale.t("Add mods");
-                            command: "discover";
-                        }
-                        if !Mods.basic && Mods.section != "installed": HorizontalLayout {
-                            spacing: root.width < 1050px ? 3px : 6px;
-                            for tab in [
-                                { title:Locale.t("Discover"), command:"discover" },
-                                { title:Locale.t("Manual"), command:"manual" },
-                                { title:Locale.t("Repositories"), command:"sources" }
-                            ]: ModButton {
-                                label: tab.title;
-                                command: tab.command;
-                                size: root.width < 1050px ? 12px : 14px;
-                                selected: Mods.section == tab.command || (Mods.section == "emulators" && tab.command == "manual");
-                            }
-                        }
+                HorizontalLayout {
+                    padding-bottom: 6px;
+                    spacing: root.width < 1050px ? 4px : 8px;
+                    cross-axis-alignment: center;
+                    if Mods.section != "installed": ModButton {
+                        icon: @image-url("icons/back.svg");
+                        accessible-label: Locale.t("Back") + " · " + Locale.t("Mods");
+                        command: "installed";
+                        quiet: true;
+                        width: 40px;
+                        size: 30px;
+                    }
+                    PageTitle {
+                        page-width: root.width;
+                        horizontal-stretch: 1;
+                        min-width: Mods.section == "installed" ? self.preferred-width : 0px;
+                        text: Mods.section == "installed" ? Locale.t("Mods") : Locale.t("Add mods");
                     }
 
-                    CopyText {
-                        text: Players.profile-name + "’s mods" + (Game.current-tag == "" ? "" : " for " + Game.current-tag);
-                        color: Ink.muted;
+                    if Mods.section == "installed" && Game.playing && Mods.playing-profile == Mods.active-profile && Mods.changed-switches.length > 0: HeaderStatus {
+                        text: Locale.t("Mod changes apply on restart.");
+                    }
+
+                    if Mods.section == "installed": ModButton {
+                        icon: @image-url("icons/plus.svg");
+                        label: Locale.t("Add mods");
+                        command: "discover";
+                    }
+                    if Mods.section == "installed": ModButton {
+                        icon: @image-url("icons/folder.svg");
+                        label: Locale.t("Open mods folder");
+                        command: "folder";
+                    }
+                    if !Mods.basic && Mods.section != "installed": HorizontalLayout {
+                        spacing: root.width < 1050px ? 3px : 6px;
+                        for tab in [
+                            { title:Locale.t("Discover"), command:"discover" },
+                            { title:Locale.t("Manual"), command:"manual" },
+                            { title:Locale.t("Repositories"), command:"sources" }
+                        ]: ModButton {
+                            label: tab.title;
+                            command: tab.command;
+                            size: root.width < 1050px ? 12px : 14px;
+                            selected: Mods.section == tab.command || (Mods.section == "emulators" && tab.command == "manual");
+                        }
                     }
                 }
 
@@ -293,24 +277,11 @@ export component ModsPage inherits Rectangle {
                         }
                     }
                 }
-                if Mods.section != "manual": Kicker {
-                    text: Mods.section == "installed" ? "YOUR MODS   ·   " + Mods.rows.length + "   ·   " + Mods.enabled-count + " on" : Mods.section == "discover" ? "SEARCH RESULTS" : Mods.section == "emulators" ? "EMULATOR MODS" : "YOUR REPOSITORIES";
-                }
-                if Mods.section == "installed" && Mods.rows.length > 0: CopyText {
-                    text: Locale.t("Mod changes apply on restart.");
-                    font-size: 13px;
-                    color: Ink.muted;
-                }
-                if !Mods.basic && Mods.section == "installed" && Mods.rows.length > 1: CopyText {
-                    text: Locale.t("Lower in the list wins when two mods change the same thing.");
-                    font-size: 13px;
-                    color: Ink.muted;
-                }
                 if Mods.section != "manual": PageList {
                     vertical-stretch: 1;
 
                     VerticalLayout {
-                        spacing: 6px;
+                        spacing: 10px;
                         alignment: start;
                         if Mods.rows.length == 0 && !Mods.busy: Rectangle {
                             background: Ink.well;
@@ -327,11 +298,6 @@ export component ModsPage inherits Rectangle {
                                     font-size: 20px;
                                 }
 
-                                if Mods.section == "installed" && Mods.status == "": CopyText {
-                                    text: Locale.t("Mods change how the game looks, plays and sounds. Each has its own switch.");
-                                    font-size: 15px;
-                                    color: Ink.muted;
-                                }
                                 if Mods.section == "installed": HorizontalLayout {
                                     alignment: start;
                                     spacing: 8px;
@@ -349,17 +315,11 @@ export component ModsPage inherits Rectangle {
                                 }
                             }
                         }
-                        for row[i] in Mods.rows: Rectangle {
+                        for row[i] in Mods.rows: ListCard {
                             height: 72px;
-                            background: i == Mods.index ? Ink.selected : transparent;
-                            border-width: 1px;
-                            border-color: i == Mods.index || (Ink.focus-visible && row-key.has-focus) ? Ink.gold : transparent;
-                            if i != Mods.index: Rectangle {
-                                y: parent.height - 1px;
-                                height: 1px;
-                                background: Ink.line;
-                            }
-                            border-radius: 7px;
+                            inspected: i == Mods.index;
+                            hovered: row-key.hovered;
+                            keyboard-focused: Ink.focus-visible && row-key.has-focus;
 
                             HorizontalLayout {
                                 padding-left: 12px;
@@ -522,11 +482,6 @@ export component ModsPage inherits Rectangle {
 
                 if Mods.selected-needs != "": CopyText {
                     text: Locale.t("Needs") + "     " + Mods.selected-needs;
-                    color: Ink.sand;
-                    font-size: 14px;
-                }
-                if Mods.rows[Mods.index].active: CopyText {
-                    text: Locale.t("On in") + "     " + Players.profile-name;
                     color: Ink.sand;
                     font-size: 14px;
                 }

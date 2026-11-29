@@ -33,12 +33,13 @@ export component RemoveVersionDialog inherits ModalLayer {
             spacing: 15px;
 
             PanelTitle {
-                text: Game.busy ? Locale.fill(Locale.t("Removing {0}…"), Game.current-tag, "") : Locale.t("Remove") + " " + Game.current-tag + "?";
+                text: Game.busy ? Locale.fill(Locale.t("Removing {0}…"), Game.removal-tag, "") : Locale.t("Remove") + " " + Game.removal-tag + "?";
             }
 
             Note {
                 text: Locale.t("This removes the selected version and its built games. Your profile keeps its saves.");
             }
+            Note { text: Game.removal-folder; wrap: char-wrap; }
 
             if Game.busy: ProgressBar { fraction: -1; }
             if !Game.busy && Game.status != "": Note {

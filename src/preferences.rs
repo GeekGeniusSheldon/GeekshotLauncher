@@ -282,10 +282,12 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
     });
     let (weak, path) = (ui.as_weak(), root.to_owned());
     p.on_menu(move |remove| {
-        if let Some(ui) = weak.upgrade()
-            && let Err(e) = crate::desktop::change(remove).and_then(|_| refresh(&ui, &path))
-        {
-            ui.global::<Preferences>().set_status(e.to_string().into());
+        if let Some(ui) = weak.upgrade() {
+            let status = crate::desktop::change(remove)
+                .and_then(|_| refresh(&ui, &path))
+                .err()
+                .map_or_else(String::new, |error| format!("{error:#}"));
+            ui.global::<Preferences>().set_menu_status(status.into());
         }
     });
     #[cfg(windows)]
@@ -312,10 +314,11 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
             };
             let refreshed = refresh(&ui, &path);
             let p = ui.global::<Preferences>();
-            p.set_status(status.into());
-            if let Err(error) = refreshed {
-                p.set_status(format!("{error:#}").into());
-            }
+            p.set_steam_status(
+                refreshed
+                    .map_or_else(|error| format!("{error:#}"), |()| status)
+                    .into(),
+            );
         }
     });
     let weak = ui.as_weak();
@@ -331,7 +334,8 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
             Ok(()) => "Diagnostic report saved.".to_owned(),
             Err(e) => e.to_string(),
         };
-        ui.global::<Preferences>().set_status(message.into());
+        ui.global::<Preferences>()
+            .set_diagnostics_status(message.into());
     });
     let weak = ui.as_weak();
     p.on_open(move |key| {

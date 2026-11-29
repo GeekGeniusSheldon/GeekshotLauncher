@@ -18,15 +18,16 @@ use std::{
 pub(super) enum Install {
     New,
     Channel(String),
-    Rebuild,
-    Update { play_after: bool },
+    Update {
+        play_after: bool,
+        target: Option<(versions::Version, SharedString)>,
+    },
 }
 
 #[derive(Clone, Default)]
 pub(super) enum BuildIntent {
     #[default]
     New,
-    Rebuild(versions::Version),
     Update(versions::Version),
 }
 
@@ -34,12 +35,12 @@ impl BuildIntent {
     pub fn instance(&self) -> Option<&versions::Version> {
         match self {
             Self::New => None,
-            Self::Rebuild(instance) | Self::Update(instance) => Some(instance),
+            Self::Update(instance) => Some(instance),
         }
     }
 
     pub fn relocate(&mut self, versions: &[versions::Version]) -> Result<()> {
-        if let Self::Rebuild(instance) | Self::Update(instance) = self {
+        if let Self::Update(instance) = self {
             *instance = versions
                 .iter()
                 .find(|v| v.id == instance.id && v.folder == instance.folder)
@@ -59,8 +60,6 @@ impl BuildIntent {
                 super::owned_folder(home, &instance.folder),
                 "This copy was added outside the launcher. Choose Add version to install a separate managed copy."
             );
-        }
-        if let Self::Update(instance) = self {
             check_upgrade_paths(home, &instance.folder)?;
         }
         Ok(())
@@ -71,14 +70,14 @@ impl BuildIntent {
         if let Some(instance) = self.instance() {
             // An update in place retags the folder once its new tools are there.
             ensure!(
-                listed.iter().any(|v| v.folder == instance.folder
-                    && v.id == instance.id
-                    && (self.updating() || v.tag == instance.tag)),
+                listed
+                    .iter()
+                    .any(|v| v.folder == instance.folder && v.id == instance.id),
                 "The selected version changed. Open the build again."
             );
         }
         match self {
-            Self::Rebuild(instance) | Self::Update(instance) => {
+            Self::Update(instance) => {
                 ensure!(folder == instance.folder, "The build destination changed.")
             }
             Self::New => ensure!(
@@ -115,21 +114,18 @@ pub(super) fn open(
             SharedString::default()
         }
         Install::New => SharedString::default(),
-        Install::Rebuild => {
-            let selected = versions::selected(home_dir, None)?;
-            track = super::channel(&selected.tag);
-            let tag = selected.tag.clone();
-            intent = BuildIntent::Rebuild(selected);
-            tag.into()
-        }
-        Install::Update { play_after } => {
-            let target = g.get_update_tag();
+        Install::Update { play_after, target } => {
+            let (selected, target) = if let Some((version, tag)) = target {
+                (version.clone(), tag.clone())
+            } else {
+                let selected = versions::selected(home_dir, None)?;
+                ensure!(
+                    selected.tag == g.get_current_tag().as_str(),
+                    "The selected version changed. Choose it again."
+                );
+                (selected, g.get_update_tag())
+            };
             ensure!(!target.is_empty(), "Check for updates first.");
-            let selected = versions::selected(home_dir, None)?;
-            ensure!(
-                selected.tag == g.get_current_tag().as_str(),
-                "The selected version changed. Choose it again."
-            );
             if *play_after {
                 ensure!(
                     !g.get_playing(),
@@ -156,6 +152,13 @@ pub(super) fn open(
     };
 
     intent.check_ownership(home_dir)?;
+    if let Install::Update {
+        play_after: true,
+        target: Some((version, _)),
+    } = &install
+    {
+        versions::remember(home_dir, version, false)?;
+    }
     g.set_install_tag(tag);
     g.set_update_target(pinned_update);
     location(ui, &ctx, &intent);
@@ -208,7 +211,13 @@ pub(super) fn open(
     g.set_mod_review_needed(false);
     g.set_source_approved(false);
     g.set_warning("".into());
-    g.set_play_after_build(matches!(install, Install::Update { play_after: true }));
+    g.set_play_after_build(matches!(
+        install,
+        Install::Update {
+            play_after: true,
+            ..
+        }
+    ));
     g.set_pending_tag("".into());
     g.set_status("".into());
     g.set_step(crate::GameStep::Files);
@@ -258,7 +267,7 @@ pub(super) fn location(ui: &MainWindow, ctx: &Context, intent: &BuildIntent) {
     let g = ui.global::<Game>();
     g.set_work_folder(ctx.cache.to_string_lossy().as_ref().into());
     let target = match intent {
-        BuildIntent::Rebuild(instance) | BuildIntent::Update(instance) => instance.folder.clone(),
+        BuildIntent::Update(instance) => instance.folder.clone(),
         BuildIntent::New => super::install_root(&ctx.home, &ctx.settings),
     };
     let storage = super::requirements::BuildSpace::inspect(&ctx.cache, &target);
@@ -342,13 +351,7 @@ pub(super) fn check(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
             update_target.is_empty() || update_target == target.tag(),
             "This update changed. Check for updates again."
         );
-        let exe = if let BuildIntent::Rebuild(instance) = &intent {
-            ensure!(
-                instance.tag == target.tag(),
-                "The selected version changed."
-            );
-            instance.folder.join(super::process::executable())
-        } else if let BuildIntent::Update(instance) = &intent {
+        let exe = if let BuildIntent::Update(instance) = &intent {
             // The new tools go into the version's own folder. Its game stays until the build.
             releases::update_tools(&ctx, &target, &instance.folder, cancel, progress)?
         } else {
@@ -551,7 +554,6 @@ fn execute_build(
     };
     let operation = match &p.intent {
         BuildIntent::New => "Install",
-        BuildIntent::Rebuild(_) => "Rebuild",
         BuildIntent::Update(_) => "Update",
     };
     record(
@@ -644,7 +646,9 @@ fn build_and_register(
         &selected.id
     };
     players::patch_profile(&p.ctx.profile, |o| {
-        o.insert("version".into(), json!(instance_id));
+        if !p.intent.updating() {
+            o.insert("version".into(), json!(instance_id));
+        }
         o.insert("game".into(), json!(p.game));
     })?;
     let mut patch = json!({"dlss": options.dlss, "fsr": options.fsr, "xess": options.xess, "language": options.language});
@@ -652,12 +656,10 @@ fn build_and_register(
         patch[key] = value;
     }
     home::patch_settings(&p.ctx.home, &patch)?;
-    if p.intent.updating() {
-        progress("Checking unused builder downloads…", None);
-        record("launcher", "[INFO] Checking unused builder downloads");
-        if let Err(e) = super::prune::after_update(&p.ctx.home) {
-            eprintln!("Version cleanup deferred: {e}");
-        }
+    progress("Checking unused builder downloads…", None);
+    record("launcher", "[INFO] Checking unused builder downloads");
+    if let Err(e) = super::prune::after_install(&p.ctx, p.intent.updating()) {
+        eprintln!("Version cleanup deferred: {e}");
     }
     let keep = home::settings(&p.ctx.home)?["keepBuildFiles"] != false;
     if !keep {
@@ -730,7 +732,7 @@ fn build_output(
 
 fn check_upgrade_paths(home: &Path, folder: &Path) -> Result<()> {
     use crate::storage::InstallationProtection;
-    match crate::storage::installation_protection(home, folder)? {
+    match crate::storage::installation_protection(home, folder, false)? {
         Some(InstallationProtection::StableRegistry(_)) => bail!(
             "The previous launcher's build list still references this installation. Choose Add version to install the update separately."
         ),

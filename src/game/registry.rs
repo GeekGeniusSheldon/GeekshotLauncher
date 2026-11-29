@@ -105,6 +105,11 @@ fn candidates(root: &Path) -> Result<Vec<PathBuf>> {
             }
         }
     }
+    // Ownership records can use a different spelling of the same folder as the
+    // library scan, especially verbatim and ordinary Windows paths. Keep the
+    // owned path first so operations still find its ownership record.
+    let mut seen = BTreeSet::new();
+    folders.retain(|folder| seen.insert(folder.canonicalize().unwrap_or_else(|_| folder.clone())));
     Ok(folders)
 }
 
@@ -533,6 +538,41 @@ mod tests {
         home::write_json(&root.join(LEGACY), &json!({"format":1,"builds":[]}))?;
         prepare(root, false)?;
         assert_eq!(record(&a).unwrap(), first);
+        Ok(())
+    }
+
+    #[test]
+    fn ownership_record_and_library_scan_list_one_folder_once() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("launcher");
+        let data = temp.path().join("data");
+        let settings = json!({"dataFolder": data});
+        let folder = super::super::library::new_build(&root, &settings, "v3.0.0")?;
+        crate::game::fake_version(&folder)?;
+        write_record(
+            &folder,
+            &json!({"format":1,"id":"original","version":"v3.0.0"}),
+        )?;
+
+        // On Windows the reservation uses a verbatim path while Settings and
+        // the directory scan use the plain spelling. Exercise an alias on Unix too.
+        let library_path = if cfg!(windows) {
+            crate::fsx::plain(&data).into_owned()
+        } else {
+            data.join("../data")
+        };
+        home::patch_settings(&root, &json!({"dataFolder": library_path}))?;
+        assert_ne!(
+            library_path
+                .join("versions")
+                .join(folder.file_name().unwrap()),
+            folder
+        );
+
+        let entries = described(&root)?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].folder, folder);
+        assert_eq!(entries[0].id(), "original");
         Ok(())
     }
 

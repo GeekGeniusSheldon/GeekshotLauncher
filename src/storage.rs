@@ -77,6 +77,7 @@ impl Row {
                 .into(),
             path: self.path.to_string_lossy().as_ref().into(),
             cache: self.cache.unwrap_or_default().into(),
+            removable_version: self.group == "Installed versions" && self.path.to_str().is_some(),
         }
     }
 }
@@ -86,7 +87,7 @@ pub fn groups(rows: &[Row]) -> (String, Vec<DiskGroup>) {
     let mut used = 0u64;
     let groups = [
         (crate::i18n::key("Game files"), 0xa9573c),
-        (crate::i18n::key("Installed games"), 0xd8a840),
+        (crate::i18n::key("Installed versions"), 0xd8a840),
         (crate::i18n::key("Shader caches"), 0xd8bc8c),
         (crate::i18n::key("Faster updates"), 0x7f9d53),
         (crate::i18n::key("Build tools"), 0x56643a),
@@ -327,7 +328,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             .to_string_lossy()
             .into_owned();
         let group = if listed {
-            "Installed games"
+            "Installed versions"
         } else if path.join("builds").is_dir() {
             "Faster updates"
         } else {
@@ -689,6 +690,7 @@ impl InstallationProtection {
 pub(crate) fn installation_protection(
     root: &Path,
     folder: &Path,
+    removing_discovered_version: bool,
 ) -> Result<Option<InstallationProtection>> {
     let folder = folder.canonicalize()?;
     let stable = crate::game::registry::stable_view(root)?;
@@ -703,20 +705,26 @@ pub(crate) fn installation_protection(
     }
     Ok(protected_overlap(
         &folder,
-        &protected_inputs_from_registry(root, &stable, false)?,
+        &protected_inputs_from_registry(
+            root,
+            &stable,
+            false,
+            removing_discovered_version.then_some(folder.as_path()),
+        )?,
     )
     .map(InstallationProtection::Other))
 }
 
 fn protected_inputs(root: &Path, include_stable_folders: bool) -> Result<Vec<PathBuf>> {
     let stable = crate::game::registry::stable_view(root)?;
-    protected_inputs_from_registry(root, &stable, include_stable_folders)
+    protected_inputs_from_registry(root, &stable, include_stable_folders, None)
 }
 
 fn protected_inputs_from_registry(
     root: &Path,
     stable: &Value,
     include_stable_folders: bool,
+    removing_discovered_version: Option<&Path>,
 ) -> Result<Vec<PathBuf>> {
     use crate::game::registry;
     let mut protected = Vec::new();
@@ -740,7 +748,12 @@ fn protected_inputs_from_registry(
         if let Some(path) = field_path(row, "folder")
             && !path.parent().and_then(Path::parent).is_some_and(|version| {
                 path.parent() == Some(version.join("builds").as_path())
-                    && crate::game::owned_folder(root, version)
+                    && (crate::game::owned_folder(root, version)
+                        || removing_discovered_version.is_some_and(|target| {
+                            version
+                                .canonicalize()
+                                .is_ok_and(|version| version == target)
+                        }))
             })
         {
             protected.push(path);
@@ -1022,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_games_excludes_prefetched_tools_and_previous_launcher_games() -> Result<()> {
+    fn only_current_installed_versions_have_a_remove_action() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("launcher");
         fs::create_dir_all(root.join("profiles"))?;
@@ -1039,6 +1052,10 @@ mod tests {
             fs::write(path.join(tool), b"builder")?;
         }
         fs::create_dir_all(active.join("builds/default"))?;
+        home::write_json(
+            &active.join(crate::game::registry::RECORD),
+            &json!({"format":1,"id":"active","version":"nightly-20-abcd","build":"default"}),
+        )?;
         fs::create_dir_all(&stable)?;
         fs::write(stable.join("longshot"), b"previous executable")?;
         home::write_json(
@@ -1053,9 +1070,16 @@ mod tests {
                 .find(|r| r.path == path)
                 .map(|r| r.group)
         };
-        assert_eq!(group(&active), Some("Installed games"));
+        assert_eq!(group(&active), Some("Installed versions"));
         assert_eq!(group(&prefetched), Some("Build tools"));
         assert_eq!(group(&stable), Some("Previous launcher"));
+        let removable: Vec<_> = snapshot
+            .rows
+            .iter()
+            .filter(|row| (*row).clone().view().removable_version)
+            .map(|row| row.path.as_path())
+            .collect();
+        assert_eq!(removable, vec![active.as_path()]);
         Ok(())
     }
 

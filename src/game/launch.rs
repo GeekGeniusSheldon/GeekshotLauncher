@@ -63,6 +63,9 @@ pub(super) fn play(
     }
     let cancel = Cancel::default();
     work.guard().launch_cancel = cancel.clone();
+    let mods = window.global::<crate::Mods>();
+    mods.set_playing_profile(session.profile.to_string_lossy().as_ref().into());
+    mods.set_changed_switches(Default::default());
     g.set_playing(true);
     let (stop, requests) = std::sync::mpsc::channel();
     g.on_stop_launch_preparation(move || {

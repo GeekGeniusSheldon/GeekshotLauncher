@@ -15,17 +15,6 @@ import { StorageSection } from "storage.slint";
 import { Preferences, SettingsGroup, Dlss5Row } from "settings-model.slint";
 export { Preferences, SettingsGroup, FolderStage, SettingToggle, DiskPart, DiskGroup, Dlss5Row, Dlss5Note } from "settings-model.slint";
 
-component LauncherTrack inherits HorizontalLayout {
-    spacing: 8px;
-    for item in ["stable", "nightly"]: Action {
-        horizontal-stretch: 1;
-        label: item == "stable" ? Locale.t("Stable") : Locale.t("Nightly");
-        selected: item == Preferences.launcher-track;
-        enabled: !Updates.applying;
-        clicked => { Preferences.choose-launcher-track(item); }
-    }
-}
-
 component Folder inherits HorizontalLayout {
     in property <string> label;
     in property <string> key;
@@ -151,7 +140,7 @@ export component SettingsPage inherits HorizontalLayout {
         {section: SettingsGroup.launcher, name: Locale.t("Launcher"), summary: Locale.t("Language and updates"), help: Locale.t("Language, updates, shortcuts and sharing.")},
         {section: SettingsGroup.storage, name: Locale.t("Storage"), summary: Locale.t("Disk usage and cleanup"), help: Locale.t("Review space used by Longshot on each drive.")},
         {section: SettingsGroup.nfc, name: Locale.t("NFC tags"), summary: Locale.t(Players.can-scan ? "Tag files and controller scans" : "The NFC folder"), help: Locale.t("Drop files or folders here to add your figures to the game's NFC tab.")},
-        {section: SettingsGroup.troubleshooting, name: Locale.t("Troubleshooting"), summary: Locale.t("Logs, reports and rebuilds"), help: Locale.t("Fixes to try when something goes wrong, from gentlest to strongest.")}
+        {section: SettingsGroup.troubleshooting, name: Locale.t("Troubleshooting"), summary: Locale.t("Logs") + " · " + Locale.t("Diagnostic report"), help: Locale.t("Fixes to try when something goes wrong, from gentlest to strongest.")}
     ];
     private property <int> active-index: Preferences.section == SettingsGroup.game ? 0 : Preferences.section == SettingsGroup.mods ? 1 : Preferences.section == SettingsGroup.launcher ? 2 : Preferences.section == SettingsGroup.storage ? 3 : Preferences.section == SettingsGroup.nfc ? 4 : 5;
 
@@ -204,7 +193,10 @@ export component SettingsPage inherits HorizontalLayout {
                 border-radius: 15px;
 
                 VerticalLayout {
+                    width: min(parent.width, 900px);
+                    x: (parent.width - self.width) / 2;
                     padding: 26px;
+                    padding-top: 36px;
                     spacing: 9px;
 
                     Text {
@@ -225,9 +217,13 @@ export component SettingsPage inherits HorizontalLayout {
                         text: Preferences.status;
                         color: Ink.gold;
                     }
-                    Rectangle {
-                        height: 1px;
-                        background: Ink.line;
+                    VerticalLayout {
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        Rectangle {
+                            height: 1px;
+                            background: Ink.line;
+                        }
                     }
 
                     PageList {
@@ -252,7 +248,7 @@ export component SettingsPage inherits HorizontalLayout {
                             if Preferences.section == SettingsGroup.game: VerticalLayout {
                                 init => { if Game.windows { Game.check-nvidia-cache(); Preferences.dlss5-check(); } if Preferences.linux { Preferences.check-controller-rules(); } }
                                 alignment: start;
-                                spacing: 20px;
+                                spacing: 26px;
 
                                 Kicker {
                                     text: Locale.t("FILES AND FOLDERS");
@@ -357,7 +353,7 @@ export component SettingsPage inherits HorizontalLayout {
                                 }
                             }
                             if Preferences.section == SettingsGroup.launcher: VerticalLayout {
-                                spacing: 20px;
+                                spacing: 26px;
 
                                 OptionRow {
                                     label: Locale.t("Launcher language");
@@ -382,22 +378,30 @@ export component SettingsPage inherits HorizontalLayout {
 
                                 if Preferences.linux: OptionRow {
                                     label: Locale.t("Applications menu");
+                                    status: Preferences.menu-status;
 
-                                    Action {
-                                        label: Locale.t(Preferences.menu-label);
-                                        enabled: Preferences.menu-available;
-                                        clicked => { Preferences.menu(false); }
-                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
 
-                                    if Preferences.in-menu: Action {
-                                        label: Locale.t("Remove");
-                                        clicked => { Preferences.menu(true); }
+                                        Action {
+                                            label: Locale.t(Preferences.menu-label);
+                                            enabled: Preferences.menu-available;
+                                            clicked => { Preferences.menu(false); }
+                                        }
+
+                                        if Preferences.in-menu: Action {
+                                            label: Locale.t("Remove");
+                                            clicked => { Preferences.menu(true); }
+                                        }
                                     }
                                 }
-                                CheckBox {
-                                    text: Locale.t("Add Longshot Launcher to Steam");
-                                    checked: Preferences.steam-tile;
-                                    toggled => { Preferences.steam-tile-toggled(self.checked); }
+                                OptionRow {
+                                    label: "Steam";
+                                    status: Preferences.steam-status;
+                                    Action {
+                                        label: Preferences.steam-tile ? Locale.t("Remove") : Locale.t("Add");
+                                        clicked => { Preferences.steam-tile-toggled(!Preferences.steam-tile); }
+                                    }
                                 }
                                 if !Preferences.linux: CheckBox {
                                     text: Locale.t("Desktop shortcut");
@@ -409,11 +413,22 @@ export component SettingsPage inherits HorizontalLayout {
                                     checked: Preferences.start-shortcut;
                                     toggled => { Preferences.shortcut(false,self.checked); }
                                 }
-                                Kicker {
-                                    text: Locale.t("LAUNCHER UPDATES");
+                                OptionRow {
+                                    label: Locale.t("Launcher updates");
+                                    Dropdown {
+                                        private property <int> applied: Preferences.launcher-track == "nightly" ? 1 : 0;
+                                        changed applied => { self.current-index = self.applied; }
+                                        accessible-label: Locale.t("Launcher updates");
+                                        model: [Locale.t("Stable"), Locale.t("Nightly")];
+                                        current-index: self.applied;
+                                        enabled: !Updates.applying;
+                                        selected(_) => {
+                                            let track = self.current-index == 1 ? "nightly" : "stable";
+                                            self.current-index = self.applied;
+                                            Preferences.choose-launcher-track(track);
+                                        }
+                                    }
                                 }
-
-                                LauncherTrack { }
 
                                 for item in Preferences.update-options: CheckBox {
                                     text: Locale.t(item.label);
@@ -465,10 +480,9 @@ export component SettingsPage inherits HorizontalLayout {
                                         label: Locale.t("Privacy ↗");
                                         clicked => { Preferences.open("privacy"); }
                                     }
-                                }
-                                OptionRow {
-                                    label: Locale.t("Launcher and font licences");
+
                                     Action {
+                                        accessible-label: Locale.t("Launcher and font licences");
                                         label: root.show-licenses ? Locale.t("Close") : Locale.t("View licences");
                                         clicked => { root.show-licenses = !root.show-licenses; }
                                     }
@@ -486,12 +500,12 @@ export component SettingsPage inherits HorizontalLayout {
                                 }
                             }
                             if Preferences.section == SettingsGroup.nfc: VerticalLayout {
-                                spacing: 8px;
+                                spacing: 12px;
                                 if Players.message != "": Hint { text: Players.message; color: Ink.sand; }
                                 NfcPanel { }
                             }
                             if Preferences.section == SettingsGroup.troubleshooting: VerticalLayout {
-                                spacing: 20px;
+                                spacing: 26px;
 
                                 OptionRow {
                                     label: Locale.t("Logs");
@@ -505,22 +519,12 @@ export component SettingsPage inherits HorizontalLayout {
 
                                 OptionRow {
                                     label: Locale.t("Diagnostic report");
+                                    status: Preferences.diagnostics-status;
                                     description: Locale.t("Save a local text report you can review before sharing.");
 
                                     Action {
                                         label: Locale.t("Save report");
                                         clicked => { Preferences.save-diagnostics(); }
-                                    }
-                                }
-
-                                OptionRow {
-                                    label: Locale.t("Rebuild the game");
-                                    description: Locale.t("Choose the build options and rebuild the selected version from your original game.");
-
-                                    Action {
-                                        label: Locale.t("Set up rebuild");
-                                        enabled: Game.selected >= 0;
-                                        clicked => { Game.rebuild(); }
                                     }
                                 }
                             }

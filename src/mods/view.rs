@@ -196,7 +196,13 @@ impl Screen {
                 .as_slice(),
         ));
         m.set_category_index(self.category as i32);
-        m.set_enabled_count(self.rows.iter().filter(|row| row["on"] == true).count() as i32);
+        m.set_active_profile(
+            self.identity
+                .as_ref()
+                .map_or_else(slint::SharedString::default, |(profile, _)| {
+                    profile.to_string_lossy().as_ref().into()
+                }),
+        );
         m.set_index(if self.rows.is_empty() {
             -1
         } else {

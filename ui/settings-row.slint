@@ -9,17 +9,22 @@ export component Hint inherits Text {
 
 export component PathHint inherits Hint {
     in property <string> path;
+    in property <bool> can-open: true;
+    callback open-path();
+    open-path => { Preferences.open(root.path); }
     text: Locale.display-path(root.path);
     color: hit.hovered || hit.has-focus ? Ink.gold : Ink.sand;
     wrap: char-wrap;
     forward-focus: hit;
     accessible-role: button;
     accessible-label: root.path;
-    accessible-action-default => { Preferences.open(root.path); }
+    accessible-enabled: root.can-open;
+    accessible-action-default => { if root.can-open { root.open-path(); } }
     hit := Pressable {
         width: parent.width;
         height: parent.height;
-        activate => { Preferences.open(root.path); }
+        enabled: root.can-open;
+        activate => { root.open-path(); }
     }
 
 }
@@ -28,6 +33,7 @@ export component OptionRow inherits HorizontalLayout {
     in property <string> path;
     in property <string> label;
     in property <string> description;
+    in property <string> status;
     spacing: 14px;
     cross-axis-alignment: center;
 
@@ -37,12 +43,24 @@ export component OptionRow inherits HorizontalLayout {
         preferred-width: 0px;
         spacing: 4px;
 
-        Text {
-            text: root.label;
-            color: Ink.text;
-            font-weight: 700;
-            font-size: 17px;
-            wrap: word-wrap;
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: root.label;
+                color: Ink.text;
+                font-weight: 700;
+                font-size: 17px;
+                wrap: word-wrap;
+            }
+
+            if root.status != "": Hint {
+                text: root.status;
+                color: Ink.gold;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
         }
 
         if root.description != "": Hint { text: root.description; }

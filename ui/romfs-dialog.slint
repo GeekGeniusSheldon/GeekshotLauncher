@@ -7,7 +7,11 @@ import { Note, PanelTitle } from "game-controls.slint";
 export component RomfsDialog inherits ModalLayer {
     init => { action.focus(); }
     dismissed => { if !Preferences.romfs-running { Preferences.romfs-open = false; } }
-    wrap-focus(_) => { if action.enabled { action.focus(); } else { root.focus(); } }
+    wrap-focus(backwards) => {
+        if !backwards && destination.can-open { destination.focus(); }
+        else if action.enabled { action.focus(); }
+        else { root.focus(); }
+    }
 
     ConfirmDialog {
         viewport-width: root.width;
@@ -23,15 +27,22 @@ export component RomfsDialog inherits ModalLayer {
                     ? (Preferences.romfs-cancelling ? Locale.t("Cancelling…") : Locale.t("Extracting game RomFS…"))
                     : (Preferences.romfs-error == "" ? Locale.t("RomFS extracted") : Locale.t("Could not extract RomFS"));
             }
-            PathHint {
+            destination := PathHint {
                 path: Preferences.romfs-destination;
-                wrap: char-wrap;
+                text: self.path;
+                can-open: !Preferences.romfs-running && Preferences.romfs-error == "";
+                open-path => { Preferences.open-romfs-destination(); }
             }
             if Preferences.romfs-running: ProgressBar {
                 fraction: Preferences.romfs-progress;
             }
             if Preferences.romfs-error != "": Note {
                 text: Preferences.romfs-error;
+                color: Ink.russet;
+                wrap: char-wrap;
+            }
+            if Preferences.romfs-open-error != "": Note {
+                text: Preferences.romfs-open-error;
                 color: Ink.russet;
                 wrap: char-wrap;
             }

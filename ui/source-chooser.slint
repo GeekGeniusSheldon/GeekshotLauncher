@@ -3,18 +3,16 @@ import { Hint, PathHint } from "settings-row.slint";
 import { ListView } from "std-widgets.slint";
 import { Ink, Locale, Action } from "widgets.slint";
 import { Game } from "game-model.slint";
-import { Kicker, Note } from "game-controls.slint";
+import { Kicker, ListCard, Note } from "game-controls.slint";
 
-component SourceOption inherits Rectangle {
+component SourceOption inherits ListCard {
     in property <string> path;
     in property <bool> selected;
     in property <bool> enabled: true;
     callback choose;
-    height: 48px;
-    background: root.selected || key.hovered ? Ink.selected : transparent;
-    border-width: (Ink.focus-visible && key.has-focus) ? 2px : 1px;
-    border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : root.selected ? Ink.sage : Ink.line;
-    border-radius: 6px;
+    inspected: root.selected;
+    hovered: key.hovered;
+    keyboard-focused: Ink.focus-visible && key.has-focus;
     forward-focus: key;
     accessible-role: button;
     accessible-label: Locale.t("Use this copy") + " · " + Locale.display-path(root.path);
@@ -71,11 +69,14 @@ export component SourceChooser inherits Rectangle {
     border-width: 1px;
     border-color: Ink.line;
     height: body.preferred-height;
+    private property <length> row-height: 54px;
+    private property <length> row-gap: 8px;
+    private property <int> visible-rows: min(3, Game.found.length);
 
     body := VerticalLayout {
         padding: 12px;
         padding-left: 18px;
-        spacing: 8px;
+        spacing: 14px;
 
         HorizontalLayout {
             spacing: 8px;
@@ -88,7 +89,8 @@ export component SourceChooser inherits Rectangle {
 
             Action {
                 label: Game.searching ? Locale.t("Searching") : Locale.t("Search again");
-                quiet: true;
+                icon: @image-url("icons/refresh.svg");
+                preferred-height: 32px;
                 size: 13px;
                 enabled: root.enabled && !Game.searching;
                 clicked => { Game.find-files(); }
@@ -100,12 +102,18 @@ export component SourceChooser inherits Rectangle {
             font-size: 14px;
         }
         if Game.found.length > 0: ListView {
-            height: min(3,Game.found.length) * 48px;
-            for path in Game.found: SourceOption {
-                path: path;
-                selected: path == root.current;
-                enabled: root.enabled;
-                choose => { root.choose(path); }
+            height: root.visible-rows * root.row-height + (root.visible-rows - 1) * root.row-gap;
+            for path[i] in Game.found: Rectangle {
+                height: root.row-height + (i + 1 < Game.found.length ? root.row-gap : 0px);
+
+                SourceOption {
+                    y: 0px;
+                    height: root.row-height;
+                    path: path;
+                    selected: path == root.current;
+                    enabled: root.enabled;
+                    choose => { root.choose(path); }
+                }
             }
         }
         HorizontalLayout {

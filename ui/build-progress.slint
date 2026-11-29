@@ -141,10 +141,14 @@ export component BuildProgress inherits Rectangle {
                         clicked => { Game.step = GameStep.settings; Game.status = ""; }
                     }
                 }
-                if !root.problem: ReleaseBody {
+                if !root.problem: VerticalLayout {
+                    padding-top: root.done ? 0px : 12px;
                     vertical-stretch: 1;
-                    end-padding: 16px;
-                    body: root.notes;
+
+                    ReleaseBody {
+                        end-padding: 16px;
+                        body: root.notes;
+                    }
                 }
                 if root.problem: Rectangle {
                     vertical-stretch: 1;

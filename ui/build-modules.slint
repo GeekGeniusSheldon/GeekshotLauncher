@@ -10,9 +10,11 @@ component ModuleCard inherits Rectangle {
     in property <string> key;
     in property <bool> active;
     in property <bool> enabled: true;
+    in property <length> column-width;
     height: 58px;
-    min-width: 130px;
-    preferred-width: 130px;
+    min-width: root.column-width > 0px ? root.column-width : 130px;
+    preferred-width: self.min-width;
+    max-width: root.column-width > 0px ? root.column-width : 1000000px;
     horizontal-stretch: 1;
     opacity: enabled ? 1 : 0.55;
     background: (enabled && pointer.has-hover) || active ? Ink.selected : Ink.well;
@@ -64,22 +66,27 @@ export component ModuleCards inherits FlexboxLayout {
     in property <bool> fsr: Game.fsr;
     in property <bool> xess: Game.xess;
     in property <bool> enabled: true;
+    in property <length> two-column-width;
+    private property <length> column-width: max(0px, (root.two-column-width - root.spacing) / 2);
     alignment: stretch;
     spacing: 6px;
 
     ModuleCard {
+        column-width: root.column-width;
         name: "NVIDIA DLSS";
         key: "dlss";
         active: root.dlss;
         enabled: root.enabled;
     }
     ModuleCard {
+        column-width: root.column-width;
         name: "AMD FSR 4";
         key: "fsr4";
         active: root.fsr;
         enabled: root.enabled;
     }
     if Game.windows: ModuleCard {
+        column-width: root.column-width;
         name: "Intel XeSS";
         key: "xess";
         active: root.xess;

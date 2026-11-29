@@ -96,10 +96,12 @@ export component StorageSection inherits Rectangle {
     clip: true;
     init => { Preferences.measure(); }
 
-    ScrollView {
+    storage-content := ScrollView {
+        width: min(parent.width, 900px);
+        x: (parent.width - self.width) / 2;
         horizontal-inset: root.inset;
         VerticalLayout {
-            padding-top: root.inset;
+            padding-top: root.inset + 10px;
             padding-bottom: root.inset;
             spacing: 12px;
             alignment: start;
@@ -128,6 +130,7 @@ export component StorageSection inherits Rectangle {
                     cross-axis-alignment: center;
                     spacing: 8px;
                     location := GameAction {
+                        icon: @image-url("icons/folder.svg");
                         text: Locale.t("Change location");
                         quiet: true;
                         enabled: !Preferences.cleaning;
@@ -135,11 +138,13 @@ export component StorageSection inherits Rectangle {
                     }
 
                     clean := GameAction {
+                        icon: @image-url("icons/trash.svg");
                         text: Locale.t("Clean up");
                         enabled: StorageReview.can-clean;
                         clicked => { Preferences.reclaim-build-files(false, "", ""); }
                     }
                     remove-all := GameAction {
+                        icon: @image-url("icons/trash.svg");
                         text: Locale.t("Remove everything");
                         danger: true;
                         enabled: !Preferences.cleaning;
@@ -161,13 +166,16 @@ export component StorageSection inherits Rectangle {
                     selected => { Preferences.choose-drive(self.current-index); }
                 }
             }
-            Rule { }
+            VerticalLayout {
+                padding-top: 5px;
+                padding-bottom: 5px;
+                Rule { }
+            }
 
             tiles := FlexboxLayout {
-                property <length> available: root.width - 2 * root.inset;
+                property <length> available: storage-content.width - 2 * root.inset;
                 property <int> count: max(1, Preferences.disk-groups.length);
-                property <int> columns: self.available >= self.count * 126px + (self.count - 1) * self.spacing
-                    ? self.count : ceil(self.count / 2.0);
+                property <int> columns: ceil(self.count / 2.0);
                 property <length> tile-height: 76px;
                 property <int> rows: ceil(Preferences.disk-groups.length / self.columns);
                 height: self.rows * self.tile-height + max(0, self.rows - 1) * self.spacing;
@@ -194,13 +202,14 @@ export component StorageSection inherits Rectangle {
                 }
             }
 
-            if Preferences.status != "": Note {
-                text: Preferences.status;
+            if Preferences.status != "": VerticalLayout {
+                padding-top: 8px;
+                Note { text: Preferences.status; }
             }
             if !Preferences.measuring-storage && root.group != "": VerticalLayout {
                 alignment: start;
+                padding-top: 18px;
                 spacing: 9px;
-                Rule { }
                 HorizontalLayout {
                     spacing: 10px;
                     cross-axis-alignment: center;
@@ -234,7 +243,7 @@ export component StorageSection inherits Rectangle {
 
                 Note {
                     text: Locale.t(root.group == "Game files" ? "Your original game files, shared by versions made from the same copy." :
-                        root.group == "Installed games" ? "Programs and resources for your installed versions." :
+                        root.group == "Installed versions" ? "Programs and resources for your installed versions." :
                         root.group == "Shader caches" ? "Shaders and pipelines prepared for your graphics card." :
                         root.group == "Faster updates" ? "Work from your recent builds, kept so the next update only redoes what changed." :
                         root.group == "Previous launcher" ? "Generated files are listed by type and location. Choose Clean up on a row to review its files." :
@@ -247,13 +256,14 @@ export component StorageSection inherits Rectangle {
                 }
                 if root.selected.parts.length > 0: VerticalLayout {
                     for item in root.selected.parts: Rectangle {
-                        height: 52px;
+                        height: 60px;
 
                         Rule {
                             y: 0px;
                         }
 
                         HorizontalLayout {
+                            padding-top: 8px;
                             spacing: 14px;
                             cross-axis-alignment: center;
 
@@ -281,6 +291,12 @@ export component StorageSection inherits Rectangle {
                                 text: item.size;
                             }
 
+                            if item.removable-version: GameAction {
+                                text: Locale.t("Remove");
+                                danger: true;
+                                enabled: StorageReview.can-clean;
+                                clicked => { Game.remove-folder(item.path); }
+                            }
                             if item.label == "Shared mod files" && item.size != "0 B": GameAction {
                                 text: Locale.t("Remove unused");
                                 enabled: !Preferences.cleaning;

@@ -12,6 +12,31 @@ export component FooterAction inherits GameAction {
     horizontal-stretch: 1;
 }
 
+export component ListCard inherits Rectangle {
+    in property <bool> inspected;
+    in property <bool> hovered;
+    in property <bool> keyboard-focused;
+    in property <bool> header;
+    private property <bool> outlined: root.inspected || root.keyboard-focused;
+    background: root.header ? transparent : root.inspected || root.hovered ? Ink.selected : Ink.raised;
+    border-width: root.header ? 0px : root.outlined ? 2px : 1px;
+    border-color: root.outlined ? Ink.mustard : Ink.line;
+    border-radius: 12px;
+}
+
+export component ActiveStar inherits HorizontalLayout {
+    padding-right: 5px;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        fill: Ink.mustard;
+        commands: "M8 0.75 L10.2 5.6 L15.5 6.2 L11.5 9.8 L12.6 15 L8 12.35 L3.4 15 L4.5 9.8 L0.5 6.2 L5.8 5.6 Z";
+    }
+}
+
 export component PosterTitle inherits Text {
     font-family: "Inter";
     color: Ink.text;
@@ -40,6 +65,18 @@ export component Note inherits Text {
     color: Ink.muted;
     font-size: 15px;
     wrap: word-wrap;
+}
+
+export component HeaderStatus inherits HorizontalLayout {
+    in property <string> text;
+    min-width: 0px;
+    padding-right: 8px;
+    cross-axis-alignment: center;
+    Note {
+        text: root.text;
+        font-size: 14px;
+        min-width: 0px;
+    }
 }
 
 export component Kicker inherits Text {

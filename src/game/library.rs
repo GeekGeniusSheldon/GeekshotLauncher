@@ -431,6 +431,10 @@ pub(super) fn removable(home: &Path, folder: &Path) -> Result<()> {
     if folder.parent() == Some(home.join("versions").as_path()) {
         return Ok(());
     }
+    removable_contents(folder)
+}
+
+pub(super) fn removable_contents(folder: &Path) -> Result<()> {
     for item in fs::read_dir(folder)? {
         let name = item?.file_name();
         ensure!(

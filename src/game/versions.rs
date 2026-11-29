@@ -628,11 +628,27 @@ pub(super) fn delete(home_dir: &Path, version: &Version) -> Result<()> {
 }
 
 pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()> {
+    let folder = &version.folder;
+    let owned = super::owned_folder(home_dir, folder);
     ensure!(
-        super::owned_folder(home_dir, &version.folder) && managed_folder(&version.folder),
-        "Only managed version folders can be deleted."
+        managed_folder(folder),
+        "This version folder is missing or no longer contains a Longshot builder."
     );
-    if let Some(protection) = crate::storage::installation_protection(home_dir, &version.folder)? {
+    if version.is_listed() || !owned {
+        ensure!(
+            listed(home_dir)?.iter().any(|current| {
+                current.folder == *folder && current.id == version.id && current.tag == version.tag
+            }),
+            "The selected version is no longer in this library."
+        );
+    }
+    if !owned {
+        ensure!(
+            crate::fsx::direct(folder),
+            "This version folder or one of its parents is a link."
+        );
+    }
+    if let Some(protection) = crate::storage::installation_protection(home_dir, folder, !owned)? {
         let reason = match protection {
             crate::storage::InstallationProtection::StableRegistry(_) => {
                 "The previous launcher's build list still references this folder"
@@ -646,7 +662,11 @@ pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()>
             home::display(protection.path())
         );
     }
-    super::library::removable(home_dir, &version.folder)?;
+    if owned {
+        super::library::removable(home_dir, folder)?;
+    } else {
+        super::library::removable_contents(folder)?;
+    }
     let guards = safe_tree(&version.folder)?;
     let parent = version.folder.parent().unwrap();
     let quarantine = tempfile::Builder::new()
@@ -685,6 +705,53 @@ pub(super) fn stage_for_removal(
 #[cfg(test)]
 mod removal {
     use super::*;
+
+    #[test]
+    fn removes_a_discovered_copy_but_keeps_other_folders_and_protected_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("launcher");
+        let data = temp.path().join("data");
+        let folder = data.join("versions/copy");
+        let neighbor = data.join("versions/other");
+        for path in [&folder, &neighbor] {
+            crate::game::fake_version(path)?;
+        }
+        super::super::registry::write_record(
+            &folder,
+            &json!({"format":1,"id":"copy","version":"nightly-1"}),
+        )?;
+        home::patch_settings(&home, &json!({"dataFolder": data}))?;
+        assert!(!super::super::owned_folder(&home, &folder));
+        let version = selected(&home, Some(&folder))?;
+        let build = folder.join("builds/default");
+
+        let stable = home.join(super::super::registry::STABLE);
+        home::write_json(&stable, &json!({"format":1,"builds":[{"folder":build}]}))?;
+        assert!(
+            delete_when_idle(&home, &version)
+                .unwrap_err()
+                .to_string()
+                .contains("previous launcher")
+        );
+        fs::remove_file(stable)?;
+
+        let source = build.join("original.nup");
+        fs::write(&source, b"fixture")?;
+        assert!(
+            delete_when_idle(&home, &version)
+                .unwrap_err()
+                .to_string()
+                .contains("protected data")
+        );
+        fs::remove_file(source)?;
+
+        delete_when_idle(&home, &version)?;
+        assert!(!folder.exists());
+        assert!(neighbor.join(executable()).is_file());
+        assert!(listed(&home)?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn removal_identifies_and_preserves_a_registered_source() -> Result<()> {
         let temp = tempfile::tempdir()?;

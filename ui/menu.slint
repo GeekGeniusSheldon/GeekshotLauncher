@@ -54,7 +54,7 @@ export component Dropdown inherits Rectangle {
     callback selected(string);
     private property <int> highlight;
     private property <bool> keyboard-navigation;
-    private property <length> row-height: 40px;
+    private property <length> row-height: 44px;
     private property <length> frame-width: 2px;
     private property <length> inner-radius: 10px;
     private property <int> visible-rows: min(root.model.length, 6);
@@ -65,7 +65,7 @@ export component Dropdown inherits Rectangle {
     border-radius: 8px;
     background: pointer.has-hover ? Ink.selected : Ink.well;
     border-width: (Ink.focus-visible && key.has-focus) ? 2px : 1px;
-    border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : pointer.has-hover ? Ink.muted : Ink.line;
+    border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : pointer.has-hover ? Ink.muted : Ink.menu-outline;
     opacity: enabled ? 1 : 0.5;
     forward-focus: key;
     accessible-role: combobox;
@@ -105,7 +105,7 @@ export component Dropdown inherits Rectangle {
         Text {
             text: root.current-value;
             color: Ink.text;
-            font-size: 15px;
+            font-size: 16px;
             horizontal-stretch: 1;
             overflow: elide;
             accessible-role: none;
@@ -160,7 +160,7 @@ export component Dropdown inherits Rectangle {
             }
 
             Rectangle {
-                background: Ink.line;
+                background: Ink.menu-outline;
                 border-radius: root.inner-radius + root.frame-width;
                 clip: true;
 
@@ -208,7 +208,7 @@ export component Dropdown inherits Rectangle {
 
                                     Text {
                                         text: value;
-                                        font-size: 14px;
+                                        font-size: 15px;
                                         font-weight: row.chosen ? 650 : 400;
                                         color: row.chosen ? Ink.black : Ink.text;
                                         horizontal-stretch: 1;

@@ -15,6 +15,7 @@ import {
     Note,
     Label,
     Rule,
+    ListCard,
 } from "game-controls.slint";
 
 import { QuestStrip, QuestChart } from "save-marks.slint";
@@ -48,15 +49,13 @@ export component SavePicture inherits Rectangle {
     }
 }
 
-component SaveItem inherits Rectangle {
+component SaveItem inherits ListCard {
     in property <SlotRow> slot;
-    in property <bool> chosen;
+    in property <bool> active;
     callback picked();
     height: 108px;
-    background: root.chosen || key.hovered ? Ink.selected : Ink.raised;
-    border-width: 2px;
-    border-color: (Ink.focus-visible && key.has-focus) || root.chosen ? Ink.mustard : transparent;
-    border-radius: 14px;
+    hovered: key.hovered;
+    keyboard-focused: Ink.focus-visible && key.has-focus;
     accessible-role: button;
     accessible-label: slot.name;
     accessible-action-default => { root.picked(); }
@@ -90,18 +89,14 @@ component SaveItem inherits Rectangle {
                 overflow: elide;
             }
 
-            if slot.health != "" || slot.medals.length > 0 || slot.stones.length > 0: QuestStrip {
+            if root.active || slot.health != "" || slot.medals.length > 0 || slot.stones.length > 0: QuestStrip {
                 slot: root.slot;
+                show-star: root.active;
             }
             if slot.location != "" && slot.name != slot.location && slot.health == "" && slot.medals.length == 0 && slot.stones.length == 0: Note {
                 text: slot.location;
                 font-size: 13px;
             }
-        }
-
-        if slot.starts: Kicker {
-            text: Locale.t("START HERE");
-            font-size: 10px;
         }
     }
 
@@ -130,6 +125,7 @@ export component SavePage inherits HorizontalLayout {
         padding-top: Ink.page-top(root.width);
         padding-bottom: root.details ? 24px : 0px;
         if !root.details: HorizontalLayout {
+            padding-bottom: 6px;
             spacing: 8px;
             cross-axis-alignment: center;
 
@@ -146,18 +142,21 @@ export component SavePage inherits HorizontalLayout {
             }
 
             GameAction {
-                text: Locale.t("+ New save");
+                icon: @image-url("icons/plus.svg");
+                text: Locale.t("New save");
                 enabled: !Players.busy;
                 clicked => { Players.action("new-save",""); }
             }
 
             GameAction {
+                icon: @image-url("icons/upload.svg");
                 text: Locale.t("Import");
                 enabled: !Players.busy;
                 clicked => { Players.action("import-menu",""); }
             }
 
             if root.width >= 960px: GameAction {
+                icon: @image-url("icons/folder.svg");
                 text: Locale.t("Open save folder");
                 clicked => { Players.action("open-saves",""); }
             }
@@ -166,6 +165,7 @@ export component SavePage inherits HorizontalLayout {
             alignment: end;
 
             GameAction {
+                icon: @image-url("icons/folder.svg");
                 text: Locale.t("Open save folder");
                 quiet: true;
                 clicked => { Players.action("open-saves",""); }
@@ -182,7 +182,8 @@ export component SavePage inherits HorizontalLayout {
                 spacing: 10px;
                 for s[i] in Players.slots: SaveItem {
                     slot: s;
-                    chosen: i == root.index;
+                    active: i == Players.slot-index;
+                    inspected: i == root.index;
                     picked => { root.selected-id = s.id; }
                 }
                 if !root.has-save: Rectangle {
@@ -370,6 +371,12 @@ export component SavePage inherits HorizontalLayout {
                     primary: true;
                     enabled: !Players.busy;
                     clicked => { Players.action(root.has-save ? "continue" : "new-save",root.slot.id); }
+                }
+
+                if root.has-save: GameAction {
+                    text: Locale.t("Select");
+                    enabled: !Players.busy && root.index != Players.slot-index;
+                    clicked => { Players.action("start", root.slot.id); }
                 }
 
                 if root.has-save: GameAction {

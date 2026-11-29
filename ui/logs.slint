@@ -1,6 +1,6 @@
 import { Logbook, LogViewer } from "log-viewer.slint";
 export { Logbook }
-import { ScrollView } from "scroll-view.slint";
+import { PageList } from "scroll-view.slint";
 import { Page, Action, Ink, Locale, Kicker } from "widgets.slint";
 export component LogsPage inherits HorizontalLayout {
     width: 100%; height: 100%;
@@ -17,11 +17,17 @@ export component LogsPage inherits HorizontalLayout {
             font-size: 42px;
         }
 
-        Action {
-            primary: true;
-            label: Locale.t("Save all logs");
-            enabled: Logbook.sessions.length > 0;
-            clicked => { Logbook.save-all(); }
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            Action {
+                height: 52px;
+                primary: true;
+                icon: @image-url("icons/download.svg");
+                label: Locale.t("Save all logs");
+                enabled: Logbook.sessions.length > 0;
+                clicked => { Logbook.save-all(); }
+            }
         }
 
         Text {
@@ -35,7 +41,7 @@ export component LogsPage inherits HorizontalLayout {
             text: Locale.t("LOCAL SESSIONS");
         }
 
-        ScrollView {
+        PageList {
             VerticalLayout {
                 alignment: start;
                 spacing: 8px;
@@ -81,16 +87,19 @@ export component LogsPage inherits HorizontalLayout {
                         spacing: 8px;
 
                         Action {
+                            icon: @image-url("icons/copy.svg");
                             label: Locale.t("Copy log");
                             enabled: Logbook.selected >= 0;
                             clicked => { viewer.copy-log(); }
                         }
                         Action {
+                            icon: @image-url("icons/refresh.svg");
                             label: Locale.t("Refresh");
                             clicked => { Logbook.reload(); }
                         }
 
                         Action {
+                            icon: @image-url("icons/download.svg");
                             label: Locale.t("Save a copy");
                             enabled: Logbook.selected >= 0;
                             clicked => { Logbook.save(); }

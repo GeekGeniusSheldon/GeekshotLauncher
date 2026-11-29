@@ -1,5 +1,9 @@
-//! Reclaim builder downloads no version uses after an update, with profile and fetch protection.
-use super::versions;
+//! Reclaim redundant builder downloads and unused tools with profile and fetch protection.
+use super::{
+    process::{Context as BuildContext, executable},
+    releases::{RELEASE_RECORD, download_folder},
+    versions,
+};
 use crate::UiMutexExt as _;
 use crate::{home, players};
 use anyhow::{Context, Result, ensure};
@@ -47,13 +51,44 @@ pub(super) fn remember(folder: &Path) {
     FETCHED.guard().insert(folder.to_owned());
 }
 
-/// After an update, reclaim builder downloads that no version, profile or fetch uses.
-pub(super) fn after_update(home: &Path) -> Result<()> {
+pub(super) fn after_install(ctx: &BuildContext, updating: bool) -> Result<()> {
+    let home = &ctx.home;
     let Ok(_exclusive) = move_lease(home) else {
         return Ok(());
     };
     players::ensure_idle()?;
-    prune(home)
+    if updating {
+        prune(home)?;
+    }
+    if home::work(home, &home::settings(home)?).join("longshot-builder") == ctx.cache {
+        prune_installed_downloads(ctx)?;
+    }
+    Ok(())
+}
+
+fn prune_installed_downloads(ctx: &BuildContext) -> Result<()> {
+    let protected = crate::storage::protected_paths(&ctx.home)?;
+    for version in versions::listed(&ctx.home)? {
+        let Ok(installed) = home::read_json(&version.folder.join(RELEASE_RECORD)) else {
+            continue;
+        };
+        let download = download_folder(ctx, &version.tag)?;
+        if installed["version"] != version.tag
+            || super::owned_folder(&ctx.home, &download)
+            || installed["full"]["sha256"].as_str().is_none()
+            || !players::is_file(&version.folder.join(executable()))
+            || !players::is_dir(&download)
+            || !players::is_file(&download.join(RELEASE_RECORD))
+            || !home::read_json(&download.join(RELEASE_RECORD))
+                .is_ok_and(|record| record == installed)
+            || crate::storage::overlaps_private(&download, &protected)?
+            || !only_tools(&download)?
+        {
+            continue;
+        }
+        remove_tools(&ctx.home, &download)?;
+    }
+    Ok(())
 }
 
 /// Whole-directory pruning is only safe for a tools-only installation. Storage can

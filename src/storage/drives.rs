@@ -132,7 +132,7 @@ mod tests {
             drive: Some(root.into()),
             bytes: Some(n),
             label: "Longshot".into(),
-            group: "Installed games",
+            group: "Installed versions",
             cache: None,
         };
         let view = Snapshot {

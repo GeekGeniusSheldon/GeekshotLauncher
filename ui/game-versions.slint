@@ -8,6 +8,7 @@ import { Ink, Locale, PageTitle } from "widgets.slint";
 import { Game, GameStep, VersionRow } from "game-model.slint";
 import {
     GameAction,
+    FooterAction,
     PanelTitle,
     Note,
     Kicker,
@@ -76,16 +77,16 @@ export component TrackMenu inherits Rectangle {
             width: parent.width - 4px;
             height: self.preferred-height;
             for choice[i] in root.choices: VerticalLayout {
-                if i == 3: Rectangle {
-                    height: 24px;
+                if i == 0 || i == 3: Rectangle {
+                    height: 32px;
                     background: Ink.page;
 
                     Text {
-                        x: 12px;
+                        x: 16px;
                         vertical-alignment: center;
-                        text: Locale.t("Advanced (slower builds)");
+                        text: i == 0 ? Locale.t("Releases") : Locale.t("Advanced (slower builds)");
                         color: Ink.sand;
-                        font-size: 11px;
+                        font-size: 14px;
                         font-weight: 750;
                     }
                 }
@@ -96,18 +97,18 @@ export component TrackMenu inherits Rectangle {
                     accessible-label: choice.title + ", " + choice.detail;
                     accessible-enabled: option.available;
                     accessible-action-default => { root.choose(i); }
-                    height: 45px;
+                    height: 58px;
                     background: option.active ? Ink.mustard : transparent;
 
                     VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        spacing: 1px;
+                        padding-left: 16px;
+                        padding-right: 20px;
+                        spacing: 3px;
                         alignment: center;
 
                         Text {
                             text: choice.title;
-                            font-size: 14px;
+                            font-size: 16px;
                             font-weight: 750;
                             color: option.active ? Ink.black : option.available ? Ink.text : Ink.muted;
                         }
@@ -115,9 +116,15 @@ export component TrackMenu inherits Rectangle {
                         Text {
                             text: choice.detail;
                             overflow: elide;
-                            font-size: 12px;
-                            color: option.active ? Ink.black : Ink.muted;
+                            font-size: 13px;
+                            color: option.active ? Ink.black : option.available ? Ink.sand : Ink.muted;
                         }
+                    }
+
+                    if i < root.choices.length - 1 && i != 2 && !option.active && root.current != i + 1: Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Ink.line;
                     }
 
                     TouchArea {
@@ -133,11 +140,13 @@ export component TrackMenu inherits Rectangle {
 }
 
 export component VersionsPage inherits Rectangle {
-    private property <bool> has-update: Game.selected >= 0 && Game.update-tag != "";
+    private property <int> inspected: Game.inspected-index;
+    private property <bool> has-update: root.inspected >= 0 && root.entry.update != "";
     private property <string> notes-tag;
-    private property <VersionRow> entry: Game.version-rows[Game.selected];
+    private property <VersionRow> entry: Game.version-rows[root.inspected];
     function open-notes(tag: string) { root.notes-tag = tag; Game.show-notes = true; }
-    init => { Game.inspect-library(); Preferences.measure(); }
+    init => { if Game.selected >= 0 { Game.inspect-version(Game.selected); } Game.inspect-library(); Preferences.measure(); }
+
     if !Game.show-notes: HorizontalLayout {
         x: 0px;
         y: 0px;
@@ -154,7 +163,7 @@ export component VersionsPage inherits Rectangle {
                 padding-right: Ink.page-inset(root.width);
                 padding-top: Ink.page-top(root.width);
                 padding-bottom: 24px;
-                spacing: 12px;
+                spacing: 18px;
 
                 header := Rectangle {
                     private property <bool> stacked: self.width < title.preferred-width + actions.preferred-width + 8px;
@@ -171,7 +180,7 @@ export component VersionsPage inherits Rectangle {
                     actions := HorizontalLayout {
                         x: header.width - self.width;
                         y: header.stacked ? title.height + 8px : (header.height - self.height) / 2;
-                        width: self.preferred-width;
+                        width: min(header.width, self.preferred-width);
                         height: self.preferred-height;
                         cross-axis-alignment: center;
                         spacing: 8px;
@@ -179,7 +188,11 @@ export component VersionsPage inherits Rectangle {
                         add-button := GameAction {
                             private property <int> restore: Shell.restore-focus;
                             changed restore => { if Shell.opener == Popup.track { self.focus(); } }
-                            text: "+ " + Locale.t("Add version") + "  ⌄";
+                            icon: @image-url("icons/plus.svg");
+                            trailing-icon: @image-url("icons/chevron.svg");
+                            trailing-icon-size: 12px;
+                            text: Locale.t("Add version");
+                            compact: root.width < 1120px;
                             enabled: !Game.busy;
                             clicked => {
                                 Shell.anchor-x = self.absolute-position.x + self.width;
@@ -189,23 +202,25 @@ export component VersionsPage inherits Rectangle {
                         }
 
                         GameAction {
+                            icon: @image-url("icons/refresh.svg");
                             text: Game.checking ? Locale.t("Checking") : Locale.t("Check for updates");
+                            compact: root.width < 1120px;
                             enabled: !Game.busy && !Game.checking && Game.version-rows.length > 0;
                             clicked => { Game.check-updates(); }
+                        }
+                        GameAction {
+                            icon: @image-url("icons/folder.svg");
+                            text: Locale.t("Open versions folder");
+                            compact: root.width < 1120px;
+                            clicked => { Game.open-versions-folder(); }
                         }
                     }
                 }
 
-                Note {
-                    text: Locale.t("Your saves work across every installed version of Longshot.");
-                }
-
-                Rule { }
-
                 PageList {
                     VerticalLayout {
                         alignment: start;
-                        spacing: 6px;
+                        spacing: 10px;
                         if Game.version-rows.length > 0: VersionEntry {
                             header: true;
                         }
@@ -224,6 +239,13 @@ export component VersionsPage inherits Rectangle {
                             Note {
                                 text: Game.stable-installations ? Locale.t("Your older games stay with the stable launcher. Choose Add version to build one here.") : Locale.t("Choose a channel under Add version and bring your own game file to get started.");
                             }
+
+                            GameAction {
+                                text: Locale.t("Manage storage") + "  ›";
+                                quiet: true;
+                                align-left: true;
+                                clicked => { Game.show-storage(); }
+                            }
                         }
                     }
                 }
@@ -231,32 +253,6 @@ export component VersionsPage inherits Rectangle {
                 if Game.status != "": Note {
                     text: Game.status;
                     font-size: 13px;
-                }
-                HorizontalLayout {
-                    cross-axis-alignment: center;
-
-                    Note {
-                        text: Game.library-size == "" ? Locale.t("Measuring installed versions…") : Locale.t("Versions use") + " " + Game.library-size;
-                        horizontal-stretch: 1;
-                    }
-
-                    GameAction {
-                        text: Locale.t("Storage") + "  ›";
-                        quiet: true;
-                        clicked => { Game.show-storage(); }
-                    }
-                }
-
-                meter := Rectangle {
-                    height: 7px;
-                    background: Ink.raised;
-
-                    HorizontalLayout {
-                        for version[i] in Game.version-rows: Rectangle {
-                            width: meter.width * version.share;
-                            background: [Ink.sage, Ink.mustard, Ink.russet, Ink.sand][mod(i,4)];
-                        }
-                    }
                 }
                 if Preferences.previous-files-available: Rectangle {
                     border-radius: 9px;
@@ -282,62 +278,65 @@ export component VersionsPage inherits Rectangle {
             }
         }
 
-        SidePanel {
+        selected-panel := SidePanel {
             accent: Ink.mustard;
             horizontal-stretch: 1;
 
-            VerticalLayout {
+            selected-content := VerticalLayout {
                 padding: Ink.panel-inset(Ink.detail-width(root.width));
                 spacing: 10px;
 
                 Kicker {
-                    text: Locale.t("SELECTED VERSION");
+                    text: Locale.t(root.inspected == Game.selected ? "SELECTED VERSION" : "VERSION");
                 }
 
                 PanelTitle {
-                    text: Game.selected >= 0 ? root.entry.title + root.entry.copy-suffix : Locale.t("No version yet");
-                    font-size: root.width < 960px ? 27px : 38px;
+                    text: root.inspected >= 0 ? root.entry.title + root.entry.copy-suffix : Locale.t("No version yet");
+                    font-size: 28px;
                 }
 
-                Note {
-                    text: Game.selected >= 0 ? root.entry.track + "  ·  " + Locale.t(root.entry.status) : Locale.t("Add a version to play Longshot on this PC.");
+                if root.inspected < 0: Note {
+                    text: Locale.t("Add a version to play Longshot on this PC.");
                 }
 
                 PageList {
                     VerticalLayout {
                         alignment: start;
                         spacing: 8px;
-                        if Game.selected >= 0: VerticalLayout {
+                        if root.inspected >= 0: VerticalLayout {
                             Rule { }
                             Fact {
-                                label: Locale.t("Saves");
-                                value: "✓ " + Locale.t("Shared with profile");
-                                value-color: Ink.sage;
+                                label: Locale.t("Update");
+                                value: root.has-update
+                                    ? Locale.fill(Locale.t("Update to {0}"), root.entry.update, "")
+                                    : Locale.t(root.entry.status == "Installed" ? "Not checked yet" : root.entry.status);
+                                value-color: root.has-update || root.entry.status == "Needs an update" ? Ink.gold : Ink.sage;
                             }
                             Fact {
                                 label: Locale.t("Size on disk");
                                 value: root.entry.size;
                             }
                         }
-                        if Game.selected >= 0: VerticalLayout {
-                            padding-top: 16px;
-                            padding-bottom: 32px;
+                        if root.inspected >= 0: VerticalLayout {
+                            padding-top: 24px;
+                            padding-bottom: 16px;
                             spacing: 8px;
                             Kicker { text: Locale.t("Optional modules"); }
                             ModuleCards {
+                                two-column-width: selected-panel.width - 2 * (Ink.panel-inset(selected-panel.width) + selected-content.padding);
                                 dlss: root.entry.dlss;
                                 fsr: root.entry.fsr;
                                 xess: root.entry.xess;
                                 enabled: !Game.busy && !Game.playing;
                             }
                         }
-                        if Game.selected >= 0: GameAction {
+                        if root.inspected >= 0: GameAction {
                             text: Locale.t("Release notes") + "  ›";
                             align-left: true;
                             quiet: true;
                             clicked => { root.open-notes(root.entry.tag); }
                         }
-                        if Game.selected >= 0: GameAction {
+                        if root.inspected >= 0: GameAction {
                             text: Locale.t("Open folder") + "  ›";
                             align-left: true;
                             quiet: true;
@@ -352,31 +351,35 @@ export component VersionsPage inherits Rectangle {
                     padding-top: 8px;
                     spacing: 10px;
                     GameAction {
-                        text: root.has-update ? Locale.t("Update and play") : Game.selected >= 0 ? Locale.t("Play") + " " + root.entry.tag : Locale.t("Build Longshot");
+                        text: root.has-update ? Locale.t("Update and play") : root.inspected >= 0 ? Locale.t("Play") + " " + root.entry.tag : Locale.t("Build Longshot");
                         primary: true;
                         enabled: !Game.busy && !Game.playing;
-                        clicked => { if root.has-update { Game.update-version(true); } else if Game.selected >= 0 { Game.play(); } else { Game.begin-build(); } }
+                        clicked => { if root.has-update { Game.update-version-at(root.inspected, true); } else if root.inspected >= 0 { Game.play-version(root.inspected); } else { Game.begin-build(); } }
                     }
 
                     if root.has-update: GameAction {
                         text: Locale.t("Play");
                         enabled: !Game.busy && !Game.playing;
-                        clicked => { Game.play(); }
+                        clicked => { Game.play-version(root.inspected); }
                     }
 
-                    if Game.selected >= 0: FlexboxLayout {
+                    if root.inspected >= 0: GameAction {
+                        text: Locale.t("Select");
+                        enabled: !Game.busy && root.inspected != Game.selected;
+                        clicked => { Game.select-version(root.inspected); }
+                    }
+
+                    if root.inspected >= 0: HorizontalLayout {
                         spacing: 8px;
 
-                        GameAction {
-                            horizontal-stretch: 1;
+                        FooterAction {
                             text: Game.steam-shortcut-present ? Locale.t("Remove from Steam") : Locale.t("Add to Steam");
                             enabled: !Game.busy;
                             compact: root.width < 1050px;
                             clicked => { Game.steam-shortcut(Game.steam-shortcut-present); }
                         }
 
-                        GameAction {
-                            horizontal-stretch: 1;
+                        FooterAction {
                             text: Locale.t("Remove");
                             danger: true;
                             compact: root.width < 1050px;
@@ -394,12 +397,12 @@ export component VersionsPage inherits Rectangle {
         requested-tag: root.notes-tag;
         back-label: Locale.t("Versions");
         back => { Game.show-notes = false; }
-        if viewer.tag != "" && viewer.tag == Game.current-tag: GameAction {
+        if root.inspected >= 0 && viewer.tag == root.entry.tag: GameAction {
             primary: true;
             text: Locale.t("Play") + " " + viewer.tag;
-            clicked => { Game.play(); }
+            clicked => { Game.play-version(root.inspected); }
         }
-        if viewer.tag != "" && viewer.tag != Game.current-tag: GameAction {
+        if viewer.tag != "" && (root.inspected < 0 || viewer.tag != root.entry.tag): GameAction {
             primary: true;
             text: Locale.t("Build this release");
             enabled: Game.buildable-release(viewer.tag);

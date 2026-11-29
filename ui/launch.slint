@@ -74,22 +74,23 @@ export component LaunchPage inherits Rectangle {
             if root.starting || (root.rebuilding && Game.last-build-seconds < 0): RebuildProgress {
                 max-width: 420px;
             }
-            if Game.last-build-seconds >= 0 || Game.last-rebuild-seconds >= 0: Note {
-                text: Game.last-rebuild-seconds >= 0
-                    ? Locale.t("Rebuild time") + " · " + root.duration(Game.last-rebuild-seconds)
-                    : Locale.t("Build time") + " · " + root.duration(Game.last-build-seconds);
-                color: Ink.sand;
-                font-size: 20px;
-            }
             HorizontalLayout {
                 alignment: start;
-                spacing: 8px;
+                cross-axis-alignment: center;
+                spacing: 16px;
                 action := GameAction {
                     private property <bool> launched: root.running || root.steam;
                     enabled: !Game.show-log && !Game.launch-cancelling && (launched || Game.launch-can-cancel);
                     text: launched ? Locale.t("Close") : Game.launch-cancelling ? Locale.t("Cancelling…") : Locale.t("Cancel");
                     primary: true;
                     clicked => { if launched { Game.show-home(); } else { Game.cancel-rebuild(); } }
+                }
+                if Game.last-build-seconds >= 0 || Game.last-rebuild-seconds >= 0: Note {
+                    text: Game.last-rebuild-seconds >= 0
+                        ? Locale.t("Rebuild time") + " · " + root.duration(Game.last-rebuild-seconds)
+                        : Locale.t("Build time") + " · " + root.duration(Game.last-build-seconds);
+                    color: Ink.sand;
+                    font-size: 14px;
                 }
             }
         }

@@ -126,8 +126,11 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
             with_thumbnails.then_some((560, 320)),
         )
         .unwrap_or_default();
+        // When the game saved it (the caption's date), then the file's: the launcher copies every slot when a game
+        // starts, so the files' dates alone do not tell which save is the latest.
+        let order = (caption.time, time);
         slots.push((
-            time,
+            order,
             SlotRow {
                 id: id.clone().into(),
                 starts: prefer.as_deref() == Some(id.as_str()),
@@ -186,12 +189,9 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
             },
         ));
     }
-    slots.sort_by(|(_, left), (_, right)| left.id.cmp(&right.id));
-    let newest = slots
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, (time, _))| time)
-        .map(|(i, _)| i);
+    // The latest save first, as the game wrote them; the slot number breaks ties.
+    slots.sort_by(|(a, left), (b, right)| b.cmp(a).then_with(|| left.id.cmp(&right.id)));
+    let newest = (!slots.is_empty()).then_some(0);
     let mut slots: Vec<_> = slots.into_iter().map(|(_, r)| r).collect();
     // A valid start_slot with no progress is an intentional new-save selection.
     let index = match prefer {

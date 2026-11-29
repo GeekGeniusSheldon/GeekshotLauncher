@@ -141,34 +141,40 @@ export component SavePage inherits HorizontalLayout {
                 horizontal-stretch: 1;
             }
 
-            GameAction {
-                icon: @image-url("icons/plus.svg");
-                text: Locale.t("New save");
-                enabled: !Players.busy;
-                clicked => { Players.action("new-save",""); }
-            }
+            // "Open save folder" under the two buttons in every language: beside them, a longer translation (the French
+            // one) made the row wider than its column and pushed the side panel out
+            // of the window.
+            VerticalLayout {
+                alignment: center;
 
-            GameAction {
-                icon: @image-url("icons/upload.svg");
-                text: Locale.t("Import");
-                enabled: !Players.busy;
-                clicked => { Players.action("import-menu",""); }
-            }
+                HorizontalLayout {
+                    spacing: 8px;
 
-            if root.width >= 960px: GameAction {
-                icon: @image-url("icons/folder.svg");
-                text: Locale.t("Open save folder");
-                clicked => { Players.action("open-saves",""); }
-            }
-        }
-        if !root.details && root.width < 960px: HorizontalLayout {
-            alignment: end;
+                    GameAction {
+                        icon: @image-url("icons/plus.svg");
+                        text: Locale.t("New save");
+                        enabled: !Players.busy;
+                        clicked => { Players.action("new-save",""); }
+                    }
 
-            GameAction {
-                icon: @image-url("icons/folder.svg");
-                text: Locale.t("Open save folder");
-                quiet: true;
-                clicked => { Players.action("open-saves",""); }
+                    GameAction {
+                        icon: @image-url("icons/upload.svg");
+                        text: Locale.t("Import");
+                        enabled: !Players.busy;
+                        clicked => { Players.action("import-menu",""); }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+
+                    GameAction {
+                        icon: @image-url("icons/folder.svg");
+                        text: Locale.t("Open save folder");
+                        quiet: true;
+                        clicked => { Players.action("open-saves",""); }
+                    }
+                }
             }
         }
         if Players.message != "": Note {

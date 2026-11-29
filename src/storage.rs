@@ -1056,15 +1056,9 @@ mod tests {
             fs::write(path.join(tool), b"builder")?;
         }
         fs::create_dir_all(active.join("builds/default"))?;
-        home::write_json(
-            &active.join(crate::game::registry::RECORD),
-            &json!({"format":1,"id":"active","version":"nightly-20-abcd","build":"default"}),
-        )?;
+        crate::game::describe_fake_version(&active, "nightly-20-abcd")?;
         fs::create_dir_all(discovered.join("builds/default"))?;
-        home::write_json(
-            &discovered.join(crate::game::registry::RECORD),
-            &json!({"format":1,"id":"copied","version":"nightly-21-abcd","build":"default"}),
-        )?;
+        crate::game::describe_fake_version(&discovered, "nightly-21-abcd")?;
         assert!(!crate::game::owned_folder(&root, &discovered));
         fs::create_dir_all(&stable)?;
         fs::write(stable.join("longshot"), b"previous executable")?;

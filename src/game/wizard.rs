@@ -936,6 +936,8 @@ mod tests {
             &folder.join("builds/default/longshot_build.json"),
             &json!({"format":1,"builder":"nightly-1"}),
         )?;
+        // A copy another launcher made carries its record: the scan lists it, it is not owned.
+        crate::game::describe_fake_version(&folder, "nightly-1")?;
         let instance = versions::selected(root, Some(&folder))?;
         let error = BuildIntent::Update(instance)
             .check_ownership(root)
@@ -988,7 +990,9 @@ mod tests {
             &exe,
             r#"#!/bin/sh
 set -eu
-if [ "$1" = build ]; then
+if [ "$1" = info ]; then
+    echo '{"v":1,"type":"info","protocol":2,"capabilities":{}}'
+elif [ "$1" = build ]; then
     printf '%s\n' "$@" >build.args
     mkdir -p builds/default
     echo new > builds/default/game.bin

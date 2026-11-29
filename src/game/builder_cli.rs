@@ -260,6 +260,12 @@ fn note_info(exe: &Path, info: &serde_json::Value) {
     }
 }
 
+/// Take the file `exe` for a builder of this protocol without asking it, for a test of what a command carries.
+#[cfg(test)]
+pub(super) fn assume_speaks(exe: &Path) {
+    note_info(exe, &serde_json::json!({ "protocol": PROTOCOL }));
+}
+
 /// Refuse a builder of another protocol ([`OldBuilder`]).
 pub(super) fn require(ctx: &Context, exe: &Path) -> Result<()> {
     match protocol(ctx, exe)? {

@@ -30,7 +30,7 @@ root = pathlib.Path(sys.argv[0]).parent
 if sys.argv[1] == 'info':
     out = root / 'builds/default'
     ready = (out/'recorded').is_file() and (out/'cache/longshot_prepared_key.txt').is_file()
-    print(json.dumps(dict(v=1,type='info',version=dict(stamp='test'),upscalers=[],build=dict(folder=str(out),present=ready,up_to_date=ready))))
+    print(json.dumps(dict(v=1,type='info',protocol=2,version=dict(stamp='test'),upscalers=[],build=dict(folder=str(out),present=ready,up_to_date=ready))))
 elif sys.argv[1] == 'verify':
     out = pathlib.Path(sys.argv[sys.argv.index('--out')+1])
     files = json.loads((out/'longshot_build.json').read_text())['files']
@@ -52,6 +52,7 @@ else: sys.exit(1)
     let hash = format!("{:x}", Sha256::digest(b"installed"));
     let record = json!({"format":1, "stamp":{"builder":"test"}, "game":{"nup":game}, "upscalers":[], "files":{"recorded":{"sha256":hash}}});
     home::write_json(&build.join("longshot_build.json"), &record)?;
+    crate::game::describe_fake_version(&original, tag)?;
     let p = Prepared {
         ctx: Context::load(root)?,
         tag: tag.into(),

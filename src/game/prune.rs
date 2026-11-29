@@ -305,6 +305,8 @@ mod tests {
     fn a_folder_an_earlier_launcher_retired_keeps_its_build() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let home = temp.path();
+        // A launcher home has its profiles: prune keeps every version a profile names.
+        players::initialize(home)?;
         let old = home.join("versions/old");
         super::super::fake_version(&old)?;
         fs::write(old.join("builds/default/game.bin"), b"built locally")?;

@@ -496,10 +496,10 @@ mod tests {
         assert_ne!(relocated, new_build(home.path(), &moved, "v4.0.0")?);
         assert!(owned_folder(home.path(), &relocated));
         let old = destination(home.path(), &json!({}), "v3.0.0")?;
-        crate::game::fake_version(&old)?;
+        crate::game::fake_listed_version(&old, "v3.0.0")?;
         let folder = destination(home.path(), &settings, "v3.1.0")?;
         assert_eq!(folder, base.canonicalize()?.join("v3.1.0"));
-        crate::game::fake_version(&folder)?;
+        crate::game::fake_listed_version(&folder, "v3.1.0")?;
         let neighbor = base.join("v3.2.0");
         fs::create_dir(&neighbor)?;
         fs::write(neighbor.join(executable()), "unrelated")?;

@@ -533,7 +533,9 @@ mod tests {
         assert_eq!(default_id(root).as_deref(), Some("second"));
         assert!(!root.join(LEGACY).exists());
         assert_eq!(home::read_json(&root.join(LEGACY_BACKUP))?, list);
-        assert!(retired.join("builds/default").is_dir());
+        // The folder an earlier launcher retired holds no saves or settings: the migration removes it, and the
+        // record keeps its path only so Steam tiles that named it can follow.
+        assert!(!retired.exists());
         // A second start finds the migration done and changes nothing.
         home::write_json(&root.join(LEGACY), &json!({"format":1,"builds":[]}))?;
         prepare(root, false)?;

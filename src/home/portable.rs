@@ -262,6 +262,7 @@ mod tests {
             assert_eq!(players::nfc_folder(&root)?, nfc);
             assert_eq!(players::stable_user(&root)?, root.join("user"));
             assert_eq!(players::backup_root(&root)?, root.join("save-backups"));
+            crate::game::assume_current_builder(&exe);
             let cmd = crate::game::mod_command_for(&root, &exe, &profile)?;
             let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
             assert_eq!(

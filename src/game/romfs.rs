@@ -209,7 +209,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let version = root.join("versions/nightly-1");
-        crate::game::fake_version(&version)?;
+        crate::game::fake_listed_version(&version, "nightly-1")?;
         let exe = version.join(process::executable());
         fs::write(
             &exe,
@@ -217,7 +217,7 @@ mod tests {
 set -eu
 case "$1" in
     info)
-        printf '%s\n' '{"v":1,"type":"info","protocol":2}'
+        printf '%s\n' '{"v":1,"type":"info","protocol":2,"capabilities":{}}'
         ;;
     extract-romfs)
         test "$2" = --game && test "$4" = --out
@@ -231,10 +231,6 @@ esac
 "#,
         )?;
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
-        super::super::registry::write_record(
-            &version,
-            &serde_json::json!({"format":1,"id":"example","version":"nightly-1"}),
-        )?;
         crate::players::initialize(root)?;
         let ctx = process::Context::load(root)?;
         let source = root.join("synthetic.nup");

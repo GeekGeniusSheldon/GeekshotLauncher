@@ -424,6 +424,28 @@ fn fake_version(folder: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(folder.join(process::executable()), [])
 }
 
+/// The record a completed build writes last (see [`registry`]): without it a folder is no version.
+#[cfg(test)]
+pub(crate) fn describe_fake_version(folder: &std::path::Path, tag: &str) -> anyhow::Result<()> {
+    registry::write_record(
+        folder,
+        &serde_json::json!({"format":1,"id":tag,"version":tag,"build":"default"}),
+    )
+}
+
+/// Take the existing file `exe` for a builder of the launcher's protocol (see `builder_cli::assume_speaks`).
+#[cfg(test)]
+pub(crate) fn assume_current_builder(exe: &Path) {
+    builder_cli::assume_speaks(exe);
+}
+
+/// [`fake_version`], described as a completed version of `tag`.
+#[cfg(test)]
+fn fake_listed_version(folder: &std::path::Path, tag: &str) -> anyhow::Result<()> {
+    fake_version(folder)?;
+    describe_fake_version(folder, tag)
+}
+
 #[cfg(test)]
 mod channel_tests {
     use super::*;

@@ -381,7 +381,7 @@ mod tests {
         let home = Path::new(&root);
         let tag = "nightly-15-abcdef12";
         let folder = home.join("versions").join(tag);
-        crate::game::fake_version(&folder)?;
+        crate::game::fake_listed_version(&folder, tag)?;
         let profile = home.join("profiles/default");
         fs::create_dir_all(&profile)?;
         crate::home::write_json(

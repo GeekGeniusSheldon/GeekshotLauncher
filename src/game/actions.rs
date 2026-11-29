@@ -649,12 +649,10 @@ mod module_tests {
         let home = scratch.path();
         let tag = "nightly-32-12345678";
         let instance = home.join("versions").join(tag);
-        crate::game::fake_version(&instance)?;
-        versions::register(home, tag, home, &instance.join("builds/default"), &[])?;
+        crate::game::fake_listed_version(&instance, tag)?;
         let other_tag = "nightly-34-abcdef01";
         let other = home.join("versions").join(other_tag);
-        crate::game::fake_version(&other)?;
-        versions::register(home, other_tag, home, &other.join("builds/default"), &[])?;
+        crate::game::fake_listed_version(&other, other_tag)?;
         let profile = home.join("profiles/default");
         std::fs::create_dir_all(&profile)?;
         home::write_json(

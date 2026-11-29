@@ -842,7 +842,7 @@ mod tests {
         let base = super::super::library::destination(&ctx.home, &ctx.settings, "v3.9.0")?;
         let old = base.join(executable());
         let script = format!(
-            "#!/bin/sh\n[ \"$1\" = fetch ] || exit 9\nprintf ran > \"$0.ran\"\nprintf broken > \"$4/{}\"\nexit 1\n",
+            "#!/bin/sh\nif [ \"$1\" = info ]; then echo '{{\"v\":1,\"type\":\"info\",\"protocol\":2}}'; exit 0; fi\n[ \"$1\" = fetch ] || exit 9\nprintf ran > \"$0.ran\"\nprintf broken > \"$4/{}\"\nexit 1\n",
             executable()
         );
         fs::write(&old, script)?;

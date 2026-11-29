@@ -558,16 +558,19 @@ mod tests {
             let profile = expected_data.join("profiles/default");
             fs::create_dir_all(&profile)?;
             let exe = root.join("fixture-builder");
+            fs::write(&exe, [])?;
+            crate::game::assume_current_builder(&exe);
             let cmd = crate::game::mod_command_for(&root, &exe, &profile)?;
             let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
             let physical_cache = expected_cache.join("longshot-builder");
-            let receipts = if scenario == "xdg" {
-                base_data.join("builder-data")
-            } else {
-                root.join("builder-data")
-            };
+            // Protocol 2 reads its licences from the profile: no LONGSHOT_DATA goes to the builder.
+            assert!(
+                env.get(std::ffi::OsStr::new("LONGSHOT_DATA"))
+                    .copied()
+                    .flatten()
+                    .is_none()
+            );
             for (key, expected) in [
-                ("LONGSHOT_DATA", receipts),
                 ("LONGSHOT_CACHE", physical_cache.clone()),
                 ("LONGSHOT_STORE", physical_cache.join("store")),
                 ("LONGSHOT_SHADER_STORE", physical_cache.join("shader-store")),

@@ -35,9 +35,12 @@ fn fixture() -> tempfile::TempDir {
     fs::create_dir_all(home.join("profiles/p-aabbccdd")).unwrap();
     let exe = version.join("Longshot.x86_64");
     fs::write(&exe,r#"#!/bin/sh
-test "$1" = mod && test "$2" = --profile && test "$4" = --cache && test "$6" = --output && test "$7" = json || exit 2
+if test "$1" = info; then
+  echo '{"v":1,"type":"info","protocol":2,"capabilities":{}}'; exit 0
+fi
+test "$1" = mod && test "$2" = --profile && test "$4" = --output && test "$5" = json || exit 2
 profile=$3
-shift 7
+shift 5
 case "$1" in
  installed) if test -f "$profile/without-mod-tools"; then
      echo '{"v":1,"type":"error","code":"mod_tooling_missing","text":"mod tooling not built in to this builder"}'; exit 125
@@ -79,6 +82,7 @@ case "$1" in
 esac
 "#.replace("fixture-digest", &"ab".repeat(32))).unwrap();
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::game::describe_fake_version(&version, "v3.2.0").unwrap();
     tmp
 }
 

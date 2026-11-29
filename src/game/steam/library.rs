@@ -950,7 +950,8 @@ mod tests {
             }
             data.push(8);
         }
-        data.push(8);
+        // The shortcuts map ends, then the root map: Steam writes both.
+        data.extend([8, 8]);
         data
     }
 

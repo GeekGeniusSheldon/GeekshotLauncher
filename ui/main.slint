@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { Avatar } from "widgets.slint";
 import { StopBuildDialog } from "game.slint";
 import { Pressable } from "widgets.slint";
@@ -53,6 +54,7 @@ import { LogEntry, LogSession } from "log-viewer.slint";
 import { Logbook, LogsPage } from "logs.slint";
 export {
     Ink,
+    Typography,
     Page,
     Game,
     GameStep,
@@ -83,6 +85,17 @@ export {
 export { ShortcutTrustWindow } from "shortcut-trust.slint";
 export { SetupWindow } from "setup.slint";
 export { ProfileSwatch } from "player-model.slint";
+import "../assets/fonts/LongshotDisplay-Black.ttf";
+import "../assets/fonts/LongshotDisplayHans-Black.ttf";
+import "../assets/fonts/LongshotDisplayHant-Black.ttf";
+import "../assets/fonts/LongshotDisplayJP-Black.ttf";
+import "../assets/fonts/LongshotDisplayKR-Black.ttf";
+import "../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf";
+import "../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf";
+import "../assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf";
+import "../assets/fonts/AtkinsonHyperlegibleNext-ExtraBold.ttf";
+import "../assets/fonts/AtkinsonHyperlegibleNext-Italic.ttf";
+// Used for Russian text. Regular is also registered as a generic fallback.
 import "../assets/fonts/Inter-Regular.ttf";
 import "../assets/fonts/Inter-SemiBold.ttf";
 import "../assets/fonts/Inter-Bold.ttf";
@@ -161,12 +174,12 @@ component HintKey inherits HorizontalLayout {
 
 export component MainWindow inherits Window {
     title: "Longshot Launcher";
-    icon: @image-url("../assets/longshot.png");
+    icon: @image-url("../assets/longshot-standalone.svg");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 900px;
     min-height: 560px;
-    default-font-family: "Inter";
+    default-font-family: Typography.body-family;
     default-font-size: 16px;
     background: Ink.page;
     no-frame: true;
@@ -263,15 +276,17 @@ export component MainWindow inherits Window {
                             padding-right: root.width < 1100px ? 20px : 32px;
                             cross-axis-alignment: center;
                             Image {
-                                width: 36px;
-                                height: 36px;
-                                source: @image-url("../assets/longshot.png");
+                                width: 44px;
+                                height: 44px;
+                                source: @image-url("../assets/longshot-standalone.svg");
                             }
                             Text {
                                 text: "Longshot Launcher";
                                 color: Ink.text;
-                                font-size: 17px;
-                                font-weight: 800;
+                                font-family: Typography.brand-family;
+                                font-size: root.width < 1000px ? 20px : 23px;
+                                font-weight: Typography.display-weight;
+                                letter-spacing: Typography.display-tracking * self.font-size;
                             }
                         }
                         brand-key := Pressable {

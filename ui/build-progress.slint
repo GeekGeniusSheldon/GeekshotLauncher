@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { GaugeArc } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ReleaseBody } from "game-notes.slint";
@@ -74,7 +75,7 @@ component BuildGauge inherits Rectangle {
         height: parent.height * 0.35;
         text: root.done ? "100%" : Game.finalizing ? "…" : Game.overall >= 0 ? round(Game.overall * 100) + "%" : "…";
         color: Ink.text;
-        font-family: "Inter";
+        font-family: Typography.body-family;
         font-weight: 900;
         font-size: min(45px,parent.width * 0.13);
         horizontal-alignment: center;

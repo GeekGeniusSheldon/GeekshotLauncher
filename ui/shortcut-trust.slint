@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { ModReviewDialog } from "mods.slint";
 import { Ink, Locale } from "widgets.slint";
 
@@ -6,9 +7,9 @@ export component ShortcutTrustWindow inherits Window {
     callback answer(bool);
 
     title: Locale.t("Review mod permissions");
-    icon: @image-url("../assets/longshot.png");
+    icon: @image-url("../assets/longshot-standalone.svg");
     background: Ink.page;
-    default-font-family: "Inter";
+    default-font-family: Typography.body-family;
     preferred-width: 690px;
     preferred-height: 510px;
     min-width: 350px;

@@ -61,21 +61,26 @@ component SaveItem inherits ListCard {
     accessible-action-default => { root.picked(); }
     forward-focus: key;
 
-    HorizontalLayout {
+    row := HorizontalLayout {
+        x: 0px;
+        width: root.width;
+        height: root.height;
         padding: 9px;
         spacing: 16px;
         cross-axis-alignment: center;
 
-        SavePicture {
+        picture := SavePicture {
             width: 140px;
             height: 88px;
             picture: slot.thumbnail;
         }
 
         VerticalLayout {
+            // The progress strip may contain only the active star. Keep the
+            // title and its metadata as wide as the remaining row anyway.
+            width: max(0px, row.width - row.padding-left - row.padding-right - picture.width - row.spacing);
             alignment: center;
             spacing: 4px;
-            horizontal-stretch: 1;
 
             Note {
                 text: slot.saved + " · " + slot.slot-label;

@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ScrollView } from "scroll-view.slint";
 import { Ink, Action, Locale } from "widgets.slint";
@@ -11,12 +12,12 @@ export component SetupWindow inherits Window {
     callback cancel();
 
     title: "Longshot Launcher";
-    icon: @image-url("../assets/longshot.png");
+    icon: @image-url("../assets/longshot-standalone.svg");
     preferred-width: 520px;
     min-width: 360px;
     preferred-height: content.preferred-height;
     background: Ink.page;
-    default-font-family: "Inter";
+    default-font-family: Typography.body-family;
     default-font-size: 13px;
 
     // Wayland tiling compositors can float this standalone dialog from its size hints.
@@ -40,8 +41,10 @@ export component SetupWindow inherits Window {
             Text {
                 text: root.removing ? Locale.t("Uninstall the Longshot Launcher?") : Locale.t("Install the Longshot Launcher?");
                 color: Ink.text;
-                font-weight: 600;
+                font-family: Typography.display-family;
+                font-weight: Typography.display-weight;
                 font-size: 20px;
+                letter-spacing: Typography.display-tracking * self.font-size;
                 wrap: word-wrap;
             }
 

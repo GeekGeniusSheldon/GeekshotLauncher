@@ -121,7 +121,7 @@ publish linux-x64 "$WORK/linux-x64"
 app="$WORK/AppDir"
 mkdir -p "$app/usr/bin"
 cp "$WORK/linux-x64/LongshotLauncher" "$app/usr/bin/LongshotLauncher"
-cp "$ROOT/assets/longshot.png" "$app/longshot-launcher.png"
+cp "$ROOT/assets/longshot-hero.png" "$app/longshot-launcher.png"
 cat > "$app/longshot-launcher.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

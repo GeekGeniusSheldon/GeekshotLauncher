@@ -272,13 +272,14 @@ export component HomePage inherits Rectangle {
                     color: Shell.crash-message != "" ? Ink.gold : #a9c47e;
                 }
                 StateTitle {
-                    font-size: root.short-window ? 60px : root.compact ? 83px : 104px;
+                    // Scale with the text column so long localized words fit beside the news panel.
+                    font-size: min(root.short-window ? 60px : root.compact ? 83px : 104px, available.width / 7.6);
                     vertical-stretch: 0;
-                    line-height-factor: 0.8;
+                    line-height-factor: 0.92;
                     // Tight leading moves the last baseline closer to the edge of the text box.
                     // Restore its lower half-leading so descending glyphs can paint in full.
                     height: self.preferred-height + (1 - self.line-height-factor) * (self.font-metrics.ascent - self.font-metrics.descent) / 2;
-                    letter-spacing: self.font-size * -0.045;
+                    letter-spacing: -0.015 * self.font-size;
                     text: Shell.crash-message != "" ? Locale.t("The game\ncrashed.") : Game.playing ? Locale.t("Now playing.") : root.updating ? Locale.t("Update\nready.") : root.installed ? Locale.t("Ready\nto play.") : Locale.t("Build your\ngame.");
                 }
 

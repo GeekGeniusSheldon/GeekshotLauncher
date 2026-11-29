@@ -25,7 +25,7 @@ the `src_` originals and re-run the script; a visual review of the output is par
 not optional. The compositor is deterministic: re-running on unchanged originals reproduces the
 slot files byte for byte.
 
-The glyph is the launcher's logo, `assets/longshot.png` (the one its window and icon use). The
+The glyph is the striped mark from the launcher's earlier artwork, `assets/longshot.png`. The
 `src_` originals were redrawn when the logo changed from the green hookshot: each one keeps its
 size and its flat field `(24,27,38)` (the logo slot: transparency), with `assets/longshot.png`
 centred at 80% of the slot's short side in place of the old glyph. When the logo changes again,

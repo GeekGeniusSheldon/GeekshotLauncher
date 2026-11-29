@@ -1,4 +1,18 @@
 export enum Page { home, mods, saves, versions, settings, profiles, choose-player, build, launch, logs }
+export global Typography {
+    out property <string> brand-family: "Longshot Display";
+    out property <string> body-family: Locale.language == "ru" ? "Inter" : "Atkinson Hyperlegible Next";
+    // Each regional face keeps Encode's glyphs and supplies the locale's CJK forms.
+    out property <string> display-family:
+        Locale.language == "ru" ? "Inter" :
+        Locale.language == "zh-Hans" ? "Longshot Display Hans" :
+        Locale.language == "zh-Hant" ? "Longshot Display Hant" :
+        Locale.language == "ja" ? "Longshot Display JP" :
+        Locale.language == "ko" ? "Longshot Display KR" : brand-family;
+    out property <int> display-weight: 900;
+    out property <float> display-tracking: -0.015;
+}
+
 export global Ink {
     in-out property <bool> editing-text;
     in-out property <bool> focus-visible;
@@ -180,10 +194,10 @@ export component PageTitle inherits Rectangle {
         width: min(root.width, self.preferred-width);
         text: root.text;
         color: Ink.text;
-        font-family: "Inter";
-        font-weight: 900;
+        font-family: Typography.display-family;
+        font-weight: Typography.display-weight;
         font-size: root.title-size;
-        letter-spacing: -0.045 * self.font-size;
+        letter-spacing: Typography.display-tracking * self.font-size;
         vertical-alignment: top;
         overflow: elide;
     }
@@ -212,10 +226,10 @@ export component PageTitle inherits Rectangle {
 }
 
 export component StateTitle inherits Text {
-    font-family: "Inter";
-    font-weight: 900;
+    font-family: Typography.display-family;
+    font-weight: Typography.display-weight;
     font-size: 64px;
-    letter-spacing: -3px;
+    letter-spacing: Typography.display-tracking * self.font-size;
     color: Ink.text;
     wrap: word-wrap;
 }

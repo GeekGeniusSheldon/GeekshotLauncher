@@ -221,8 +221,14 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
     p.on_bundled_license(|index| {
         match index {
             0 => include_str!("../LICENSE"),
-            1 => include_str!("../assets/fonts/Inter-LICENSE.txt"),
-            2 => include_str!("../assets/fonts/Libertinus-OFL.txt"),
+            1 => include_str!("../assets/fonts/AtkinsonHyperlegibleNext-OFL.txt"),
+            2 => include_str!("../assets/fonts/Inter-LICENSE.txt"),
+            3 => include_str!("../assets/fonts/Libertinus-OFL.txt"),
+            4 => concat!(
+                include_str!("../assets/fonts/LongshotDisplay-OFL.txt"),
+                "\n\n",
+                include_str!("../assets/fonts/Noto-CJK-OFL.txt"),
+            ),
             _ => "",
         }
         .into()

@@ -75,4 +75,4 @@ next patch), and git-cliff turns the titles into the release notes. The launcher
 ## Licensing
 
 The launcher is free software under the [GNU General Public License, version 3 or later](LICENSE), as Longshot is. By
-submitting a change you license it under those terms. Inter and Libertinus carry their own licences in `assets/fonts/`.
+submitting a change you license it under those terms. Atkinson Hyperlegible Next, Inter, Libertinus and Longshot Display carry their own licences in `assets/fonts/`.

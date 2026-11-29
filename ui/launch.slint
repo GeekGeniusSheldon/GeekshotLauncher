@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { Game } from "game-model.slint";
 import { Players } from "player-model.slint";
 import { GameAction, Kicker, Label, Note, PanelTitle, PosterTitle, Rule, Fact } from "game-controls.slint";
@@ -69,7 +70,7 @@ export component LaunchPage inherits Rectangle {
             PosterTitle {
                 text: root.steam ? Locale.t("Opened in Steam.") : root.running ? Locale.t("Game is running.") : Locale.t("Game launching.");
                 font-size: root.width < 1050px ? 64px : 90px;
-                letter-spacing: -3px;
+                letter-spacing: Typography.display-tracking * self.font-size;
             }
             if root.starting || (root.rebuilding && Game.last-build-seconds < 0): RebuildProgress {
                 max-width: 420px;

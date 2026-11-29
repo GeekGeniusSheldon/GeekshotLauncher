@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { Avatar } from "widgets.slint";
 import { Pressable } from "widgets.slint";
 import { ModalLayer, SideSheet } from "modal-layer.slint";
@@ -13,9 +14,10 @@ export { Players, PlayerRow, SlotRow, TagRow } from "player-model.slint";
 import { SavePage } from "saves.slint";
 import { ProfilePage } from "profiles.slint";
 component Heading inherits Text {
-    font-family: "Inter";
+    font-family: Typography.display-family;
     font-size: 28px;
-    font-weight: 900;
+    font-weight: Typography.display-weight;
+    letter-spacing: Typography.display-tracking * self.font-size;
     color: Ink.text;
 }
 
@@ -54,9 +56,7 @@ export component PlayersPage inherits Rectangle {
                 spacing: 6px;
 
                 Heading {
-                    font-family: "Inter";
                     font-size: 36px;
-                    font-weight: 700;
                     text: Players.profiles.length == 0 ? Locale.t("Welcome to Longshot") : Locale.t("Who's playing?");
                     horizontal-alignment: center;
                 }

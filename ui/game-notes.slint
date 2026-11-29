@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { ListView } from "std-widgets.slint";
 import { ScrollView } from "scroll-view.slint";
 import { Game, NoteBlock, ReleaseNote } from "game-model.slint";
@@ -22,7 +23,7 @@ component RichLine inherits HorizontalLayout {
     StyledText {
         horizontal-stretch: 1;
         text: root.block.text;
-        default-font-family: root.block.kind == "code" ? "monospace" : "Inter";
+        default-font-family: root.block.kind == "code" ? "monospace" : Typography.body-family;
         default-font-size: root.block.kind == "heading" ? root.block.level == 1 ? 27px : root.block.level == 2 ? 22px : 18px : 15px;
         default-color: root.block.kind == "heading" ? Ink.text : Ink.sand;
         link-color: Ink.gold;

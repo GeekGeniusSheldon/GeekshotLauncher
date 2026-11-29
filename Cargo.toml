@@ -2,7 +2,7 @@
 members = ["ui"]
 
 [workspace.dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "unstable-winit-030", "renderer-femtovg", "renderer-software"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "unstable-winit-030", "unstable-fontique-012", "renderer-femtovg", "renderer-software"] }
 
 [package]
 name = "longshot-launcher"

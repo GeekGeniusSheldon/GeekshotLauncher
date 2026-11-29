@@ -1,3 +1,4 @@
+import { Typography } from "widgets.slint";
 import { Pressable } from "widgets.slint";
 import { Hint, OptionRow, PathHint } from "settings-row.slint";
 import { NfcPanel } from "nfc.slint";
@@ -221,8 +222,9 @@ export component SettingsPage inherits HorizontalLayout {
                     Text {
                         text: root.categories[root.active-index].name;
                         font-size: 30px;
-                        font-family: "Inter";
-                        font-weight: 900;
+                        font-family: Typography.display-family;
+                        font-weight: Typography.display-weight;
+                        letter-spacing: Typography.display-tracking * self.font-size;
                         color: Ink.text;
                     }
 
@@ -514,7 +516,7 @@ export component SettingsPage inherits HorizontalLayout {
                                 if root.show-licenses: VerticalLayout {
                                     spacing: 10px;
                                     document := Dropdown {
-                                        model: ["Longshot Launcher · GPL-3.0-or-later", "Inter · OFL-1.1", "Libertinus · OFL-1.1"];
+                                        model: ["Longshot Launcher · GPL-3.0-or-later", "Atkinson Hyperlegible Next · OFL-1.1", "Inter · OFL-1.1", "Libertinus · OFL-1.1", "Longshot Display · OFL-1.1"];
                                     }
                                     LicenseDocument {
                                         height: 240px;

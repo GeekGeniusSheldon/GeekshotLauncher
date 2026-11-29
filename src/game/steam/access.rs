@@ -184,7 +184,9 @@ pub(crate) fn has_prior_activity(home: &Path) -> bool {
 /// that has versions: the player answered that question, and the answer does not expire.
 fn prior_activity(legacy: Legacy, versions: bool) -> bool {
     match legacy {
+        #[cfg(any(not(windows), test))]
         Legacy::No => false,
+        #[cfg(any(not(windows), test))]
         Legacy::Wants => true,
         Legacy::Silence => versions,
     }
@@ -198,8 +200,10 @@ fn versions_built(home: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Legacy {
     /// The player unticked it: never look.
+    #[cfg(any(not(windows), test))]
     No,
     /// Ticked, or never asked (the tick defaulted on).
+    #[cfg(any(not(windows), test))]
     Wants,
     /// No .NET settings at all.
     Silence,

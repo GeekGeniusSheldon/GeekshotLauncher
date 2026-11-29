@@ -47,7 +47,14 @@ impl Places {
         // An interrupted install can leave the program in place before its
         // shortcuts or uninstall entry exist. Its next start completes registration.
         if installing || before.as_deref() != Some(value) {
-            shortcuts::write(&self.link, &self.exe, "", DISPLAY, shortcuts::LAUNCHER_ID)?;
+            shortcuts::write(
+                &self.link,
+                &self.exe,
+                "",
+                DISPLAY,
+                shortcuts::LAUNCHER_ID,
+                0,
+            )?;
             shortcuts::refresh_game(&self.exe, true)?;
             shortcuts::refresh_icons(&self.exe, &self.link);
         }
@@ -205,6 +212,7 @@ fn dialogue(prompt: Prompt<'_>) -> Result<Choice> {
     use slint::winit_030::{EventResult, WinitWindowAccessor};
 
     let window = SetupWindow::new()?;
+    crate::register_inter_fallback();
     let weak = window.as_weak();
     let mut cursor = None;
     window.window().on_winit_window_event(move |_, event| {
@@ -272,6 +280,9 @@ pub(super) fn startup(current: &Path, args: &[OsString]) -> Result<bool> {
     if same_file(current, &places.exe) {
         places.register(install)?;
         return Ok(false);
+    }
+    if !install && crate::home::portable_at(current) && !args.iter().any(|s| s == "--play") {
+        let _ = shortcuts::refresh_desktop(current, None);
     }
     super::first_launch(
         current,

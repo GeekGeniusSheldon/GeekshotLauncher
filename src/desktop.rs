@@ -55,7 +55,11 @@ impl Menu {
         let entry = format!(
             "[Desktop Entry]\nType=Application\nName=Longshot Launcher\nComment=Install Longshot's builder, build the game from your own copy, and play\nExec={quoted}\nTryExec={image}\nIcon={icon}\nTerminal=false\nCategories=Game;\nStartupWMClass=longshot-launcher\n"
         );
-        write(&self.icon, include_bytes!("../assets/longshot.png"), false)?;
+        write(
+            &self.icon,
+            include_bytes!("../assets/longshot-hero.png"),
+            false,
+        )?;
         write(&self.entry, entry.as_bytes(), true)
     }
 
@@ -148,6 +152,10 @@ mod tests {
         menu.install(&old)?;
         assert_eq!(menu.installed_target().as_ref(), Some(&old));
         menu.install(&moved)?;
+        assert_eq!(
+            fs::read(&menu.icon)?,
+            include_bytes!("../assets/longshot-hero.png")
+        );
         assert_eq!(menu.installed_target().as_ref(), Some(&moved));
         assert!(fs::read_to_string(&menu.entry)?.contains("100%%.AppImage"));
         assert!(menu.remove_for(&old).is_err());

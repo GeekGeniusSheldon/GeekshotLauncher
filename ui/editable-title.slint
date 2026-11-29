@@ -1,4 +1,4 @@
-import { Ink } from "widgets.slint";
+import { Ink, Typography } from "widgets.slint";
 import { TextField } from "text-field.slint";
 
 export component EditableTitle inherits Rectangle {
@@ -33,9 +33,10 @@ export component EditableTitle inherits Rectangle {
             width: min(self.preferred-width, max(0px, parent.width - (root.enabled ? 38px : 0px)));
             text: root.title;
             color: Ink.text;
+            font-family: Typography.display-family;
             font-size: root.size;
-            font-weight: 800;
-            letter-spacing: -0.6px;
+            font-weight: Typography.display-weight;
+            letter-spacing: Typography.display-tracking * self.font-size;
             vertical-alignment: center;
             wrap: word-wrap;
         }

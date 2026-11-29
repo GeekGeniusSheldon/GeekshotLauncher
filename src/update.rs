@@ -356,6 +356,8 @@ fn apply(offer: &Offer, progress: impl FnMut(u64)) -> Result<PathBuf> {
     let current =
         current_file().context("Start the installed launcher or its AppImage to update it.")?;
     apply_to(&current, offer, progress)?;
+    #[cfg(windows)]
+    let _ = shortcuts::refresh_desktop(&current, Some(&beside(&current, ".old")));
     Ok(current)
 }
 
@@ -440,7 +442,11 @@ pub fn startup(args: &[OsString]) -> Result<bool> {
     }
     let current = current_file();
     if args.len() == 1 && args[0] == "--rollback" {
-        rollback(&current.context("Rollback requires the launcher executable or its AppImage.")?)?;
+        let current =
+            current.context("Rollback requires the launcher executable or its AppImage.")?;
+        rollback(&current)?;
+        #[cfg(windows)]
+        let _ = shortcuts::refresh_desktop(&current, Some(&beside(&current, ".rolledback")));
         println!("The earlier launcher is back in place. Start it again.");
         return Ok(true);
     }

@@ -1,14 +1,16 @@
 //! Local session logs from the launcher and selected build. Logs are only read on this page.
 mod entries;
 mod transcript;
-use crate::{Game, LogEntry, Logbook, MainWindow, game, players};
+use crate::{Game, LogEntry, LogSession, Logbook, MainWindow, game, i18n, players};
 use anyhow::{Context, Result, ensure};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use chrono::{DateTime, Local};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
     time::SystemTime,
 };
 pub(crate) use transcript::{BuildLog, Transcript};
@@ -22,44 +24,231 @@ fn visible_build_log(ui: &MainWindow) -> BuildLog {
     }
 }
 
-const SESSIONS: [(&str, &str); 6] = [
-    ("Launcher · current session", "launcher.log"),
-    ("Build · latest session", "last-build.log"),
-    ("Launch · latest session", "last-launch.log"),
-    ("Launcher · previous session", "launcher.1.log"),
-    ("Play shortcut", "play.log"),
-    ("Play shortcut · previous session", "play.1.log"),
-];
-
-fn add_files(
-    rows: &mut Vec<(&'static str, PathBuf)>,
-    folder: &Path,
-    names: &[(&'static str, &str)],
-) {
-    if !players::is_dir(folder) {
-        return;
-    }
-    rows.extend(names.iter().filter_map(|&(label, filename)| {
-        let path = folder.join(filename);
-        players::is_file(&path).then_some((label, path))
-    }));
+/// Where a log lives: the selected build's `logs` folder, or the launcher's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Folder {
+    Build,
+    Launcher,
 }
 
-fn available(root: &Path) -> Vec<(&'static str, PathBuf)> {
-    let mut rows = Vec::new();
-    if let Ok(build) = game::selected_build(root) {
-        add_files(
-            &mut rows,
-            &build.join("logs"),
-            &[
-                ("Game · latest session", "longshot_log.txt"),
-                ("Game · previous session", "longshot_log.1.txt"),
-                ("Game · update", "longshot_update.log"),
-            ],
-        );
+/// One log the page can show. The file name is its stable key; the names are English catalog keys.
+#[derive(Debug)]
+pub(crate) struct Source {
+    pub folder: Folder,
+    pub file: &'static str,
+    pub group: &'static str,
+    pub name: &'static str,
+    pub title: &'static str,
+}
+
+const LATEST_GAME: &str = i18n::key("LATEST GAME");
+const LAUNCHER: &str = i18n::key("LAUNCHER");
+const EARLIER: &str = i18n::key("EARLIER");
+
+/// Every log in the order the page lists them, grouped by what a player looks for after a problem:
+/// the latest game run, what the launcher itself did, then older copies.
+pub(crate) const SOURCES: [Source; 9] = [
+    Source {
+        folder: Folder::Build,
+        file: "longshot_log.txt",
+        group: LATEST_GAME,
+        name: i18n::key("Game"),
+        title: i18n::key("Game · latest session"),
+    },
+    Source {
+        folder: Folder::Launcher,
+        file: "last-launch.log",
+        group: LATEST_GAME,
+        name: i18n::key("Game launch"),
+        title: i18n::key("Game launch · latest session"),
+    },
+    Source {
+        folder: Folder::Build,
+        file: "longshot_update.log",
+        group: LATEST_GAME,
+        name: i18n::key("Game update"),
+        title: i18n::key("Game update"),
+    },
+    Source {
+        folder: Folder::Launcher,
+        file: "launcher.log",
+        group: LAUNCHER,
+        name: i18n::key("Launcher (running)"),
+        title: i18n::key("Launcher · this session"),
+    },
+    Source {
+        folder: Folder::Launcher,
+        file: "last-build.log",
+        group: LAUNCHER,
+        name: i18n::key("Latest build"),
+        title: i18n::key("Latest build"),
+    },
+    // The shortcut appends to play.log and only rotates it when it grows large.
+    Source {
+        folder: Folder::Launcher,
+        file: "play.log",
+        group: LAUNCHER,
+        name: i18n::key("Play shortcut"),
+        title: i18n::key("Play shortcut"),
+    },
+    Source {
+        folder: Folder::Build,
+        file: "longshot_log.1.txt",
+        group: EARLIER,
+        name: i18n::key("Game"),
+        title: i18n::key("Game · previous session"),
+    },
+    Source {
+        folder: Folder::Launcher,
+        file: "launcher.1.log",
+        group: EARLIER,
+        name: i18n::key("Launcher"),
+        title: i18n::key("Launcher · previous session"),
+    },
+    Source {
+        folder: Folder::Launcher,
+        file: "play.1.log",
+        group: EARLIER,
+        name: i18n::key("Play shortcut (older)"),
+        title: i18n::key("Play shortcut · older entries"),
+    },
+];
+
+/// The logs that exist, in page order. `build` is the selected build's `logs` folder, when there is one.
+fn present(build: Option<&Path>, launcher: &Path) -> Vec<(&'static Source, PathBuf)> {
+    let usable = |folder: &Path| players::is_dir(folder).then(|| folder.to_owned());
+    let (build, launcher) = (build.and_then(usable), usable(launcher));
+    SOURCES
+        .iter()
+        .filter_map(|source| {
+            let folder = match source.folder {
+                Folder::Build => build.as_ref(),
+                Folder::Launcher => launcher.as_ref(),
+            }?;
+            let path = folder.join(source.file);
+            players::is_file(&path).then_some((source, path))
+        })
+        .collect()
+}
+
+/// The logs that exist for this launcher home, in page order, with their paths.
+pub(crate) fn available(root: &Path) -> Vec<(&'static Source, PathBuf)> {
+    let build = game::selected_build(root)
+        .ok()
+        .map(|build| build.join("logs"));
+    present(build.as_deref(), &root.join("logs"))
+}
+
+/// How long ago a log last changed, in the player's language.
+fn ago(then: DateTime<Local>, now: DateTime<Local>, language: &str) -> String {
+    // Each message is a literal in a `tr(...)` call, where scripts/translations.py finds it.
+    let tr = |text| crate::i18n::lookup(language, text);
+    let fill = |pattern: String, n: i64| pattern.replace("{0}", &n.to_string());
+    let seconds = (now - then).num_seconds().max(0);
+    let days = (now.date_naive() - then.date_naive()).num_days();
+    if seconds < 60 {
+        tr("just now")
+    } else if seconds < 3600 {
+        fill(tr("{0} min ago"), seconds / 60)
+    } else if seconds < 86_400 {
+        fill(tr("{0} h ago"), seconds / 3600)
+    } else if days <= 1 {
+        tr("yesterday")
+    } else {
+        fill(tr("{0} days ago"), days)
     }
-    add_files(&mut rows, &root.join("logs"), &SESSIONS);
-    rows
+}
+
+fn errors_text(errors: usize, language: &str) -> String {
+    match errors {
+        0 => String::new(),
+        1 => crate::i18n::lookup(language, "1 error"),
+        n => crate::i18n::lookup(language, "{0} errors").replace("{0}", &n.to_string()),
+    }
+}
+
+type Stamp = (u64, Option<SystemTime>);
+static ERRORS: LazyLock<Mutex<HashMap<PathBuf, (Stamp, usize)>>> = LazyLock::new(Default::default);
+
+/// Errors in the part of a log the viewer shows (its last MiB), counted once per size and change time.
+/// A log that can't be read shows no count and is tried again next time.
+fn errors(path: &Path, stamp: Stamp) -> usize {
+    let mut cache = ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(seen, count)) = cache.get(path)
+        && seen == stamp
+    {
+        return count;
+    }
+    let Ok((rows, _)) = preview(path) else {
+        return 0;
+    };
+    let count = rows.iter().filter(|row| row.level == "ERROR").count();
+    cache.insert(path.to_owned(), (stamp, count));
+    count
+}
+
+/// The sidebar rows: each log's names, its group heading on the first row of the group, and
+/// when it changed with its error count.
+fn sessions(
+    present: &[(&'static Source, PathBuf)],
+    now: DateTime<Local>,
+    language: &str,
+) -> Vec<LogSession> {
+    let mut group = "";
+    present
+        .iter()
+        .map(|(source, path)| {
+            let meta = path.metadata().ok();
+            let modified = meta.as_ref().and_then(|m| m.modified().ok());
+            let stamp = (meta.as_ref().map_or(0, fs::Metadata::len), modified);
+            let heading = if source.group == group {
+                ""
+            } else {
+                source.group
+            };
+            group = source.group;
+            LogSession {
+                key: source.file.into(),
+                heading: heading.into(),
+                name: source.name.into(),
+                title: source.title.into(),
+                when: modified
+                    .map(|t| ago(t.into(), now, language))
+                    .unwrap_or_default()
+                    .into(),
+                errors: errors_text(errors(path, stamp), language).into(),
+            }
+        })
+        .collect()
+}
+
+/// The row to show after a refresh: the log that was selected, wherever it now is, or the first.
+fn position(rows: &[LogSession], key: Option<&str>) -> Option<usize> {
+    key.and_then(|key| rows.iter().position(|row| row.key == key))
+        .or_else(|| (!rows.is_empty()).then_some(0))
+}
+
+/// Put the rows in the list. When the same logs are listed, the rows change in place, so the row
+/// that has keyboard focus keeps it after Enter or a refresh.
+fn show(book: &Logbook<'_>, rows: Vec<LogSession>) {
+    let model = book.get_sessions();
+    if let Some(list) = model.as_any().downcast_ref::<VecModel<LogSession>>()
+        && list.row_count() == rows.len()
+        && list.iter().zip(&rows).all(|(old, new)| old.key == new.key)
+    {
+        for (index, row) in rows.into_iter().enumerate() {
+            if list.row_data(index).as_ref() != Some(&row) {
+                list.set_row_data(index, row);
+            }
+        }
+    } else {
+        book.set_sessions(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+fn selected_key(book: &Logbook<'_>) -> Option<SharedString> {
+    let index = usize::try_from(book.get_selected()).ok()?;
+    Some(book.get_sessions().row_data(index)?.key)
 }
 
 fn local(time: SystemTime) -> chrono::DateTime<chrono::Local> {
@@ -108,7 +297,11 @@ const INDEX: &str = "index.txt";
 /// Saves every log the page lists into one zip at `out`: each under its own file name, and an
 /// index.txt that names the launcher, the selected game and each file. It stays on this PC.
 fn save_all(root: &Path, out: &Path) -> Result<()> {
-    let logs = available(root);
+    // The index names each log by its English title; the zip holds each under its file name.
+    let logs: Vec<_> = available(root)
+        .into_iter()
+        .map(|(source, path)| (source.title, path))
+        .collect();
     ensure!(!logs.is_empty(), "There is no local session log to save.");
     let header = format!(
         "Longshot Launcher logs\nLauncher: {}\nGame: {}\nSaved: {}\n",
@@ -173,7 +366,8 @@ fn write_bundle(out: &Path, header: &str, logs: &[(&str, PathBuf)]) -> Result<()
 
 const PREVIEW_BYTES: u64 = 1 << 20;
 
-fn read_session(path: &Path) -> Result<(ModelRc<LogEntry>, bool)> {
+/// The rows the viewer shows (the log's last MiB), and whether earlier lines were left out.
+fn preview(path: &Path) -> Result<(Vec<LogEntry>, bool)> {
     ensure!(
         path.parent().is_some_and(players::is_dir) && players::is_file(path),
         "Choose a regular session log."
@@ -201,7 +395,12 @@ fn read_session(path: &Path) -> Result<(ModelRc<LogEntry>, bool)> {
         .skip(usize::from(partial))
         .filter_map(|line| reader.line(line))
         .collect::<Vec<_>>();
-    Ok((ModelRc::new(VecModel::from(rows)), start != 0))
+    Ok((rows, start != 0))
+}
+
+fn read_session(path: &Path) -> Result<(ModelRc<LogEntry>, bool)> {
+    let (rows, tail) = preview(path)?;
+    Ok((ModelRc::new(VecModel::from(rows)), tail))
 }
 
 fn raw(ui: &MainWindow, path: &Path) -> slint::SharedString {
@@ -221,25 +420,24 @@ fn raw(ui: &MainWindow, path: &Path) -> slint::SharedString {
     }
 }
 
+/// The selected log's path, found by its file name so a renamed or translated label cannot change it.
 fn selected(ui: &MainWindow, home: &Path) -> Option<PathBuf> {
-    let book = ui.global::<Logbook>();
-    let name = book
-        .get_sessions()
-        .row_data(usize::try_from(book.get_selected()).ok()?)?;
+    let key = selected_key(&ui.global::<Logbook>())?;
     available(home)
         .into_iter()
-        .find(|(label, _)| *label == name.as_str())
+        .find(|(source, _)| source.file == key.as_str())
         .map(|(_, path)| path)
 }
+
 pub fn refresh(ui: &MainWindow, root: &Path) -> Result<()> {
     let book = ui.global::<Logbook>();
-    let sessions = available(root);
-    let labels: Vec<_> = sessions.iter().map(|(label, _)| (*label).into()).collect();
-    book.set_sessions(ModelRc::new(VecModel::from(labels)));
-    let index = usize::try_from(book.get_selected())
-        .unwrap_or(0)
-        .min(sessions.len().saturating_sub(1));
-    if let Some((_, path)) = sessions.get(index) {
+    let key = selected_key(&book);
+    let present = available(root);
+    let language = ui.global::<crate::Locale>().get_language();
+    let rows = sessions(&present, Local::now(), &language);
+    let index = position(&rows, key.as_deref());
+    show(&book, rows);
+    if let Some((index, (_, path))) = index.and_then(|i| Some((i, present.get(i)?))) {
         book.set_selected(index as i32);
         let (rows, tail) = read_session(path)?;
         book.set_rows(rows);
@@ -382,6 +580,7 @@ pub fn bind(ui: &MainWindow, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use std::time::Duration;
     use zip::ZipArchive;
 
@@ -441,6 +640,65 @@ mod tests {
         Ok(())
     }
 
+    fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(2026, 11, day, hour, minute, 0)
+            .single()
+            .expect("a plain local time")
+    }
+
+    fn write(path: &Path, text: &str, modified: DateTime<Local>) -> Result<()> {
+        fs::write(path, text)?;
+        File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(modified.into())?;
+        Ok(())
+    }
+
+    /// A launcher logs folder and a build logs folder holding every known log.
+    fn folders() -> Result<(tempfile::TempDir, PathBuf, PathBuf)> {
+        let root = tempfile::tempdir()?;
+        let (build, launcher) = (root.path().join("build"), root.path().join("launcher"));
+        fs::create_dir_all(&build)?;
+        fs::create_dir_all(&launcher)?;
+        for source in &SOURCES {
+            let folder = match source.folder {
+                Folder::Build => &build,
+                Folder::Launcher => &launcher,
+            };
+            write(&folder.join(source.file), "", at(28, 12, 0))?;
+        }
+        Ok((root, build, launcher))
+    }
+
+    #[test]
+    fn logs_are_grouped_latest_game_then_launcher_then_earlier() -> Result<()> {
+        let (_root, build, launcher) = folders()?;
+        let rows = sessions(&present(Some(&build), &launcher), at(28, 12, 0), "en-US");
+        let listed: Vec<_> = rows
+            .iter()
+            .map(|row| (row.heading.as_str(), row.name.as_str(), row.key.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("LATEST GAME", "Game", "longshot_log.txt"),
+                ("", "Game launch", "last-launch.log"),
+                ("", "Game update", "longshot_update.log"),
+                ("LAUNCHER", "Launcher (running)", "launcher.log"),
+                ("", "Latest build", "last-build.log"),
+                ("", "Play shortcut", "play.log"),
+                ("EARLIER", "Game", "longshot_log.1.txt"),
+                ("", "Launcher", "launcher.1.log"),
+                ("", "Play shortcut (older)", "play.1.log"),
+            ]
+        );
+        let unique: std::collections::HashSet<_> = SOURCES.iter().map(|s| s.file).collect();
+        assert_eq!(unique.len(), SOURCES.len(), "each file is its own key");
+        Ok(())
+    }
+
     #[test]
     fn save_all_refuses_an_empty_list_and_keeps_names_apart() -> Result<()> {
         let home = tempfile::tempdir()?;
@@ -466,6 +724,146 @@ mod tests {
         assert_eq!(files[1].1, "launcher");
         assert!(files[3].1.starts_with("Header\n\nFiles:\n"));
         assert!(files[3].1.contains("launcher.1.log  not included: "));
+        Ok(())
+    }
+
+    #[test]
+    fn each_row_says_when_its_log_changed_and_its_errors() -> Result<()> {
+        let (_root, build, launcher) = folders()?;
+        let now = at(28, 12, 0);
+        write(
+            &launcher.join("last-build.log"),
+            "2026-11-28T10:00:00Z  {\"v\":1,\"type\":\"error\",\"text\":\"A unit failed\"}\n",
+            at(28, 10, 0),
+        )?;
+        write(
+            &build.join("longshot_log.1.txt"),
+            "12:00:00.000 [ERROR] One\n12:00:01.000 [ERROR] Two\n",
+            at(27, 9, 0),
+        )?;
+        let rows = sessions(&present(Some(&build), &launcher), now, "fr");
+        let row = |key: &str| rows.iter().find(|row| row.key == key).expect("listed");
+        let latest_build = row("last-build.log");
+        assert_eq!(latest_build.when, "il y a 2 h");
+        assert_eq!(latest_build.errors, "1 erreur");
+        assert_eq!(latest_build.title, "Latest build");
+        let earlier = row("longshot_log.1.txt");
+        assert_eq!(earlier.when, "hier");
+        assert_eq!(earlier.errors, "2 erreurs");
+        assert_eq!(earlier.name, "Game");
+        assert_eq!(earlier.title, "Game · previous session");
+        let clean = row("launcher.log");
+        assert_eq!(clean.when, "à l'instant");
+        assert_eq!(clean.errors, "");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_logs_and_groups_are_hidden() -> Result<()> {
+        let (_root, build, launcher) = folders()?;
+        for file in ["longshot_log.txt", "launcher.1.log", "play.1.log"] {
+            fs::remove_file(build.join(file)).or_else(|_| fs::remove_file(launcher.join(file)))?;
+        }
+        fs::remove_file(build.join("longshot_log.1.txt"))?;
+        let rows = sessions(&present(Some(&build), &launcher), at(28, 12, 0), "en-US");
+        let headed: Vec<_> = rows
+            .iter()
+            .map(|row| (row.heading.as_str(), row.key.as_str()))
+            .collect();
+        // The heading moves to the first log left in its group; an empty group disappears.
+        assert_eq!(
+            headed,
+            [
+                ("LATEST GAME", "last-launch.log"),
+                ("", "longshot_update.log"),
+                ("LAUNCHER", "launcher.log"),
+                ("", "last-build.log"),
+                ("", "play.log"),
+            ]
+        );
+        // With no selected build, only the launcher's own logs are listed.
+        let launcher_only = present(None, &launcher);
+        assert!(
+            launcher_only
+                .iter()
+                .all(|(s, _)| s.folder == Folder::Launcher)
+        );
+        assert_eq!(launcher_only.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn every_name_title_and_heading_is_translated() {
+        for source in &SOURCES {
+            for text in [source.group, source.name, source.title] {
+                assert_ne!(
+                    crate::i18n::lookup("fr", text),
+                    text,
+                    "{text} has no French translation"
+                );
+            }
+        }
+        assert_eq!(
+            crate::i18n::lookup("fr", "Game · previous session"),
+            "Jeu · session précédente"
+        );
+    }
+
+    #[test]
+    fn times_read_as_how_long_ago() {
+        let now = at(28, 12, 0);
+        let cases = [
+            (at(28, 11, 59) + chrono::Duration::seconds(30), "just now"),
+            (at(28, 11, 59), "1 min ago"),
+            (at(28, 11, 0) + chrono::Duration::seconds(1), "59 min ago"),
+            (at(28, 11, 0), "1 h ago"),
+            (at(27, 12, 1), "23 h ago"),
+            (at(27, 12, 0), "yesterday"),
+            (at(28, 11, 48), "12 min ago"),
+            (at(28, 10, 0), "2 h ago"),
+            (at(27, 13, 0), "23 h ago"),
+            (at(27, 9, 0), "yesterday"),
+            (at(26, 23, 0), "2 days ago"),
+            (at(18, 12, 0), "10 days ago"),
+            // A clock set back still reads as recent rather than negative.
+            (at(28, 12, 5), "just now"),
+        ];
+        for (then, expected) in cases {
+            assert_eq!(ago(then, now, "en-US"), expected);
+        }
+        assert_eq!(ago(at(28, 11, 48), now, "fr"), "il y a 12 min");
+        assert_eq!(ago(at(27, 9, 0), now, "fr"), "hier");
+    }
+
+    #[test]
+    fn errors_are_counted_as_the_viewer_filter_shows_them() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("longshot_log.txt");
+        let log = "12:00:01.000 [INFO] Starting\n12:00:02.000 [ERROR] Audio device lost\n\
+                   12:00:03.000 [WARN] Slow frame\n12:00:04.000 [FATAL] Out of memory\n";
+        write(&path, log, at(28, 12, 0))?;
+        let stamp = |path: &Path| -> Result<Stamp> {
+            let meta = path.metadata()?;
+            Ok((meta.len(), meta.modified().ok()))
+        };
+        let (rows, _) = preview(&path)?;
+        let shown = rows.iter().filter(|row| row.level == "ERROR").count();
+        assert_eq!(errors(&path, stamp(&path)?), shown);
+        assert_eq!(shown, 2);
+        assert_eq!(errors_text(2, "en-US"), "2 errors");
+        assert_eq!(errors_text(1, "fr"), "1 erreur");
+        assert_eq!(errors_text(0, "en-US"), "");
+        // A log rewritten at the same size is counted again once its change time moves.
+        let same_size = log
+            .replace("[ERROR]", "[INFO] ")
+            .replace("[FATAL]", "[INFO] ");
+        assert_eq!(same_size.len(), log.len());
+        write(&path, &same_size, at(28, 12, 1))?;
+        assert_eq!(errors(&path, stamp(&path)?), 0);
+        // A log that can't be read has no count, and isn't remembered as clean.
+        let missing = root.path().join("gone.log");
+        assert_eq!(errors(&missing, (1, None)), 0);
+        assert!(!ERRORS.lock().unwrap().contains_key(&missing));
         Ok(())
     }
 
@@ -504,5 +902,25 @@ mod tests {
             bundle_name(saved.unwrap()),
             "longshot-logs-2026-11-28-1405.zip"
         );
+    }
+
+    #[test]
+    fn selection_follows_the_file_not_the_row_or_label() -> Result<()> {
+        let (_root, build, launcher) = folders()?;
+        let now = at(28, 12, 0);
+        fs::remove_file(build.join("longshot_log.txt"))?;
+        let before = sessions(&present(Some(&build), &launcher), now, "en-US");
+        let launcher_row = position(&before, Some("launcher.log")).expect("listed");
+        // A new game log appears above it: the same file stays selected.
+        write(&build.join("longshot_log.txt"), "", now)?;
+        let after = sessions(&present(Some(&build), &launcher), now, "fr");
+        let index = position(&after, Some("launcher.log")).expect("still listed");
+        assert_eq!(after[index].key, "launcher.log");
+        assert_eq!(index, launcher_row + 1);
+        // A log that went away falls back to the first row; nothing listed selects nothing.
+        assert_eq!(position(&after, Some("missing.log")), Some(0));
+        assert_eq!(position(&after, None), Some(0));
+        assert_eq!(position(&[], Some("launcher.log")), None);
+        Ok(())
     }
 }

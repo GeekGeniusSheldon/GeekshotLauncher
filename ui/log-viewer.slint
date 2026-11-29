@@ -3,8 +3,11 @@ import { Action, Ink, Locale } from "widgets.slint";
 import { TextField } from "text-field.slint";
 
 export struct LogEntry { time: string, level: string, source: string, message: string }
+// A log in the Logs page list. `key` is its file name; `heading`, `name` and `title` are catalog keys,
+// `heading` only on the first log of its group. `when` and `errors` are already in the player's language.
+export struct LogSession { key: string, heading: string, name: string, title: string, when: string, errors: string }
 export global Logbook {
-    in property <[string]> sessions;
+    in property <[LogSession]> sessions;
     in property <[LogEntry]> rows;
     in property <bool> tail;
     in property <int> selected;

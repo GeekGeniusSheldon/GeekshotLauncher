@@ -1,9 +1,79 @@
 import { Logbook, LogViewer } from "log-viewer.slint";
 export { Logbook }
 import { PageList } from "scroll-view.slint";
-import { Page, Action, Ink, Locale, Kicker } from "widgets.slint";
+import { Page, Action, Ink, Locale, Kicker, Pressable } from "widgets.slint";
+import { Hint } from "settings-row.slint";
+
+// A log in the sidebar: its name, then when it last changed and how many errors it holds.
+component LogItem inherits Rectangle {
+    in property <string> label;
+    in property <string> when;
+    in property <string> errors;
+    in property <bool> selected;
+    callback clicked;
+    height: max(50px, text.preferred-height + 14px);
+    border-radius: 10px;
+    background: root.selected || key.hovered ? Ink.selected : transparent;
+    border-width: (Ink.focus-visible && key.has-focus) ? 3px : 0px;
+    border-color: Ink.mustard;
+    accessible-role: list-item;
+    accessible-label: root.label;
+    accessible-description: root.errors == "" ? root.when : root.when + ", " + root.errors;
+    accessible-item-selected: root.selected;
+    accessible-item-selectable: true;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 9px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.selected ? Ink.mustard : Ink.line;
+        }
+
+        text := VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+
+            Text {
+                text: root.label;
+                color: Ink.text;
+                font-size: 15px;
+                font-weight: root.selected ? 700 : 600;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 5px;
+
+                Hint {
+                    text: root.when;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+
+                if root.errors != "": Hint {
+                    text: "· " + root.errors;
+                    color: #ee9077;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    key := Pressable {
+        activate => { root.clicked(); }
+    }
+}
+
 export component LogsPage inherits HorizontalLayout {
-    width: 100%; height: 100%;
     sidebar := VerticalLayout {
         width: min(330px, root.width * 0.29);
         padding: 24px;
@@ -18,8 +88,10 @@ export component LogsPage inherits HorizontalLayout {
         }
 
         VerticalLayout {
-            padding-top: 4px;
-            padding-bottom: 4px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: sidebar.spacing + 4px;
+
             Action {
                 height: 52px;
                 primary: true;
@@ -28,29 +100,41 @@ export component LogsPage inherits HorizontalLayout {
                 enabled: Logbook.sessions.length > 0;
                 clicked => { Logbook.save-all(); }
             }
-        }
 
-        Text {
-            text: Locale.t("Attach the zip to a bug report.");
-            color: Ink.muted;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-
-        Kicker {
-            text: Locale.t("LOCAL SESSIONS");
+            Text {
+                text: Locale.t("Attach the zip to a bug report.");
+                color: Ink.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
         }
 
         PageList {
             VerticalLayout {
                 alignment: start;
-                spacing: 8px;
-                for name[i] in Logbook.sessions: Action {
-                    label: Locale.t(name);
-                    selected: i == Logbook.selected;
-                    clicked => { Logbook.select(i); }
+                spacing: 4px;
+                for session[i] in Logbook.sessions: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: session.heading != "" && i > 0 ? 12px : 0px;
+
+                    if session.heading != "": Kicker {
+                        text: Locale.t(session.heading);
+                    }
+
+                    LogItem {
+                        label: Locale.t(session.name);
+                        when: session.when;
+                        errors: session.errors;
+                        selected: i == Logbook.selected;
+                        clicked => { Logbook.select(i); }
+                    }
                 }
             }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Ink.line;
         }
 
         Action {
@@ -76,7 +160,7 @@ export component LogsPage inherits HorizontalLayout {
                     spacing: 14px;
 
                     Text {
-                        text: Logbook.selected >= 0 ? Locale.t(Logbook.sessions[Logbook.selected]) : Locale.t("No log selected");
+                        text: Logbook.selected >= 0 ? Locale.t(Logbook.sessions[Logbook.selected].title) : Locale.t("No log selected");
                         color: Ink.text;
                         font-weight: 800;
                         font-size: 28px;

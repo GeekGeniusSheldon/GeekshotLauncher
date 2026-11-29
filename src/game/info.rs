@@ -110,13 +110,8 @@ pub(super) fn describe(context: &Context, version: &Path) -> anyhow::Result<Desc
             .as_str()
             .context("Missing build folder.")?,
     );
+    let output = build_folder(version, reported)?;
     let builds = version.join("builds");
-    let parent = reported.parent().context("Missing builds folder.")?;
-    anyhow::ensure!(
-        parent == builds || (cfg!(windows) && parent.canonicalize()? == builds.canonicalize()?),
-        "The builder reported a folder outside this version."
-    );
-    let output = builds.join(reported.file_name().context("Missing build folder name.")?);
     anyhow::ensure!(
         !super::versions::linked(&builds) && !super::versions::linked(&output),
         "Linked build folder"
@@ -126,6 +121,18 @@ pub(super) fn describe(context: &Context, version: &Path) -> anyhow::Result<Desc
         up_to_date: info["build"]["up_to_date"] == true,
         folder: output,
     })
+}
+
+/// The build folder the builder reported, spelled under this version's `builds`. A linked home (`/home` ->
+/// `/var/home` on Fedora Atomic) can give the builder a different spelling of the same folder.
+fn build_folder(version: &Path, reported: &Path) -> anyhow::Result<PathBuf> {
+    use anyhow::Context as _;
+    let builds = version.join("builds");
+    anyhow::ensure!(
+        super::versions::is_build_in(reported, &builds),
+        "The builder reported a folder outside this version."
+    );
+    Ok(builds.join(reported.file_name().context("Missing build folder name.")?))
 }
 
 /// Launches from Steam or desktop shortcuts have no window probe. Resolve the
@@ -147,4 +154,30 @@ pub(super) fn folder(version: &Path, profile: &Path) -> PathBuf {
 
 pub(super) fn invalidate() {
     PROBE.with_borrow_mut(|p| *p = None);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_reported_under_the_real_home_is_inside_the_linked_version() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let real_home = temp.path().join("var/home");
+        let version = real_home.join("player/versions/nightly-920");
+        std::fs::create_dir_all(version.join("builds/default"))?;
+        std::os::unix::fs::symlink(&real_home, temp.path().join("home"))?;
+        let linked = temp.path().join("home/player/versions/nightly-920");
+
+        let folder = build_folder(&linked, &version.join("builds/default"))?;
+        assert_eq!(folder, linked.join("builds/default"));
+        assert!(
+            build_folder(
+                &linked,
+                &real_home.join("player/versions/other/builds/default")
+            )
+            .is_err()
+        );
+        Ok(())
+    }
 }

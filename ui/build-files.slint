@@ -292,6 +292,7 @@ component Options inherits VerticalLayout {
             GameLanguageDropdown {
                 max-width: Ink.form-control-width;
                 accessible-label: Locale.t("Game language");
+                stock-only: true;
                 code: Game.language;
                 chosen(code) => { Game.language = code; }
             }

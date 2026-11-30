@@ -330,7 +330,6 @@ pub(super) fn built_language(folder: &Path) -> Option<String> {
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .find_map(crate::players::language_code)
     })
-    .map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -144,6 +144,9 @@ export global Game {
     in-out property <[string]> languages;
     // (each of languages by its own name, in the same order: what the Game language dropdowns show)
     in-out property <[string]> language-names;
+    // (the game's own 16 alone, by code and by name: what a build can be asked for, so the build wizard's dropdown)
+    in-out property <[string]> stock-languages;
+    in-out property <[string]> stock-language-names;
     in-out property <bool> dlss;
     in-out property <bool> fsr;
     in-out property <bool> xess;

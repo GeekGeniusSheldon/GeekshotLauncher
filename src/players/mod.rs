@@ -498,7 +498,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<bool> {
                 .get_profiles()
                 .iter()
                 .find(|row| row.id == id)
-                .map(|row| crate::game::language_name(&row.game_language).to_owned())
+                .map(|row| crate::game::language_name(&row.game_language))
                 .unwrap_or_default();
             let locale = ui.global::<crate::Locale>().get_language();
             crate::i18n::lookup(locale.as_str(), "The game language stays {0}: {1}")

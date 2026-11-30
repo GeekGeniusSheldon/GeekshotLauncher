@@ -203,6 +203,7 @@ pub(crate) fn watch(ui: &MainWindow, root: &Path) -> Timer {
             }
             if scanned_mods && mods_visible && previous.mods != now.mods {
                 mods::reload_installed(&ui);
+                game::languages::refresh(&ui, &root, false);
                 previous.mods = now.mods;
             }
         }

@@ -1,5 +1,5 @@
 use super::{
-    LANGS, check_updates, find_files,
+    check_updates, find_files,
     jobs::{Progress, Work, worker},
     process::Context,
     refresh, steam, versions, wizard,
@@ -84,20 +84,9 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
     }
     let state = Arc::new(Mutex::new(Work::default()));
     let g = ui.global::<Game>();
-    g.set_languages(ModelRc::from(
-        LANGS
-            .iter()
-            .map(|s| SharedString::from(*s))
-            .collect::<Vec<_>>()
-            .as_slice(),
-    ));
-    g.set_language_names(ModelRc::from(
-        super::LANGUAGE_NAMES
-            .iter()
-            .map(|s| SharedString::from(*s))
-            .collect::<Vec<_>>()
-            .as_slice(),
-    ));
+    // (the game's 16 at once; the languages the profile's mods add once its builder says them)
+    super::languages::set_models(ui);
+    super::languages::refresh(ui, &home_dir, false);
     g.set_windows(cfg!(windows));
     let session = Rc::new(Bindings {
         window: ui.as_weak(),

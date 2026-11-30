@@ -218,9 +218,16 @@ pub(super) fn open(
     g.set_xess(enabled("xess", "xess") && super::licenses::accepted("xess", &ctx.settings));
     g.set_fsr(enabled("fsr", "fsr4") && super::licenses::accepted("fsr4", &ctx.settings));
     // The profile's language (the player's choice, which the game reads over the build's), else the one the version's
-    // game is in now, so a rebuild or update keeps it.
+    // game is in now, so a rebuild or update keeps it. A mod's language is the profile's alone: a build is asked for the
+    // game's language it is built on, and the profile keeps the mod's (`language_follows_build`).
     let built_language = players::game_language(&ctx.profile)
-        .map(str::to_owned)
+        .and_then(|code| {
+            if super::languages::stock(&code) {
+                Some(code)
+            } else {
+                super::languages::base_of(&code)
+            }
+        })
         .or_else(|| {
             intent
                 .instance()
@@ -929,7 +936,7 @@ mod tests {
         };
         remember_build_options(&prepared, &options, &other)?;
         assert_eq!(home::read_json(&profile_file)?, profile_data);
-        assert_eq!(players::game_language(&profile), Some("zh-Hans"));
+        assert_eq!(players::game_language(&profile).as_deref(), Some("zh-Hans"));
         assert_eq!(home::settings(root)?, settings);
 
         fs::remove_file(other_source)?;

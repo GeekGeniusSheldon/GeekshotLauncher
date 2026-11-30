@@ -43,7 +43,7 @@ pub(super) fn profile_row(profile: &Profile, locale: &str, built: Option<&str>) 
     let game_language = super::language::chosen(&profile.dir)
         .or_else(|| built.and_then(super::language::code))
         .or_else(|| data["language"].as_str().and_then(super::language::code))
-        .unwrap_or("en-US");
+        .unwrap_or_else(|| "en-US".to_owned());
     let last_played = data["last_played"]
         .as_str()
         .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())

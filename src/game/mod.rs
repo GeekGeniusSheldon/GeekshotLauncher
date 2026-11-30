@@ -7,6 +7,7 @@ mod channel;
 mod chooser;
 mod discover;
 mod forecast;
+pub(crate) mod languages;
 mod licenses;
 mod preload;
 mod prune;
@@ -200,12 +201,10 @@ pub(crate) const LANGUAGE_NAMES: &[&str] = &[
     "繁體中文",
 ];
 
-/// A language code's own name ([`LANGUAGE_NAMES`]); the code itself for one the game does not have.
-pub(crate) fn language_name(code: &str) -> &str {
-    LANGS
-        .iter()
-        .position(|known| *known == code)
-        .map_or(code, |index| LANGUAGE_NAMES[index])
+/// A language code's own name ([`LANGUAGE_NAMES`]), or the name of a game language a mod of the profile adds
+/// ([`languages`]); the code itself for one neither has.
+pub(crate) fn language_name(code: &str) -> String {
+    languages::name_of(code)
 }
 
 /// The language the game of a profile's version is in now (its build's language.txt), when the profile has a version and
@@ -217,6 +216,7 @@ pub(crate) fn profile_built_language(home_dir: &Path, profile: &Path) -> Option<
 }
 
 pub fn refresh(ui: &MainWindow, home_dir: &Path) {
+    languages::refresh(ui, home_dir, false);
     let result = (|| -> Result<()> {
         let versions = versions::listed(home_dir)?;
         let profile = players::current_dir(home_dir)?;

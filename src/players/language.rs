@@ -5,7 +5,6 @@
 //! settings at the end of a build when they have none, so every profile it builds has one. A build by an older builder
 //! keeps its language in its language.txt, which an older game reads alone.
 use super::profiles::with_edit_lock;
-use crate::game::LANGS;
 use anyhow::{Context, Result};
 use std::{fs, io::ErrorKind, io::Write, path::Path};
 
@@ -13,18 +12,15 @@ use std::{fs, io::ErrorKind, io::Write, path::Path};
 const SETTINGS: &str = "settings.ini";
 const KEY: &str = "game_language=";
 
-/// A language code as the game spells it, in any case, when the game has it (the first word of `text`).
-pub(crate) fn code(text: &str) -> Option<&'static str> {
-    let word = text.split_whitespace().next()?;
-    LANGS
-        .iter()
-        .copied()
-        .find(|known| known.eq_ignore_ascii_case(word))
+/// A language code as the game spells it, in any case, when the game has it, or a game language's id as a mod of the
+/// profile adds it (`crate::game::languages`) (the first word of `text`).
+pub(crate) fn code(text: &str) -> Option<String> {
+    crate::game::languages::known(text)
 }
 
 /// The language the player chose for this profile, as the game reads it: the settings' last `game_language=` line, when it
 /// names a language the game has.
-pub(crate) fn chosen(profile: &Path) -> Option<&'static str> {
+pub(crate) fn chosen(profile: &Path) -> Option<String> {
     let text = fs::read_to_string(profile.join(SETTINGS)).ok()?;
     text.lines()
         .filter_map(|line| line.strip_prefix(KEY))
@@ -44,7 +40,7 @@ pub(crate) fn choose(
     let language = code(language).context("Choose one of the game's languages.")?;
     with_edit_lock(profile, || {
         idle()?;
-        write(profile, language)
+        write(profile, &language)
     })
 }
 
@@ -82,7 +78,7 @@ pub(crate) fn seed(
         return Ok(Seeded::Had);
     }
     idle()?;
-    write(profile, language)?;
+    write(profile, &language)?;
     Ok(Seeded::Put(before))
 }
 
@@ -114,14 +110,15 @@ pub(crate) fn follow_build(
     let (Some(old), Some(new)) = (chosen(profile), code(language)) else {
         return Ok(false);
     };
-    if old == new {
+    // (a mod's language, which no build is in: a build in the game's language it is built on keeps it)
+    if old == new || crate::game::languages::base_of(&old).as_deref() == Some(new.as_str()) {
         return Ok(false);
     }
     if let Err(error) = idle() {
         eprintln!("The profile's game language stays {old}: {error:#}");
         return Ok(false);
     }
-    write(profile, new)?;
+    write(profile, &new)?;
     Ok(true)
 }
 
@@ -159,10 +156,10 @@ mod tests {
         assert!(!settings.exists());
         choose(profile, "zh-hans", idle)?;
         assert_eq!(fs::read_to_string(&settings)?, "game_language=zh-Hans\n");
-        assert_eq!(chosen(profile), Some("zh-Hans"));
+        assert_eq!(chosen(profile).as_deref(), Some("zh-Hans"));
         // (the game's own lines kept, the old choice replaced, once)
         fs::write(&settings, "fps=60\r\ngame_language=ja\nvsync=1")?;
-        assert_eq!(chosen(profile), Some("ja"));
+        assert_eq!(chosen(profile).as_deref(), Some("ja"));
         choose(profile, "zh-Hant", idle)?;
         assert_eq!(
             fs::read_to_string(&settings)?,
@@ -172,13 +169,13 @@ mod tests {
         let playing = || anyhow::bail!("Close the game first.");
         assert!(choose(profile, "ja", playing).is_err());
         assert!(!follow_build(profile, "ja", playing)?);
-        assert_eq!(chosen(profile), Some("zh-Hant"));
+        assert_eq!(chosen(profile).as_deref(), Some("zh-Hant"));
         // (an update in another language: the choice follows it)
         assert!(follow_build(profile, "zh-Hans", idle)?);
-        assert_eq!(chosen(profile), Some("zh-Hans"));
+        assert_eq!(chosen(profile).as_deref(), Some("zh-Hans"));
         // (a seed only where there is no line: a choice, and even a line the game does not know, is the player's)
         assert_eq!(seed(profile, "ja", idle)?, Seeded::Had);
-        assert_eq!(chosen(profile), Some("zh-Hans"));
+        assert_eq!(chosen(profile).as_deref(), Some("zh-Hans"));
         let fresh = tempfile::tempdir()?;
         // (a game playing the profile: an error, and its settings as they were)
         assert!(seed(fresh.path(), "fr", playing).is_err());
@@ -191,7 +188,7 @@ mod tests {
         let Seeded::Put(before) = seed(fresh.path(), "fr", idle)? else {
             panic!("seeded")
         };
-        assert_eq!(chosen(fresh.path()), Some("fr"));
+        assert_eq!(chosen(fresh.path()).as_deref(), Some("fr"));
         unseed(fresh.path(), before)?;
         assert_eq!(fs::read_to_string(fresh.path().join(SETTINGS))?, "fps=60\n");
         assert_eq!(

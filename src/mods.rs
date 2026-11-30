@@ -21,6 +21,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// A `mod` command of the builder `command` (the profile's, from `game::mod_command`) and its JSON document.
+pub(crate) fn query(command: std::process::Command, words: &[&str]) -> Result<(Value, String)> {
+    builder::execute(command, &builder::args(words))
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Section {
     #[default]
@@ -193,6 +198,9 @@ pub fn bind(ui: &MainWindow, root: &Path) {
                     .zip(state.identity.as_ref().map(|(profile, _)| profile.clone()))
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                // (a mod installed, switched on or off, updated or removed: the Game language choices asked again when
+                // the mods' tree changed)
+                crate::game::languages::refresh(&ui, &root, false);
                 let mods = ui.global::<Mods>();
                 if during_play
                     && ui.global::<crate::Game>().get_playing()

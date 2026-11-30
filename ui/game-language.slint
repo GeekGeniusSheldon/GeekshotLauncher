@@ -4,14 +4,18 @@ import { Game } from "game-model.slint";
 // The game's languages, each by its own name as the game's menu shows it (Game.language-names), while the code
 // (Game.languages: "es-419", "zh-Hans") is what goes in and out. It shows `code`'s language, follows it when it changes,
 // and goes back to it after a choice: a choice that was not saved shows the one that was.
+// `stock-only`: the game's own 16 alone (a build's language), not the ones the profile's mods add.
 export component GameLanguageDropdown inherits Dropdown {
     in property <string> code;
+    in property <bool> stock-only;
+    property <[string]> codes: root.stock-only ? Game.stock-languages : Game.languages;
     callback chosen(string);
-    model: Game.language-names;
-    current-index: max(0, MenuValues.index(Game.languages, root.code));
-    changed code => { self.current-index = max(0, MenuValues.index(Game.languages, root.code)); }
+    model: root.stock-only ? Game.stock-language-names : Game.language-names;
+    current-index: max(0, MenuValues.index(root.codes, root.code));
+    changed code => { self.current-index = max(0, MenuValues.index(root.codes, root.code)); }
+    changed codes => { self.current-index = max(0, MenuValues.index(root.codes, root.code)); }
     selected(_) => {
-        root.chosen(Game.languages[self.current-index]);
-        self.current-index = max(0, MenuValues.index(Game.languages, root.code));
+        root.chosen(root.codes[self.current-index]);
+        self.current-index = max(0, MenuValues.index(root.codes, root.code));
     }
 }

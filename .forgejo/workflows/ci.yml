@@ -26,7 +26,7 @@ jobs:
   # which Forgejo and forge.py count as passed)
   changes:
     name: What the change needs
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.files.outputs.code || 'true' }}
@@ -58,7 +58,7 @@ jobs:
   # gitleaks on the tree (.gitleaks.toml), and the JSON files parse. Always run: they read the whole tree)
   lint:
     name: Lint (actionlint, ShellCheck, gitleaks)
-    runs-on: quick  # (a quick job: the runner kept free for these takes it, or any runner with room)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out source

@@ -14,12 +14,20 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
-/// How long a builder's first `info` may take before its protocol is given up on.
-const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a builder's first `info` may take before its protocol is given up on. A builder that has not run since
+/// the PC started has taken 12 to 15 s on Windows to answer (its 175 MB file read from disk and scanned), so a
+/// slow start is waited for, and only the first one: the answer is remembered ([`save_known`]).
+const PROTOCOL_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The protocols found, kept between runs of the launcher (in its home folder), by program, size and time.
+const KNOWN_FILE: &str = "builder-protocols.json";
 
 /// The builder protocol this launcher speaks (`info`'s `protocol`).
 pub(super) const PROTOCOL: u64 = 2;
@@ -221,18 +229,122 @@ impl std::error::Error for OldBuilder {}
 /// The protocols already asked, by program, its size and time (an update in place changes them).
 type Key = (PathBuf, u64, Option<SystemTime>);
 static PROTOCOLS: Mutex<Option<HashMap<Key, Option<u64>>>> = Mutex::new(None);
+/// The home folder whose [`KNOWN_FILE`] was read into [`PROTOCOLS`].
+static LOADED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// One lock per builder program: a builder is asked once at a time, and the others wait for its answer.
+static ASKING: Mutex<Option<HashMap<PathBuf, Arc<AtomicBool>>>> = Mutex::new(None);
+
+/// The turn to ask one builder, given back when dropped.
+struct Turn(Arc<AtomicBool>);
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 fn key(exe: &Path) -> Option<Key> {
     let meta = std::fs::metadata(exe).ok()?;
     Some((exe.to_owned(), meta.len(), meta.modified().ok()))
 }
 
-/// The protocol the builder `exe` says in `info`; `None` for one that says none (before protocol 2).
+fn nanos(time: Option<SystemTime>) -> Option<u128> {
+    time?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos())
+}
+
+/// What an earlier run of the launcher learned (once per process): a builder whose size and time are the same is the
+/// same builder, so a restart does not wait for a cold program to answer again.
+fn load_known(ctx: &Context) {
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if loaded.as_deref() == Some(ctx.home.as_path()) {
+        return;
+    }
+    *loaded = Some(ctx.home.clone());
+    let Ok(file) = crate::home::read_json(&ctx.home.join(KNOWN_FILE)) else {
+        return;
+    };
+    let mut known = PROTOCOLS.lock().unwrap_or_else(|e| e.into_inner());
+    let known = known.get_or_insert_with(HashMap::new);
+    for row in file["builders"].as_array().into_iter().flatten() {
+        let (Some(path), Some(len), Some(time)) = (
+            row["path"].as_str(),
+            row["size"].as_u64(),
+            row["modified"]
+                .as_str()
+                .and_then(|t| t.parse::<u128>().ok()),
+        ) else {
+            continue;
+        };
+        let Some(key) = key(Path::new(path)) else {
+            continue;
+        };
+        if key.1 == len && nanos(key.2) == Some(time) {
+            known.entry(key).or_insert(row["protocol"].as_u64());
+        }
+    }
+}
+
+/// [`PROTOCOLS`], for the builders still there as they were, written to [`KNOWN_FILE`]. A failure to write is not one
+/// to tell the player: the builder is asked again next time.
+fn save_known(ctx: &Context) {
+    let rows: Vec<_> = PROTOCOLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .flatten()
+        .filter(|(k, _)| key(&k.0).is_some_and(|now| now == **k))
+        .filter_map(|((path, size, time), protocol)| {
+            Some(serde_json::json!({
+                "path": path,
+                "size": size,
+                "modified": nanos(*time)?.to_string(),
+                "protocol": protocol,
+            }))
+        })
+        .collect();
+    let _ = crate::home::write_json(
+        &ctx.home.join(KNOWN_FILE),
+        &serde_json::json!({ "builders": rows }),
+    );
+}
+
+/// Wait for the turn to ask the builder `exe`, or for `cancel`. Whoever has it asks; the others then find the answer.
+fn take_turn(exe: &Path, cancel: &Cancel) -> Result<Turn> {
+    let taken = ASKING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .entry(exe.to_owned())
+        .or_default()
+        .clone();
+    loop {
+        cancel.check()?;
+        if taken
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return Ok(Turn(taken));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The protocol the builder `exe` says in `info`; `None` for one that says none (before protocol 2). A builder asked
+/// by another thread is waited for, not asked again at the same time (each ask that gave up killed the builder
+/// partway through a slow start).
 pub(super) fn protocol(ctx: &Context, exe: &Path) -> Result<Option<u64>> {
+    load_known(ctx);
     if let Some(known) = known_protocol(exe) {
         return Ok(known);
     }
-    let info = info(ctx, exe, PROTOCOL_TIMEOUT, &Cancel::default())?;
+    let cancel = Cancel::default();
+    let _turn = take_turn(exe, &cancel)?;
+    if let Some(known) = known_protocol(exe) {
+        return Ok(known);
+    }
+    let info = ask(ctx, exe, PROTOCOL_TIMEOUT, &cancel)?;
     Ok(info_protocol(&info))
 }
 
@@ -282,13 +394,20 @@ pub(super) fn speaks(ctx: &Context, exe: &Path) -> bool {
     protocol(ctx, exe).is_ok_and(|p| p == Some(PROTOCOL))
 }
 
-/// `info --profile` run, ended after `timeout` or when `cancel` is raised: its event (its protocol remembered).
+/// `info --profile` run, ended after `timeout` or when `cancel` is raised: its event (its protocol remembered). The
+/// time counts from the builder's start, not from the wait for another ask of it to end.
 pub(super) fn info(
     ctx: &Context,
     exe: &Path,
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<serde_json::Value> {
+    let _turn = take_turn(exe, cancel)?;
+    ask(ctx, exe, timeout, cancel)
+}
+
+/// [`info`] by whoever has the turn.
+fn ask(ctx: &Context, exe: &Path, timeout: Duration, cancel: &Cancel) -> Result<serde_json::Value> {
     let cmd = invoke(ctx, exe, Invoke::Info)?;
     let (done, watch) = std::sync::mpsc::channel::<()>();
     let deadline = cancel.clone();
@@ -309,6 +428,7 @@ pub(super) fn info(
     let info = answer?.require("Checking the builder")?;
     ensure!(info.is_object(), "The builder's info is not an object.");
     note_info(exe, &info);
+    save_known(ctx);
     Ok(info)
 }
 
@@ -541,6 +661,80 @@ mod tests {
         let text = format!("{error:#}");
         assert!(text.contains("did not answer"), "{text}");
         assert!(!text.contains("Cancelled"), "{text}");
+        Ok(())
+    }
+
+    /// A fake builder that counts its starts in `<exe>.starts` and says `info` after `pause` seconds.
+    #[cfg(unix)]
+    fn counting_builder(dir: &Path, pause: &str) -> Result<(Context, PathBuf)> {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = dir.join("builder");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\necho x >> \"$0.starts\"\nsleep {pause}\necho '{{\"v\":1,\"type\":\"info\",\"protocol\":2}}'\n"
+            ),
+        )?;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
+        let ctx = Context {
+            home: dir.join("home"),
+            cache: dir.join("cache"),
+            profile: dir.join("profile"),
+            settings: serde_json::json!({}),
+        };
+        std::fs::create_dir_all(&ctx.home)?;
+        Ok((ctx, exe))
+    }
+
+    /// A new run of the launcher, as far as `exe` goes: nothing in memory.
+    #[cfg(unix)]
+    fn restart(exe: &Path) {
+        if let Some(known) = PROTOCOLS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            known.retain(|key, _| key.0 != exe);
+        }
+        *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    #[cfg(unix)]
+    fn starts(exe: &Path) -> usize {
+        std::fs::read_to_string(format!("{}.starts", exe.display()))
+            .map_or(0, |text| text.lines().count())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn builders_asked_together_are_started_once() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (ctx, exe) = counting_builder(temp.path(), "1")?;
+        let answers: Vec<_> = std::thread::scope(|scope| {
+            let asks: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| protocol(&ctx, &exe)))
+                .collect();
+            asks.into_iter().map(|ask| ask.join().unwrap()).collect()
+        });
+        for answer in answers {
+            assert_eq!(answer?, Some(PROTOCOL));
+        }
+        assert_eq!(starts(&exe), 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_protocol_found_is_known_again_after_a_restart() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (ctx, exe) = counting_builder(temp.path(), "0")?;
+        assert_eq!(protocol(&ctx, &exe)?, Some(PROTOCOL));
+        assert_eq!(starts(&exe), 1);
+        restart(&exe);
+        assert_eq!(known_protocol(&exe), None);
+        assert_eq!(protocol(&ctx, &exe)?, Some(PROTOCOL));
+        assert_eq!(starts(&exe), 1, "asked again");
+        // (a builder updated in place is another builder)
+        std::fs::write(&exe, std::fs::read_to_string(&exe)? + "# new\n")?;
+        restart(&exe);
+        assert_eq!(protocol(&ctx, &exe)?, Some(PROTOCOL));
+        assert_eq!(starts(&exe), 2);
         Ok(())
     }
 }

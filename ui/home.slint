@@ -14,9 +14,50 @@ import { Game } from "game.slint";
 import { Players } from "players.slint";
 import { SavePicture } from "saves.slint";
 import { Updates } from "updates.slint";
+import { GraphicsDriver } from "graphics-driver.slint";
 
 import { Shell, Popup } from "shell-model.slint";
 export { Shell, Popup }
+
+// A notice across the top of the home page, with a quiet button and a main one.
+component Banner inherits Rectangle {
+    in property <string> kicker;
+    in property <string> text;
+    in property <string> secondary-label;
+    in property <string> primary-label;
+    in property <bool> primary-enabled: true;
+    callback secondary();
+    callback primary();
+    height: row.preferred-height;
+    border-radius: 10px;
+    background: Ink.raised;
+    border-width: 1px;
+    border-color: Ink.line;
+
+    row := HorizontalLayout {
+        padding: 10px;
+        padding-left: 16px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Kicker { text: root.kicker; color: Ink.mustard; }
+            Text { text: root.text; color: Ink.text; font-weight: 700; wrap: word-wrap; }
+        }
+        Action {
+            quiet: true;
+            label: root.secondary-label;
+            clicked => { root.secondary(); }
+        }
+        Action {
+            primary: true;
+            label: root.primary-label;
+            enabled: root.primary-enabled;
+            clicked => { root.primary(); }
+        }
+    }
+}
 
 component Selector inherits Rectangle {
     in property <string> label;
@@ -212,45 +253,35 @@ export component HomePage inherits Rectangle {
         height: root.height;
         width: root.width - news.width;
         private property <length> inset: Ink.page-inset(root.width);
-        banner := Rectangle {
+        banner := Banner {
             visible: Updates.offer != "";
             x: left.inset;
             y: Ink.page-top(root.width);
             width: left.width - 2 * left.inset;
-            height: banner-row.preferred-height;
-            border-radius: 10px;
-            background: Ink.raised;
-            border-width: 1px;
-            border-color: Ink.line;
-
-            banner-row := HorizontalLayout {
-                padding: 10px;
-                padding-left: 16px;
-                spacing: 8px;
-                cross-axis-alignment: center;
-                VerticalLayout {
-                    spacing: 3px;
-                    horizontal-stretch: 1;
-                    Kicker { text: Locale.t("LAUNCHER UPDATE"); color: Ink.mustard; }
-                    Text { text: Updates.offer; color: Ink.text; font-weight: 700; wrap: word-wrap; }
-                }
-                Action {
-                    quiet: true;
-                    label: Locale.t("View changelog");
-                    clicked => { Updates.open-notes(); }
-                }
-                Action {
-                    primary: true;
-                    label: Locale.t("Update launcher");
-                    enabled: !Updates.busy && !Updates.blocked;
-                    clicked => { Updates.apply(); }
-                }
-            }
+            kicker: Locale.t("LAUNCHER UPDATE");
+            text: Updates.offer;
+            secondary-label: Locale.t("View changelog");
+            primary-label: Locale.t("Update launcher");
+            primary-enabled: !Updates.busy && !Updates.blocked;
+            secondary => { Updates.open-notes(); }
+            primary => { Updates.apply(); }
+        }
+        driver-banner := Banner {
+            visible: GraphicsDriver.offered && !GraphicsDriver.dismissed;
+            x: left.inset;
+            y: banner.visible ? banner.y + banner.height + 8px : Ink.page-top(root.width);
+            width: left.width - 2 * left.inset;
+            kicker: Locale.t("GRAPHICS DRIVER");
+            text: Locale.fill(Locale.t("{0} is out of date. A newer one fixes crashes and stutter in games."), GraphicsDriver.name, "");
+            secondary-label: Locale.t("Dismiss");
+            primary-label: Locale.t("Learn more");
+            secondary => { GraphicsDriver.dismiss-banner(); }
+            primary => { GraphicsDriver.open = true; }
         }
         available := Flickable {
             private property <length> inset: Ink.page-top(root.width);
             x: left.inset;
-            y: banner.visible ? banner.y + banner.height : 0px;
+            y: driver-banner.visible ? driver-banner.y + driver-banner.height : banner.visible ? banner.y + banner.height : 0px;
             width: left.width - 2 * left.inset;
             height: max(0px, facts.y - self.y);
             content-width: self.width;

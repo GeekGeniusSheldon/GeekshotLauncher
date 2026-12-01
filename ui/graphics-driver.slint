@@ -1,0 +1,131 @@
+import { ConfirmDialog, ModalLayer } from "modal-layer.slint";
+import { Action, Ink, Kicker, Locale } from "widgets.slint";
+import { Note, Rule } from "game-controls.slint";
+
+export struct DriverStep {
+    title: string,
+    note: string,
+    command: string,
+    undo: string,
+}
+
+// The graphics driver is old: over about six months, or (NVIDIA on Linux) a branch no longer supported.
+export global GraphicsDriver {
+    // What the player sees, "Mesa 25.0", and what a dismissal remembers.
+    in property <string> name;
+    in property <string> key;
+    // A monospace family installed on this PC (a font name; Slint does not resolve "monospace").
+    in property <string> mono-family;
+    in property <string> system;
+    in property <[DriverStep]> steps;
+    in property <bool> offered;
+    in-out property <bool> dismissed;
+    in-out property <bool> open;
+    callback dismiss();
+    public function dismiss-banner() {
+        dismissed = true;
+        dismiss();
+    }
+}
+
+// Text a player can read and copy into a terminal.
+component CommandBox inherits Rectangle {
+    in property <string> text;
+    private property <bool> copied;
+    height: row.preferred-height;
+    border-radius: 8px;
+    background: Ink.black;
+    border-width: 1px;
+    border-color: Ink.line;
+
+    row := HorizontalLayout {
+        padding: 8px;
+        padding-left: 14px;
+        spacing: 10px;
+        alignment: stretch;
+        cross-axis-alignment: center;
+        input := TextInput {
+            text: root.text;
+            read-only: true;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            font-family: GraphicsDriver.mono-family;
+            font-size: 13px;
+            color: Ink.text;
+            horizontal-stretch: 1;
+        }
+        Action {
+            quiet: true;
+            label: root.copied ? Locale.t("Copied") : Locale.t("Copy");
+            clicked => {
+                input.select-all();
+                input.copy();
+                root.copied = true;
+            }
+        }
+    }
+}
+
+export component GraphicsDriverDialog inherits ModalLayer {
+    dismiss-on-backdrop: true;
+    dismissed => { GraphicsDriver.open = false; }
+    wrap-focus(backwards) => { close.focus(); }
+
+    ConfirmDialog {
+        viewport-width: root.width;
+        viewport-height: root.height;
+        dialog-max-width: 640px;
+        margin: 32px;
+        height: min(panel.preferred-height, root.height - 2 * self.margin);
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Ink.line;
+        background: Ink.raised;
+
+        panel := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            Kicker { text: Locale.t("GRAPHICS DRIVER"); color: Ink.mustard; }
+            Text {
+                text: Locale.t("Update your graphics driver");
+                color: Ink.text;
+                font-size: 24px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            Note {
+                text: Locale.fill(Locale.t("Your PC uses {0}, from {1}. A newer driver fixes crashes and stutter in games."), GraphicsDriver.name, GraphicsDriver.system);
+            }
+            Rule { }
+            Flickable {
+                preferred-height: steps.preferred-height;
+                vertical-stretch: 1;
+                content-height: steps.preferred-height;
+                interactive: self.content-height > self.height;
+                steps := VerticalLayout {
+                    spacing: 18px;
+                    for step in GraphicsDriver.steps: VerticalLayout {
+                        spacing: 8px;
+                        Kicker { text: Locale.t(step.title); }
+                        Note { text: Locale.t(step.note); }
+                        if step.command != "": CommandBox { text: step.command; }
+                        if step.undo != "": VerticalLayout {
+                            spacing: 8px;
+                            Note { text: Locale.t("To stop using it later:"); }
+                            CommandBox { text: step.undo; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                close := Action {
+                    primary: true;
+                    label: Locale.t("Close");
+                    clicked => { root.dismissed(); }
+                }
+            }
+        }
+    }
+    init => { close.focus(); }
+}

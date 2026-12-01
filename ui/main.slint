@@ -33,6 +33,7 @@ import {
 } from "players.slint";
 import { ReleaseNotesPage } from "game-notes.slint";
 import { Updates } from "updates.slint";
+import { GraphicsDriver, GraphicsDriverDialog, DriverStep } from "graphics-driver.slint";
 import {
     Preferences,
     SettingsPage,
@@ -66,6 +67,8 @@ export {
     SettingsGroup,
     FolderStage,
     Updates,
+    GraphicsDriver,
+    DriverStep,
     Locale,
     PlayerRow,
     SlotRow,
@@ -195,7 +198,7 @@ export component MainWindow inherits Window {
     out property <bool> editing-text: Ink.editing-text;
     changed page => { Ink.editing-text = false; }
     out property <bool> navigation-locked: (root.page == Page.launch && Game.show-log) || (root.page == Page.build && Game.folders-open) || Game.busy || Players.busy || Mods.busy || Preferences.cleaning || Preferences.changing-folder || Preferences.romfs-running || Preferences.dlss5-busy || Updates.applying;
-    out property <bool> modal-open: Updates.channel-prompt || StorageReview.open || Game.mod-trust-review != "" || Mods.review != "" || Game.confirming-removal
+    out property <bool> modal-open: Updates.channel-prompt || GraphicsDriver.open || StorageReview.open || Game.mod-trust-review != "" || Mods.review != "" || Game.confirming-removal
         || Game.show-log || Game.folders-open || Game.license != "" || Players.prompt != ""
         || Preferences.changing-folder || Preferences.romfs-open || Preferences.dlss5-replace != "" || Updates.applying || root.asking-to-stop;
     private property <bool> shortcuts-available: !root.header-disabled && Shell.popup == Popup.closed && !Game.show-notes && !Updates.show-notes;
@@ -508,6 +511,7 @@ export component MainWindow inherits Window {
             confirm-review => { Preferences.dlss5-answer(true); }
         }
         if Updates.channel-prompt: LauncherChannelDialog { }
+        if GraphicsDriver.open: GraphicsDriverDialog { }
         if Game.cpu-notice: OldCpuDialog { }
         if StorageReview.open: StorageReviewDialog { }
         if Players.prompt != "": PlayerPrompt { }

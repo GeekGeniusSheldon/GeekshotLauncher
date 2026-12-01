@@ -21,6 +21,7 @@ mod folders;
 mod fsx;
 use folders::mod_store;
 mod game;
+mod graphics_driver;
 mod home;
 mod i18n;
 mod live;
@@ -221,6 +222,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     mods::bind(&ui, &root);
     logbook::bind(&ui, &root);
     shell::bind(&ui);
+    graphics_driver::bind(&ui, root.clone());
     let poke = root.join("launcher.show");
     let weak = ui.as_weak();
     let nav_root = root.clone();

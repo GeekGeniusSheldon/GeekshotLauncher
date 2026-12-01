@@ -39,8 +39,11 @@ struct Gpu {
     /// The PCI device, which tells one card of a vendor from another. Only Windows asks.
     #[cfg_attr(not(windows), allow(dead_code))]
     device: u32,
+    /// Whether it is NVIDIA's own driver. Only Linux asks.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     nvidia_proprietary: bool,
-    /// "Mesa 25.0.7-0ubuntu0.24.04.2", or "570.153.02" for NVIDIA's own driver.
+    /// "Mesa 25.0.7-0ubuntu0.24.04.2", or "570.153.02" for NVIDIA's own driver. Only Linux asks.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     info: String,
 }
 

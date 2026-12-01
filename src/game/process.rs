@@ -13,12 +13,15 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicU8, Ordering},
         mpsc,
     },
     thread,
     time::Duration,
 };
+// Only the Unix pipe readers stop on a flag.
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
 
 pub(super) fn executable() -> &'static str {
     if cfg!(windows) {

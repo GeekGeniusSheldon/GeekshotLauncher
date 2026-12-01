@@ -591,20 +591,55 @@ pub(super) fn organized_build(build: &Path) -> bool {
 }
 
 pub(super) fn safe_tree(folder: &Path) -> Result<Vec<home::FileLease>> {
-    Ok(scan_version_tree(folder, false)?.locks)
+    Ok(scan_version_tree(folder, false, false)?.locks)
 }
 
 pub(super) fn installed_tree(folder: &Path) -> Result<Vec<home::FileLease>> {
-    Ok(scan_version_tree(folder, true)?.locks)
+    Ok(scan_version_tree(folder, true, false)?.locks)
+}
+
+/// longshot-builder's default profile in a version folder: a game started without the launcher's `--profile` keeps
+/// its saves, settings and mods there. Only this exact name is the builder's: another spelling (`Profile` on a
+/// case-sensitive file system) is the player's own data, and stops a removal like any other.
+const OWN_PROFILE: &str = "profile";
+
+/// What removing a version does with its own profile ([`OWN_PROFILE`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnProfile {
+    /// It becomes a launcher profile, then the version goes (Remove on a version, or Remove everything keeping saves).
+    Keep,
+    /// It goes with the version: Remove everything, the player having chosen to remove the saves too.
+    Remove,
+}
+
+/// The version's own profile in `folder` ([`OWN_PROFILE`]), by its exact name.
+fn own_profile(folder: &Path) -> Option<PathBuf> {
+    fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find(|e| e.file_name() == OWN_PROFILE)
+        .map(|e| e.path())
+        .filter(|path| players::is_dir(path))
+}
+
+/// Whether the version in `folder` has its own profile ([`OWN_PROFILE`]), which removing it keeps.
+pub(super) fn has_own_profile(folder: &Path) -> bool {
+    own_profile(folder).is_some()
 }
 
 #[derive(Default)]
 struct VersionTree {
     locks: Vec<home::FileLease>,
     settings: Vec<PathBuf>,
+    /// The version's own profile ([`OWN_PROFILE`]), when the scan was asked to set it aside.
+    own_profile: Option<PathBuf>,
 }
 
-fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<VersionTree> {
+fn scan_version_tree(
+    folder: &Path,
+    allow_runtime_settings: bool,
+    set_aside_own_profile: bool,
+) -> Result<VersionTree> {
     let mut tree = VersionTree::default();
     ensure!(
         !linked(folder) && folder.is_dir(),
@@ -619,8 +654,18 @@ fn scan_version_tree(folder: &Path, allow_runtime_settings: bool) -> Result<Vers
         );
         for e in fs::read_dir(&dir)? {
             let e = e?;
-            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             let path = e.path();
+            // Not scanned: it moves to the launcher's profiles whole, or goes with the version when the player chose
+            // to remove saves. Only the exact name: any other spelling is checked below like the rest.
+            if set_aside_own_profile
+                && dir == folder
+                && e.file_name() == OWN_PROFILE
+                && players::is_dir(&path)
+            {
+                tree.own_profile = Some(path);
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             let runtime_settings = allow_runtime_settings
                 && is_build_settings(folder, &dir, &name)
                 && players::is_file(&path);
@@ -690,13 +735,23 @@ fn has_game_program(build: &Path) -> bool {
     .any(|name| players::is_file(&build.join(name)))
 }
 
-pub(super) fn delete(home_dir: &Path, version: &Version) -> Result<()> {
+/// Remove `version`. Its own profile, if it has one, becomes a launcher profile first ([`OwnProfile::Keep`]: its name
+/// is returned) or goes with it ([`OwnProfile::Remove`]).
+pub(super) fn delete(
+    home_dir: &Path,
+    version: &Version,
+    own: OwnProfile,
+) -> Result<Option<String>> {
     let _library = super::move_lease(home_dir)?;
     players::ensure_idle()?;
-    delete_when_idle(home_dir, version)
+    delete_when_idle(home_dir, version, own)
 }
 
-pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()> {
+pub(super) fn delete_when_idle(
+    home_dir: &Path,
+    version: &Version,
+    own: OwnProfile,
+) -> Result<Option<String>> {
     let folder = &version.folder;
     let owned = super::owned_folder(home_dir, folder);
     ensure!(
@@ -740,28 +795,49 @@ pub(super) fn delete_when_idle(home_dir: &Path, version: &Version) -> Result<()>
     } else {
         super::library::removable_contents(folder)?;
     }
-    let tree = scan_version_tree(folder, true)?;
+    let tree = scan_version_tree(folder, true, true)?;
     options::recover(home_dir, version, &tree.settings)
         .context("Could not preserve the build’s game settings before removal")?;
-    let guards = tree.locks;
-    let parent = version.folder.parent().unwrap();
-    let quarantine = tempfile::Builder::new()
-        .prefix(".removing-")
-        .tempdir_in(parent)?;
-    let staged = quarantine.path().join(&version.tag);
-    let guards = stage_for_removal(&version.folder, &staged, guards)
-        .context("Could not move the version folder before removal")?;
-    // The record moved with the folder: the version is gone from the list.
-    if super::registry::default_id(home_dir).as_deref() == Some(version.id.as_str())
-        && let Err(error) = super::registry::set_default(home_dir, None)
-    {
-        eprintln!("Could not clear the default version: {error:#}");
+    // Every check has passed: the version's own profile goes to the launcher's profiles, then the version.
+    let kept = tree
+        .own_profile
+        .as_deref()
+        .filter(|_| own == OwnProfile::Keep)
+        .map(|profile| players::adopt_version_profile(home_dir, profile, &version.tag))
+        .transpose()
+        .context("Could not keep this version’s own profile, so the version was not removed")?;
+    if kept.is_some() {
+        crate::diagnostics::event("Version removal kept the version's own profile");
+    } else if tree.own_profile.is_some() {
+        crate::diagnostics::event("Version removal deleted the version's own profile");
     }
-    drop(guards);
-    quarantine.close().context(
-        "The version was removed from the launcher, but its files could not all be deleted.",
-    )?;
-    Ok(())
+    let removed = (|| -> Result<()> {
+        let guards = tree.locks;
+        let parent = version.folder.parent().unwrap();
+        let quarantine = tempfile::Builder::new()
+            .prefix(".removing-")
+            .tempdir_in(parent)?;
+        let staged = quarantine.path().join(&version.tag);
+        let guards = stage_for_removal(&version.folder, &staged, guards)
+            .context("Could not move the version folder before removal")?;
+        // The record moved with the folder: the version is gone from the list.
+        if super::registry::default_id(home_dir).as_deref() == Some(version.id.as_str())
+            && let Err(error) = super::registry::set_default(home_dir, None)
+        {
+            eprintln!("Could not clear the default version: {error:#}");
+        }
+        drop(guards);
+        quarantine.close().context(
+            "The version was removed from the launcher, but its files could not all be deleted.",
+        )?;
+        Ok(())
+    })();
+    match (removed, &kept) {
+        (Err(error), Some(name)) => {
+            Err(error.context(format!("Its own profile is now “{name}” in Profiles")))
+        }
+        (removed, _) => removed.map(|()| kept),
+    }
 }
 
 pub(super) fn stage_for_removal(
@@ -804,7 +880,7 @@ mod removal {
         let stable = home.join(super::super::registry::STABLE);
         home::write_json(&stable, &json!({"format":1,"builds":[{"folder":build}]}))?;
         assert!(
-            delete_when_idle(&home, &version)
+            delete_when_idle(&home, &version, OwnProfile::Keep)
                 .unwrap_err()
                 .to_string()
                 .contains("previous launcher")
@@ -818,7 +894,7 @@ mod removal {
         let source = build.join("original.nup");
         fs::write(&source, b"fixture")?;
         assert!(
-            delete_when_idle(&home, &version)
+            delete_when_idle(&home, &version, OwnProfile::Keep)
                 .unwrap_err()
                 .to_string()
                 .contains("protected data")
@@ -830,7 +906,7 @@ mod removal {
         fs::create_dir_all(dump.join("exefs"))?;
         fs::write(dump.join("exefs/main"), b"fixture")?;
         assert!(
-            delete_when_idle(&home, &version)
+            delete_when_idle(&home, &version, OwnProfile::Keep)
                 .unwrap_err()
                 .to_string()
                 .contains("original game dump")
@@ -841,7 +917,7 @@ mod removal {
         let runtime_config = build.join("config/settings.ini");
         fs::create_dir_all(runtime_config.parent().unwrap())?;
         fs::write(&runtime_config, b"fixture runtime settings")?;
-        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(delete_when_idle(&home, &version, OwnProfile::Keep).is_err());
         assert!(runtime_config.is_file());
 
         let image = build.join("data/image.bin");
@@ -853,18 +929,18 @@ mod removal {
         fs::write(legacy_config, b"fixture legacy settings")?;
         let outside_config = build.join("data/settings.ini");
         fs::write(&outside_config, b"fixture unrecognized settings")?;
-        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(delete_when_idle(&home, &version, OwnProfile::Keep).is_err());
         assert!(outside_config.is_file());
         fs::remove_file(outside_config)?;
 
         let save = build.join("user/save");
         fs::create_dir_all(&save)?;
         fs::write(save.join("slot.sav"), b"fixture save")?;
-        assert!(delete_when_idle(&home, &version).is_err());
+        assert!(delete_when_idle(&home, &version, OwnProfile::Keep).is_err());
         assert!(save.join("slot.sav").is_file());
         fs::remove_dir_all(build.join("user"))?;
 
-        delete_when_idle(&home, &version)?;
+        delete_when_idle(&home, &version, OwnProfile::Keep)?;
         let saved = fs::read_dir(data.join("recovered-settings"))?
             .map(|entry| fs::read(entry?.path()))
             .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
@@ -900,7 +976,7 @@ mod removal {
             &[],
         )?;
         let version = installed(home)?.pop().unwrap();
-        let error = delete_when_idle(home, &version).unwrap_err();
+        let error = delete_when_idle(home, &version, OwnProfile::Keep).unwrap_err();
         assert!(error.to_string().contains(&home::display(&source)));
         assert_eq!(fs::read(source)?, b"fixture");
         assert_eq!(listed(home)?.len(), 1);
@@ -933,7 +1009,7 @@ mod removal {
         fs::create_dir_all(build.join("config"))?;
         let runtime_config = build.join("config/settings.ini");
         fs::write(&runtime_config, b"fps=60")?;
-        let error = delete_when_idle(home, &version).unwrap_err();
+        let error = delete_when_idle(home, &version, OwnProfile::Keep).unwrap_err();
         assert_eq!(
             error.to_string(),
             "This version is being used by a builder."
@@ -942,11 +1018,188 @@ mod removal {
         assert_eq!(listed(home)?.len(), 1);
 
         drop(guard);
-        delete_when_idle(home, &version)?;
+        delete_when_idle(home, &version, OwnProfile::Keep)?;
         assert_eq!(fs::read(profile.join("settings.ini"))?, b"fps=60");
         assert!(!folder.exists());
         assert!(listed(home)?.is_empty());
         assert_eq!(super::super::registry::default_id(home), None);
+        Ok(())
+    }
+
+    /// Runs `test` again in its own process, where no game counts as running: a version's own profile moves only
+    /// while no game is, and games other sessions run on this PC must not decide the test (as players::tests does).
+    /// True in the first process, which then has nothing left to do.
+    fn rerun_without_games(test: &str) -> Result<bool> {
+        if std::env::var_os("LONGSHOT_TEST_PLAYER_PROCESSES").is_some() {
+            return Ok(false);
+        }
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", test, "--nocapture"])
+            .env("LONGSHOT_TEST_PLAYER_PROCESSES", "LongshotLauncher")
+            .status()?;
+        ensure!(status.success(), "{test} failed in its own process.");
+        Ok(true)
+    }
+
+    /// A version with its own profile: longshot-builder's default profile (`<version>/profile`), which a game
+    /// started without the launcher's `--profile` fills with saves and settings (issue #386).
+    fn version_with_its_own_profile(home: &Path, tag: &str) -> Result<(Version, PathBuf)> {
+        let folder = home.join("versions").join(tag);
+        crate::game::fake_version(&folder)?;
+        register(home, tag, home, &folder.join("builds/default"), &[])?;
+        players::initialize(home)?;
+        home::patch_settings(home, &json!({"uiLanguage": "en-US"}))?;
+        let own = folder.join("profile");
+        fs::create_dir_all(own.join("saves/save/slot_00"))?;
+        fs::write(own.join("saves/save/slot_00/progress.sav"), b"fixture save")?;
+        fs::write(own.join("settings.ini"), b"fixture settings")?;
+        home::write_json(
+            &own.join("profile.json"),
+            &json!({"v": 1, "game": {"language": "fixture"}}),
+        )?;
+        let version = installed(home)?.pop().context("no version")?;
+        Ok((version, own))
+    }
+
+    #[test]
+    fn removal_keeps_the_versions_own_profile_as_a_launcher_profile() -> Result<()> {
+        if rerun_without_games(
+            "game::versions::removal::removal_keeps_the_versions_own_profile_as_a_launcher_profile",
+        )? {
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let tag = "nightly-830-e58a7f7b";
+        let (version, own) = version_with_its_own_profile(home, tag)?;
+
+        delete_when_idle(home, &version, OwnProfile::Keep)?;
+
+        assert!(!version.folder.exists());
+        assert!(listed(home)?.is_empty());
+        let profiles = players::list_profiles(home)?;
+        let kept = profiles
+            .iter()
+            .find(|p| p.id != "default")
+            .context("the version's own profile is not among the launcher's profiles")?;
+        assert_eq!(kept.problem, None);
+        assert_eq!(kept.name(), format!("Saves from {tag}"));
+        assert_eq!(
+            fs::read(kept.dir.join("saves/save/slot_00/progress.sav"))?,
+            b"fixture save"
+        );
+        assert_eq!(
+            fs::read(kept.dir.join("settings.ini"))?,
+            b"fixture settings"
+        );
+        assert_eq!(kept.file["game"], json!({"language": "fixture"}));
+        assert!(!own.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_profile_keeps_its_own_name_unless_another_profile_has_it() -> Result<()> {
+        if rerun_without_games(
+            "game::versions::removal::a_kept_profile_keeps_its_own_name_unless_another_profile_has_it",
+        )? {
+            return Ok(());
+        }
+        // Names compare as the profile editor compares them: Unicode lowercase, not ASCII only.
+        for (existing, own, shown) in [
+            ("Default", "Link", "Link"),
+            ("Default", "default", "Saves from nightly-2"),
+            ("Émilie", "émilie", "Saves from nightly-2"),
+        ] {
+            let temp = tempfile::tempdir()?;
+            let home = temp.path();
+            let (version, own_profile) = version_with_its_own_profile(home, "nightly-2")?;
+            players::patch_profile(&home.join("profiles/default"), |file| {
+                file.insert("name".into(), json!(existing));
+            })?;
+            players::patch_profile(&own_profile, |file| {
+                file.insert("name".into(), json!(own));
+            })?;
+
+            assert_eq!(
+                delete_when_idle(home, &version, OwnProfile::Keep)?.as_deref(),
+                Some(shown)
+            );
+
+            let names = players::list_profiles(home)?
+                .iter()
+                .map(|p| p.name().to_owned())
+                .collect::<Vec<_>>();
+            assert_eq!(names, [existing, shown]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_builders_exact_profile_name_is_kept_another_spelling_stops_removal() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (version, own) = version_with_its_own_profile(home, "nightly-4")?;
+        // `Profile` beside nothing else here; on a case-sensitive file system it could sit beside `profile`.
+        let other = version.folder.join("Profile");
+        fs::rename(&own, &other)?;
+
+        let error = delete_when_idle(home, &version, OwnProfile::Keep).unwrap_err();
+
+        assert!(error.to_string().contains("protected data"), "{error:#}");
+        assert!(other.join("saves/save/slot_00/progress.sav").is_file());
+        assert!(!has_own_profile(&version.folder));
+        assert_eq!(players::list_profiles(home)?.len(), 1);
+        assert_eq!(listed(home)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_everything_with_the_saves_takes_the_versions_own_profile_too() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (version, _) = version_with_its_own_profile(home, "nightly-5")?;
+
+        assert_eq!(delete_when_idle(home, &version, OwnProfile::Remove)?, None);
+
+        assert!(!version.folder.exists());
+        assert_eq!(players::list_profiles(home)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_profile_is_named_in_the_launchers_language() -> Result<()> {
+        if rerun_without_games(
+            "game::versions::removal::a_kept_profile_is_named_in_the_launchers_language",
+        )? {
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (version, _) = version_with_its_own_profile(home, "nightly-3")?;
+        home::patch_settings(home, &json!({"uiLanguage": "pt-BR"}))?;
+
+        assert_eq!(
+            delete_when_idle(home, &version, OwnProfile::Keep)?.as_deref(),
+            Some("Saves de nightly-3")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn other_protected_data_still_stops_removal_before_the_own_profile_moves() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (version, own) = version_with_its_own_profile(home, "nightly-1")?;
+        let save = version.folder.join("builds/default/user/save");
+        fs::create_dir_all(&save)?;
+        fs::write(save.join("slot.sav"), b"fixture")?;
+
+        let error = delete_when_idle(home, &version, OwnProfile::Keep).unwrap_err();
+
+        assert!(error.to_string().contains("protected data"), "{error:#}");
+        assert!(own.join("saves/save/slot_00/progress.sav").is_file());
+        assert_eq!(players::list_profiles(home)?.len(), 1);
+        assert_eq!(listed(home)?.len(), 1);
         Ok(())
     }
 
@@ -1117,7 +1370,12 @@ mod tests {
         std::os::unix::fs::symlink(external.path(), temp.path().join("versions"))?;
         assert!(installed(temp.path()).is_err());
         assert!(
-            crate::game::remove_managed(temp.path(), &temp.path().join("versions/v3.4.0")).is_err()
+            crate::game::remove_managed(
+                temp.path(),
+                &temp.path().join("versions/v3.4.0"),
+                crate::game::OwnProfile::Keep
+            )
+            .is_err()
         );
         assert!(version.join(executable()).is_file());
         Ok(())
@@ -1134,7 +1392,7 @@ mod tests {
         crate::game::fake_version(&dir)?;
         fs::write(game.join("exefs/main"), b"synthetic fixture")?;
         register(home, "v3.3.0", &game, &dir.join("builds/default"), &[])?;
-        assert!(crate::game::remove_managed(home, &dir).is_err());
+        assert!(crate::game::remove_managed(home, &dir, crate::game::OwnProfile::Keep).is_err());
         assert_eq!(fs::read(game.join("exefs/main"))?, b"synthetic fixture");
         Ok(())
     }

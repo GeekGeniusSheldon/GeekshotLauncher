@@ -372,6 +372,97 @@ pub fn new_or_rename(home: &Path, mode: &str, id: &str, name: &str) -> Result<()
     Ok(())
 }
 
+/// A version's own profile (`source`: longshot-builder's default profile in the version folder of `tag`, filled by a
+/// game started without the launcher) becomes a launcher profile named after the version, and leaves the version
+/// folder. It is copied and compared before the original goes; its profile.json keeps every key, with a name added
+/// when it has none or one another profile uses. Returns the name the new profile shows.
+pub(crate) fn adopt_version_profile(home: &Path, source: &Path, tag: &str) -> Result<String> {
+    disk::require_dir(source)?;
+    super::running::saves_idle(&[source])?;
+    let root = home::data_dir(home)?.join("profiles");
+    if !root.try_exists()? {
+        fs::create_dir_all(&root)?;
+    }
+    disk::require_dir(&root)?;
+    disk::disjoint(source, &root)?;
+    let all = list(home)?;
+    // As the profile editor compares names (new_or_rename).
+    let taken = |name: &str| {
+        let name = name.to_lowercase();
+        all.iter().any(|p| p.name().to_lowercase() == name)
+    };
+    ensure!(
+        all.len() < 16,
+        "The launcher keeps up to 16 profiles. Remove one in Profiles: this version’s own profile becomes a new one."
+    );
+    // In the launcher's language, at most 36 characters, so " (2)" still fits the 40 a profile name can have.
+    let saves_from = crate::i18n::lookup(
+        crate::i18n::language(&home::settings(home)?),
+        "Saves from {0}",
+    );
+    let room = 36usize
+        .saturating_sub(saves_from.chars().count() - 3)
+        .max(8);
+    let base = saves_from.replace("{0}", &tag.chars().take(room).collect::<String>());
+    let name = (1..)
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base} ({n})")
+            }
+        })
+        .find(|name| !taken(name))
+        .context("No free profile name.")?;
+    let stage = Builder::new().prefix(".creating-").tempdir_in(&root)?;
+    disk::copy_tree(source, stage.path())?;
+    ensure!(
+        disk::same_tree(source, stage.path())?,
+        "This version’s own profile changed while it was copied. Close Longshot and try again."
+    );
+    let dir = root.join(publish_new(&root, stage)?);
+    if let Err(error) = disk::remove_after_copy(source, &dir) {
+        // The original is still in the version, unchanged: drop the copy, so trying again makes one profile, not two.
+        if disk::same_tree(source, &dir).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&dir);
+        } else {
+            name_adopted(&dir, &name, taken)?;
+        }
+        return Err(error);
+    }
+    name_adopted(&dir, &name, taken)
+}
+
+/// Name an adopted profile `name`: in a new profile.json, or in its own when that has no name or one `taken` by
+/// another profile. A profile.json this launcher cannot read stays as it is (the profile list says why, by the
+/// profile's id). Returns the name the profile shows.
+fn name_adopted(dir: &Path, name: &str, taken: impl Fn(&str) -> bool) -> Result<String> {
+    let file = dir.join("profile.json");
+    if fs::symlink_metadata(&file).is_err() {
+        home::write_json(&file, &default_file(name))?;
+        return Ok(name.to_owned());
+    }
+    let Ok(current) = read(dir) else {
+        return Ok(dir
+            .file_name()
+            .map(|id| id.to_string_lossy().into_owned())
+            .unwrap_or_default());
+    };
+    if let Some(own) = current["name"]
+        .as_str()
+        .filter(|own| !own.is_empty() && !taken(own))
+    {
+        return Ok(own.to_owned());
+    }
+    patch_profile(dir, |profile| {
+        profile.insert("name".into(), json!(name));
+        if !profile.contains_key("color") {
+            profile.insert("color".into(), json!(COLORS[0].1));
+        }
+    })?;
+    Ok(name.to_owned())
+}
+
 pub(super) fn publish_new(root: &Path, stage: tempfile::TempDir) -> Result<String> {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(stage.path().as_os_str().as_encoded_bytes());

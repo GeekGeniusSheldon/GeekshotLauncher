@@ -8,7 +8,7 @@ mod language;
 pub(crate) use disk::{copy_tree, is_dir, is_file, require_dir};
 mod nfc;
 pub(crate) use nfc::{candidate as tag_candidate, folder as nfc_folder};
-pub(crate) use profiles::{backup_root, read as read_profile};
+pub(crate) use profiles::{adopt_version_profile, backup_root, read as read_profile};
 mod profiles;
 #[cfg(any(windows, test))]
 mod reader;

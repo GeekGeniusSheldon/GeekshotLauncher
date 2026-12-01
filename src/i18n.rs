@@ -86,11 +86,16 @@ fn catalog(code: &str) -> Option<&'static str> {
 type Catalogs = HashMap<String, HashMap<String, serde_json::Value>>;
 static LOADED: LazyLock<Mutex<Catalogs>> = LazyLock::new(Default::default);
 
-pub(crate) fn bind(locale: &crate::Locale<'_>, settings: &serde_json::Value) -> &'static str {
-    let language = settings["uiLanguage"]
+/// The launcher's language: the one chosen in Settings, else the system's.
+pub fn language(settings: &serde_json::Value) -> &'static str {
+    settings["uiLanguage"]
         .as_str()
         .and_then(pick)
-        .unwrap_or_else(system);
+        .unwrap_or_else(system)
+}
+
+pub(crate) fn bind(locale: &crate::Locale<'_>, settings: &serde_json::Value) -> &'static str {
+    let language = language(settings);
     locale.set_language(language.into());
     bind_messages(locale);
     language

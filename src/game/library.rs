@@ -518,12 +518,19 @@ mod tests {
         fs::remove_file(folder.join("my-notes.txt"))?;
         assert!(removable(home.path(), &folder).is_ok());
         fs::write(newer.join(executable()), [])?;
-        assert!(crate::game::remove_managed(home.path(), &neighbor).is_err());
+        assert!(
+            crate::game::remove_managed(home.path(), &neighbor, crate::game::OwnProfile::Keep)
+                .is_err()
+        );
         let installed = crate::game::versions::installed(home.path())?
             .into_iter()
             .find(|v| v.folder == newer)
             .unwrap();
-        crate::game::versions::delete_when_idle(home.path(), &installed)?;
+        crate::game::versions::delete_when_idle(
+            home.path(),
+            &installed,
+            crate::game::OwnProfile::Keep,
+        )?;
         assert!(!newer.exists());
         fs::remove_file(folder.join(OWNER))?;
         assert!(!owned_folder(home.path(), &folder));

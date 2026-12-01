@@ -32,7 +32,7 @@ mod steam;
 pub(crate) use steam::{ShortcutMove, shortcuts_to_move, shortcuts_to_move_data};
 mod upscaler;
 mod versions;
-pub(crate) use versions::storage_versions;
+pub(crate) use versions::{OwnProfile, storage_versions};
 
 use crate::{Game, MainWindow, home, players};
 use anyhow::Result;
@@ -163,15 +163,15 @@ pub fn first_run(ui: &MainWindow, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove a managed version selected from the storage screen.
-pub fn remove_managed(home: &Path, folder: &Path) -> Result<()> {
+/// Remove a managed version selected from the storage screen; `own` says what happens to its own profile.
+pub fn remove_managed(home: &Path, folder: &Path, own: OwnProfile) -> Result<()> {
     let version = versions::installed(home)?
         .into_iter()
         .find(|version| version.folder == folder)
         .ok_or_else(|| {
             anyhow::anyhow!("Only an installed Longshot version can be removed here.")
         })?;
-    versions::delete(home, &version)
+    versions::delete(home, &version, own).map(drop)
 }
 static CATALOG: std::sync::RwLock<Option<catalog::Catalog>> = std::sync::RwLock::new(None);
 

@@ -1,4 +1,5 @@
 import { Action, ProgressBar } from "widgets.slint";
+import { CheckBox } from "check-box.slint";
 import { ConfirmDialog, ModalLayer } from "modal-layer.slint";
 import {
     Game,
@@ -40,6 +41,18 @@ export component RemoveVersionDialog inherits ModalLayer {
                 text: Locale.t("This removes the selected version and its built games. Your profile keeps its saves.");
             }
             Note { text: Game.removal-folder; wrap: char-wrap; }
+            if Game.removal-own-profile: Note {
+                text: Game.removal-delete-own-profile
+                    ? Locale.t("This version also has its own profile, from playing it without the launcher. Remove deletes it with the version.")
+                    : Locale.t("This version also has its own profile, from playing it without the launcher. Remove keeps it: it moves to Profiles with its saves and settings.");
+            }
+            // Unticked each time the dialog opens: a plain Remove never deletes saves.
+            if Game.removal-own-profile: CheckBox {
+                text: Locale.t("Delete this profile too, with its saves and settings. No backup will be made.");
+                enabled: !Game.busy;
+                checked: Game.removal-delete-own-profile;
+                toggled => { Game.removal-delete-own-profile = self.checked; }
+            }
 
             if Game.busy: ProgressBar { fraction: -1; }
             if !Game.busy && Game.status != "": Note {

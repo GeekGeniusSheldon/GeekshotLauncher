@@ -535,6 +535,12 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
         }),
     );
     game.on_confirm_remove(session.action(|window, home, work| {
+        let g = window.global::<Game>();
+        let own = if g.get_removal_own_profile() && g.get_removal_delete_own_profile() {
+            versions::OwnProfile::Remove
+        } else {
+            versions::OwnProfile::Keep
+        };
         let v = work
             .guard()
             .pending_removal
@@ -542,8 +548,10 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
             .context("Choose a version.")?;
         let dir = home.to_owned();
         worker(window, home, work, move |_, _| {
-            versions::delete(&dir, &v)?;
-            Ok(Progress::Removed)
+            let kept = versions::delete(&dir, &v, own).inspect_err(|_| {
+                crate::diagnostics::event("Version removal did not complete");
+            })?;
+            Ok(Progress::Removed(kept))
         });
         Ok(())
     }));
@@ -567,6 +575,8 @@ fn request_removal(
     let g = window.global::<Game>();
     g.set_removal_tag(version.tag.as_str().into());
     g.set_removal_folder(home::display(&version.folder).into());
+    g.set_removal_own_profile(versions::has_own_profile(&version.folder));
+    g.set_removal_delete_own_profile(false);
     work.guard().pending_removal = Some(version);
     g.set_status("".into());
     g.set_confirming_removal(true);
@@ -724,9 +734,12 @@ mod module_tests {
         ui.set_page(crate::Page::Settings);
         ui.global::<crate::Preferences>()
             .set_section(crate::SettingsGroup::Storage);
+        // A box ticked for an earlier dialog never carries over: a plain Remove keeps the version's own profile.
+        game.set_removal_delete_own_profile(true);
         game.invoke_remove_folder(instance.to_str().unwrap().into());
         assert_eq!(game.get_removal_tag(), tag);
         assert!(game.get_confirming_removal());
+        assert!(!game.get_removal_delete_own_profile());
         assert_eq!(
             session
                 .work

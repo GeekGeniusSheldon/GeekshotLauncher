@@ -89,7 +89,8 @@ pub(super) enum Progress {
         report: String,
     },
     Message(String),
-    Removed,
+    /// A version was removed; its own profile, if it had one, is now the launcher profile named here.
+    Removed(Option<String>),
 }
 
 pub(super) fn worker(
@@ -233,13 +234,24 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             g.set_step(crate::GameStep::Settings);
             g.set_status("".into());
         }
-        Ok(Progress::Removed) => {
+        Ok(Progress::Removed(kept)) => {
             g.set_confirming_removal(false);
             let prefs = ui.global::<crate::Preferences>();
             let in_storage = ui.get_page() == crate::Page::Settings
                 && prefs.get_section() == crate::SettingsGroup::Storage;
+            let language = ui.global::<crate::Locale>().get_language();
+            if let Some(name) = kept {
+                ui.set_notice(
+                    crate::i18n::lookup(
+                        &language,
+                        "Version removed. Its own profile is now “{0}” in Profiles, with its saves.",
+                    )
+                    .replace("{0}", &name)
+                    .into(),
+                );
+            }
             if !in_storage {
-                g.set_status("Version removed.".into());
+                g.set_status(crate::i18n::lookup(&language, "Version removed.").into());
                 g.invoke_show_home();
             }
             refresh(ui, home_dir);

@@ -47,7 +47,17 @@ impl Plan {
         // Keep settings until all directory removals succeed so a retry uses the same paths.
         for (path, kind) in &self.entries {
             match kind {
-                Kind::Version => game::remove_managed(&self.root, path)?,
+                // Saves the player chose to remove go too, those a version keeps of its own included; kept saves
+                // stay, a version's own becoming a profile in the kept profiles folder.
+                Kind::Version => game::remove_managed(
+                    &self.root,
+                    path,
+                    if self.include_profiles {
+                        game::OwnProfile::Remove
+                    } else {
+                        game::OwnProfile::Keep
+                    },
+                )?,
                 Kind::Cache | Kind::UserData => {
                     Removal::Directory.execute(path)?;
                 }

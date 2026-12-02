@@ -3,14 +3,17 @@ import { Hint, PathHint } from "settings-row.slint";
 import { ListView } from "std-widgets.slint";
 import { Ink, Locale, Action } from "widgets.slint";
 import { Game } from "game-model.slint";
-import { Kicker, ListCard, Note } from "game-controls.slint";
+import { FormHeading, ListCard, Note } from "game-controls.slint";
 
 component SourceOption inherits ListCard {
     in property <string> path;
+    in property <bool> folder;
     in property <bool> selected;
     in property <bool> enabled: true;
     callback choose;
     inspected: root.selected;
+    border-radius: 10px;
+    border-width: 2px;
     hovered: key.hovered;
     keyboard-focused: Ink.focus-visible && key.has-focus;
     forward-focus: key;
@@ -24,6 +27,14 @@ component SourceOption inherits ListCard {
         padding-right: 10px;
         spacing: 10px;
         cross-axis-alignment: center;
+
+        Image {
+            width: 22px;
+            height: 22px;
+            source: root.folder ? @image-url("icons/folder.svg") : @image-url("icons/file.svg");
+            colorize: Ink.sand;
+            accessible-role: none;
+        }
 
         VerticalLayout {
             alignment: center;
@@ -59,6 +70,13 @@ component SourceOption inherits ListCard {
     }
 }
 
+component SourceAction inherits Action {
+    preferred-height: 32px;
+    max-width: self.min-width;
+    horizontal-stretch: 0;
+    size: 13px;
+}
+
 export component SourceChooser inherits Rectangle {
     in property <string> current;
     in property <bool> enabled: true;
@@ -66,70 +84,66 @@ export component SourceChooser inherits Rectangle {
     callback choose(string);
     background: Ink.well;
     border-radius: 8px;
-    border-width: 1px;
-    border-color: Ink.line;
+    border-width: 2px;
+    border-color: Ink.mustard;
     height: body.preferred-height;
     private property <length> row-height: 54px;
     private property <length> row-gap: 8px;
     private property <int> visible-rows: min(3, Game.found.length);
 
     body := VerticalLayout {
-        padding: 12px;
-        padding-left: 18px;
+        padding: 18px;
+        padding-top: 12px;
         spacing: 14px;
 
-        HorizontalLayout {
+        FlexboxLayout {
             spacing: 8px;
+            alignment: stretch;
             cross-axis-alignment: center;
 
-            Kicker {
-                text: Locale.t("Detected game files");
+            FormHeading {
+                text: Locale.t("Select your game file");
                 horizontal-stretch: 1;
             }
 
-            Action {
+            SourceAction {
                 label: Game.searching ? Locale.t("Searching") : Locale.t("Search again");
                 icon: @image-url("icons/refresh.svg");
-                preferred-height: 32px;
-                size: 13px;
                 enabled: root.enabled && !Game.searching;
                 clicked => { Game.find-files(); }
             }
-        }
 
-        if !Game.searching && Game.found.length == 0: Note {
-            text: Locale.t("No copies found. Choose a game file or an extracted folder below.");
-            font-size: 14px;
-        }
-        if Game.found.length > 0: ListView {
-            height: root.visible-rows * root.row-height + (root.visible-rows - 1) * root.row-gap;
-            for path[i] in Game.found: Rectangle {
-                height: root.row-height + (i + 1 < Game.found.length ? root.row-gap : 0px);
-
-                SourceOption {
-                    y: 0px;
-                    height: root.row-height;
-                    path: path;
-                    selected: path == root.current;
-                    enabled: root.enabled;
-                    choose => { root.choose(path); }
-                }
-            }
-        }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
-
-            Action {
+            SourceAction {
                 label: Locale.t("Choose file");
                 enabled: root.enabled;
                 clicked => { root.browse(false); }
             }
 
-            Action {
-                label: Locale.t("Choose dump folder");
+            SourceAction {
+                label: Locale.t("Choose folder");
                 enabled: root.enabled;
                 clicked => { root.browse(true); }
+            }
+        }
+
+        if !Game.searching && Game.found.length == 0: Note {
+            text: Locale.t("No copies found.");
+            font-size: 14px;
+        }
+        if Game.found.length > 0: ListView {
+            height: root.visible-rows * root.row-height + (root.visible-rows - 1) * root.row-gap;
+            for option[i] in Game.found: Rectangle {
+                height: root.row-height + (i + 1 < Game.found.length ? root.row-gap : 0px);
+
+                SourceOption {
+                    y: 0px;
+                    height: root.row-height;
+                    path: option.path;
+                    folder: option.folder;
+                    selected: option.path == root.current;
+                    enabled: root.enabled;
+                    choose => { root.choose(option.path); }
+                }
             }
         }
     }
@@ -178,14 +192,15 @@ export component SourcePicker inherits VerticalLayout {
         }
     }
     if !root.for-settings && !root.expanded: Rectangle {
-        height: max(68px,chosen.preferred-height);
+        height: max(76px, chosen.preferred-height);
         border-width: 2px;
         border-radius: 10px;
         border-color: root.file-error ? Ink.russet : root.checked ? Ink.sage : Ink.line;
 
         chosen := HorizontalLayout {
-            padding: 10px;
-            padding-left: 16px;
+            padding: 14px;
+            padding-left: 18px;
+            padding-right: 18px;
             spacing: 10px;
             cross-axis-alignment: center;
 
@@ -218,13 +233,11 @@ export component SourcePicker inherits VerticalLayout {
                     color: Ink.text;
                 }
 
-                if !root.checked: PathHint {
-                    path: root.current;
-                    wrap: no-wrap;
-                    overflow: elide;
-                }
-                if root.checked: Note {
-                    text: Locale.t("The builder checked this copy.");
+                Note {
+                    text: root.checked ? Locale.t("The builder checked this copy.")
+                        : root.verifying ? Locale.t("Checking game file…")
+                        : root.file-error ? Locale.t("Check failed")
+                        : Locale.t("Not yet checked");
                     font-size: 13px;
                     wrap: no-wrap;
                     overflow: elide;

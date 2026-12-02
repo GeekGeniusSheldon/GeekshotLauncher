@@ -1,4 +1,5 @@
 import { Typography } from "widgets.slint";
+import { WizardSteps } from "build-files.slint";
 import { GaugeArc } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ReleaseBody } from "game-notes.slint";
@@ -101,18 +102,24 @@ export component BuildProgress inherits Rectangle {
 
             VerticalLayout {
                 padding: root.width < 960px ? 24px : 52px;
-                padding-top: root.height < 530px ? 18px : 36px;
+                padding-top: root.height < 530px ? 24px : 40px;
                 padding-bottom: root.problem ? 24px : 0px;
                 spacing: 12px;
+
+                WizardSteps { }
 
                 Note {
                     text: (root.problem ? Locale.t("Build stopped") : root.done ? "✓  " + Locale.t("Built and installed") : Locale.t("Building")) + " " + Game.pending-tag;
                     color: root.problem ? Ink.sand : root.done ? Ink.sage : Ink.mustard;
                 }
 
-                PosterTitle {
-                    text: root.problem ? Locale.t("The build\nstopped.") : root.done ? Locale.t("Your game is ready.") : Locale.t("Building your game.");
-                    font-size: root.problem ? min(90px,root.width * 0.075) : min(60px,root.width * 0.047);
+                VerticalLayout {
+                    padding-top: 16px;
+
+                    PosterTitle {
+                        text: root.problem ? Locale.t("The build\nstopped.") : root.done ? Locale.t("Your game is ready.") : Locale.t("Building your game.");
+                        font-size: root.problem ? min(90px,root.width * 0.075) : min(60px,root.width * 0.047);
+                    }
                 }
 
                 Note {
@@ -303,6 +310,7 @@ export component BuildProgress inherits Rectangle {
                 if root.done: GameAction {
                     text: Locale.t("Play Longshot");
                     primary: true;
+                    sidebar-action: true;
                     enabled: !Game.playing;
                     clicked => { Game.play-completed-build(); }
                 }

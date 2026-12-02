@@ -1,7 +1,8 @@
 import { Typography } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ScrollView } from "scroll-view.slint";
-import { Ink, Action, Locale } from "widgets.slint";
+import { DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
+import { Ink, Locale } from "widgets.slint";
 export component SetupWindow inherits Window {
     in property <bool> removing;
     in-out property <bool> cleanup;
@@ -16,7 +17,7 @@ export component SetupWindow inherits Window {
     preferred-width: 520px;
     min-width: 360px;
     preferred-height: content.preferred-height;
-    background: Ink.page;
+    background: Ink.black;
     default-font-family: Typography.body-family;
     default-font-size: 13px;
 
@@ -34,18 +35,9 @@ export component SetupWindow inherits Window {
             if event.text == Key.Escape && !root.removing { root.cancel(); return accept; }
             reject
         }
-        content := VerticalLayout {
-            padding: 26px;
-            spacing: 12px;
-
-            Text {
+        content := DialogBody {
+            DialogTitle {
                 text: root.removing ? Locale.t("Uninstall the Longshot Launcher?") : Locale.t("Install the Longshot Launcher?");
-                color: Ink.text;
-                font-family: Typography.display-family;
-                font-weight: Typography.display-weight;
-                font-size: 20px;
-                letter-spacing: Typography.display-tracking * self.font-size;
-                wrap: word-wrap;
             }
 
             if !root.removing: VerticalLayout {
@@ -88,18 +80,14 @@ export component SetupWindow inherits Window {
                 color: Ink.muted;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
-                padding-top: 12px;
-                spacing: 10px;
-                alignment: end;
-
-                Action {
+            DialogActions {
+                DialogAction {
                     init => { self.focus(); }
                     label: root.removing ? Locale.t("Cancel") : Locale.t("Run portable");
                     clicked => { root.secondary(); }
                 }
 
-                Action {
+                DialogAction {
                     label: root.cleanup ? Locale.t("Review") : root.removing ? Locale.t("Uninstall") : Locale.t("Install");
                     primary: true;
                     clicked => { root.confirmed(); }

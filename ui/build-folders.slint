@@ -1,10 +1,10 @@
 import { PathHint } from "settings-row.slint";
-import { ModalLayer, SideSheet } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Game, GameStep } from "game-model.slint";
-import { GameAction, Label, Note, PanelTitle, Rule } from "game-controls.slint";
+import { GameAction, Label, Note, Rule } from "game-controls.slint";
 import { Preferences } from "settings-model.slint";
 import { PageList } from "scroll-view.slint";
-import { Ink, Locale, SideCard } from "widgets.slint";
+import { Locale } from "widgets.slint";
 
 component FolderChoice inherits VerticalLayout {
     in property <string> title;
@@ -44,18 +44,21 @@ export component BuildFolders inherits ModalLayer {
     dismiss-on-backdrop: true;
     dismissed => { Game.folders-open = false; }
 
-    SideSheet {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
+        dialog-max-width: 640px;
+        content-height: body.preferred-height;
 
-        SideCard {
-            PanelTitle { text: Locale.t("Data and cache folders"); }
+        body := DialogBody {
+            DialogTitle { text: Locale.t("Data and cache folders"); }
 
             PageList {
-                vertical-stretch: 1;
+                preferred-height: min(folders.preferred-height, 300px);
                 min-height: 0px;
                 end-padding: 0px;
-                VerticalLayout {
+
+                folders := VerticalLayout {
                     alignment: start;
                     spacing: 12px;
                     first := FolderChoice {
@@ -82,11 +85,11 @@ export component BuildFolders inherits ModalLayer {
                 }
             }
 
-            HorizontalLayout {
-                done := GameAction {
-                    text: Locale.t("Done");
+            DialogActions {
+                done := DialogAction {
+                    label: Locale.t("Done");
                     primary: true;
-                    clicked => { Game.folders-open = false; }
+                    clicked => { root.dismissed(); }
                 }
             }
         }

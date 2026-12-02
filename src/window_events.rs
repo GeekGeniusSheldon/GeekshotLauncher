@@ -69,7 +69,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
                     Page::Settings => players::add_tags(&ui, &home, files),
                     Page::Mods => crate::mods::dropped(&ui, &files[0]),
                     Page::Saves => review_save_drop(&ui, &files),
-                    Page::Build => game::drop_file(&ui, &files[0]),
+                    Page::Build => game::drop_file(&ui, &home, &files[0]),
                     _ => return,
                 };
                 if let Err(e) = result {

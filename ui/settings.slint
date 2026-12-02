@@ -168,6 +168,7 @@ export component SettingsPage inherits HorizontalLayout {
         width: root.width < 1050px ? 244px : 320px;
         padding: 20px;
         padding-left: Ink.page-inset(root.width);
+        padding-right: 14px;
         padding-top: Ink.page-top(root.width);
         spacing: 10px;
 
@@ -202,10 +203,9 @@ export component SettingsPage inherits HorizontalLayout {
     }
 
     Rectangle {
-        background: Players.colour;
-
         VerticalLayout {
             padding: 20px;
+            padding-left: 14px;
 
             if Preferences.section == SettingsGroup.storage: StorageSection { }
             if Preferences.section != SettingsGroup.storage: Rectangle {
@@ -213,7 +213,7 @@ export component SettingsPage inherits HorizontalLayout {
                 border-radius: 15px;
 
                 VerticalLayout {
-                    width: min(parent.width, 900px);
+                    width: min(parent.width, Ink.settings-content-max-width);
                     x: (parent.width - self.width) / 2;
                     padding: 26px;
                     padding-top: 36px;

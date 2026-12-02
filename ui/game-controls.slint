@@ -88,6 +88,27 @@ export component Kicker inherits Text {
     letter-spacing: 1px;
 }
 
+export component FormHeading inherits Kicker {
+    font-size: 14px;
+}
+
+export component EmptyStateCard inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    height: max(100px, content.preferred-height);
+    background: Ink.raised;
+    border-radius: 12px;
+
+    content := VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        alignment: center;
+
+        PanelTitle { text: root.title; }
+        Note { text: root.detail; }
+    }
+}
+
 export component Rule inherits Rectangle {
     height: 1px;
     background: Ink.line;

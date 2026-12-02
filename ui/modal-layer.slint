@@ -1,4 +1,5 @@
-import { Ink } from "widgets.slint";
+import { Action, Ink } from "widgets.slint";
+import { PanelTitle } from "game-controls.slint";
 
 // Window-sized input scope shared by blocking dialogs.
 export component ModalLayer inherits FocusScope {
@@ -29,27 +30,41 @@ export component ModalLayer inherits FocusScope {
     }
 }
 
-export component SideSheet inherits Rectangle {
-    in property <length> viewport-width;
-    in property <length> viewport-height;
-    in property <length> sheet-min-width: 430px;
-    in property <length> sheet-width: max(root.sheet-min-width, Ink.detail-width(root.viewport-width));
-    x: root.viewport-width - self.width;
-    width: min(root.viewport-width, root.sheet-width);
-    height: root.viewport-height;
-    TouchArea {}
-    @children
-}
-
-export component ConfirmDialog inherits Rectangle {
+export component DialogCard inherits Rectangle {
     in property <length> viewport-width;
     in property <length> viewport-height;
     in property <length> dialog-max-width: 560px;
-    in property <length> margin: 16px;
+    in property <length> content-height;
+    private property <length> margin: 24px;
     width: min(max(0px, root.viewport-width - 2 * root.margin), root.dialog-max-width);
+    height: min(max(0px, root.viewport-height - 2 * root.margin), root.content-height);
     x: (root.viewport-width - self.width) / 2;
     y: (root.viewport-height - self.height) / 2;
-    border-radius: 14px;
     background: Ink.black;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Ink.line;
+    clip: true;
+
+    TouchArea { }
     @children
+}
+
+export component DialogBody inherits VerticalLayout {
+    padding: 24px;
+    spacing: 14px;
+}
+
+export component DialogTitle inherits PanelTitle {
+    font-size: 26px;
+}
+
+export component DialogActions inherits FlexboxLayout {
+    alignment: end;
+    cross-axis-alignment: center;
+    spacing: 8px;
+}
+
+export component DialogAction inherits Action {
+    horizontal-padding: 18px;
 }

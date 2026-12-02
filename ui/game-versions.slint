@@ -4,11 +4,12 @@ import { ModuleCards } from "build-modules.slint";
 import { VersionEntry } from "version-entry.slint";
 import { ReleaseNotesPage } from "game-notes.slint";
 import { PageList } from "scroll-view.slint";
-import { Ink, Locale, PageTitle } from "widgets.slint";
+import { Ink, Locale, PageActionHeader } from "widgets.slint";
 import { Game, GameStep, VersionRow } from "game-model.slint";
 import {
     GameAction,
     FooterAction,
+    EmptyStateCard,
     PanelTitle,
     Note,
     Kicker,
@@ -165,55 +166,38 @@ export component VersionsPage inherits Rectangle {
                 padding-bottom: 24px;
                 spacing: 18px;
 
-                header := Rectangle {
-                    private property <bool> stacked: self.width < title.preferred-width + actions.preferred-width + 8px;
-                    height: self.stacked ? title.height + 8px + actions.height : max(title.height, actions.height);
+                PageActionHeader {
+                    page-width: root.width;
+                    text: Locale.t("Versions");
 
-                    title := PageTitle {
-                        x: 0px;
-                        y: header.stacked ? 0px : (header.height - self.height) / 2;
-                        width: header.stacked ? header.width : header.width - actions.width - 8px;
-                        page-width: root.width;
-                        text: Locale.t("Versions");
+                    add-button := GameAction {
+                        private property <int> restore: Shell.restore-focus;
+                        changed restore => { if Shell.opener == Popup.track { self.focus(); } }
+                        icon: @image-url("icons/plus.svg");
+                        trailing-icon: @image-url("icons/chevron.svg");
+                        trailing-icon-size: 12px;
+                        text: Locale.t("Add version");
+                        compact: root.width < 1120px;
+                        enabled: !Game.busy;
+                        clicked => {
+                            Shell.anchor-x = self.absolute-position.x + self.width;
+                            Shell.anchor-y = self.absolute-position.y + self.height;
+                            Shell.popup = Popup.track;
+                        }
                     }
 
-                    actions := HorizontalLayout {
-                        x: header.width - self.width;
-                        y: header.stacked ? title.height + 8px : (header.height - self.height) / 2;
-                        width: min(header.width, self.preferred-width);
-                        height: self.preferred-height;
-                        cross-axis-alignment: center;
-                        spacing: 8px;
-
-                        add-button := GameAction {
-                            private property <int> restore: Shell.restore-focus;
-                            changed restore => { if Shell.opener == Popup.track { self.focus(); } }
-                            icon: @image-url("icons/plus.svg");
-                            trailing-icon: @image-url("icons/chevron.svg");
-                            trailing-icon-size: 12px;
-                            text: Locale.t("Add version");
-                            compact: root.width < 1120px;
-                            enabled: !Game.busy;
-                            clicked => {
-                                Shell.anchor-x = self.absolute-position.x + self.width;
-                                Shell.anchor-y = self.absolute-position.y + self.height;
-                                Shell.popup = Popup.track;
-                            }
-                        }
-
-                        GameAction {
-                            icon: @image-url("icons/refresh.svg");
-                            text: Game.checking ? Locale.t("Checking") : Locale.t("Check for updates");
-                            compact: root.width < 1120px;
-                            enabled: !Game.busy && !Game.checking && Game.version-rows.length > 0;
-                            clicked => { Game.check-updates(); }
-                        }
-                        GameAction {
-                            icon: @image-url("icons/folder.svg");
-                            text: Locale.t("Open versions folder");
-                            compact: root.width < 1120px;
-                            clicked => { Game.open-versions-folder(); }
-                        }
+                    GameAction {
+                        icon: @image-url("icons/refresh.svg");
+                        text: Game.checking ? Locale.t("Checking") : Locale.t("Check for updates");
+                        compact: root.width < 1120px;
+                        enabled: !Game.busy && !Game.checking && Game.version-rows.length > 0;
+                        clicked => { Game.check-updates(); }
+                    }
+                    GameAction {
+                        icon: @image-url("icons/folder.svg");
+                        text: Locale.t("Open versions folder");
+                        compact: root.width < 1120px;
+                        clicked => { Game.open-versions-folder(); }
                     }
                 }
 
@@ -228,24 +212,9 @@ export component VersionsPage inherits Rectangle {
                             entry: row;
                             index: i;
                         }
-                        if Game.version-rows.length == 0: VerticalLayout {
-                            alignment: start;
-                            spacing: 9px;
-
-                            PanelTitle {
-                                text: Locale.t("Build your first version.");
-                            }
-
-                            Note {
-                                text: Game.stable-installations ? Locale.t("Your older games stay with the stable launcher. Choose Add version to build one here.") : Locale.t("Choose a channel under Add version and bring your own game file to get started.");
-                            }
-
-                            GameAction {
-                                text: Locale.t("Manage storage") + "  ›";
-                                quiet: true;
-                                align-left: true;
-                                clicked => { Game.show-storage(); }
-                            }
+                        if Game.version-rows.length == 0: EmptyStateCard {
+                            title: Locale.t("Build your first version.");
+                            detail: Game.stable-installations ? Locale.t("Your older games stay with the stable launcher. Choose Add version to build one here.") : Locale.t("Choose a channel under Add version and bring your own game file to get started.");
                         }
                     }
                 }
@@ -279,7 +248,6 @@ export component VersionsPage inherits Rectangle {
         }
 
         selected-panel := SidePanel {
-            accent: Ink.mustard;
             horizontal-stretch: 1;
 
             selected-content := VerticalLayout {
@@ -353,6 +321,7 @@ export component VersionsPage inherits Rectangle {
                     GameAction {
                         text: root.has-update ? Locale.t("Update and play") : root.inspected >= 0 ? Locale.t("Play") + " " + root.entry.tag : Locale.t("Build Longshot");
                         primary: true;
+                        sidebar-action: true;
                         enabled: !Game.busy && !Game.playing;
                         clicked => { if root.has-update { Game.update-version-at(root.inspected, true); } else if root.inspected >= 0 { Game.play-version(root.inspected); } else { Game.begin-build(); } }
                     }
@@ -399,11 +368,13 @@ export component VersionsPage inherits Rectangle {
         back => { Game.show-notes = false; }
         if root.inspected >= 0 && viewer.tag == root.entry.tag: GameAction {
             primary: true;
+            sidebar-action: true;
             text: Locale.t("Play") + " " + viewer.tag;
             clicked => { Game.play-version(root.inspected); }
         }
         if viewer.tag != "" && (root.inspected < 0 || viewer.tag != root.entry.tag): GameAction {
             primary: true;
+            sidebar-action: true;
             text: Locale.t("Build this release");
             enabled: Game.buildable-release(viewer.tag);
             clicked => { Game.release-choice = viewer.tag; Game.show-notes = false; Game.begin-track("Earlier release"); }

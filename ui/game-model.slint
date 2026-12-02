@@ -15,6 +15,7 @@ export struct VersionRow {
     size: string,
     update: string
 }
+export struct SourceCandidate { path: string, folder: bool }
 export struct ReleaseNote { tag: string, body: string }
 export struct NoteBlock {
     kind: string,
@@ -68,7 +69,6 @@ export global Game {
     callback skip-setup();
     callback begin-track(string);
     callback inspect-library();
-    callback show-storage();
     in-out property <int> catalog-generation;
     pure callback note-blocks(string) -> [NoteBlock];
     callback open-note-link(string);
@@ -86,7 +86,7 @@ export global Game {
     in-out property <[string]> pulls;
     // What the pull request list shows: the typed number's own row once it is found, or why it has none.
     in-out property <string> pull-choice;
-    in-out property <[string]> found;
+    in-out property <[SourceCandidate]> found;
     callback check-updates();
     callback update-version(play-after: bool);
     callback update-version-at(index: int, play-after: bool);

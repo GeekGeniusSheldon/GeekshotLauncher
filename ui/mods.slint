@@ -1,5 +1,5 @@
 import { Pressable } from "widgets.slint";
-import { ConfirmDialog, ModalLayer } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Dropdown } from "menu.slint";
 import { TextField } from "text-field.slint";
 
@@ -424,7 +424,6 @@ export component ModsPage inherits Rectangle {
 
         SideCard {
             width: Ink.detail-width(root.width);
-            colour: Ink.lavender;
 
             if Mods.index < 0: Kicker {
                 text: Mods.section == "installed" ? "GETTING STARTED" : Mods.section == "sources" ? "REPOSITORIES" : "ADDING BY HAND";
@@ -490,6 +489,7 @@ export component ModsPage inherits Rectangle {
                     label: Mods.dependency-action;
                     command: "fix-dependency";
                     primary: true;
+                    sidebar-action: true;
                 }
                 if Mods.can-allow: ModButton {
                     label: Locale.t("Review code permissions");
@@ -499,6 +499,7 @@ export component ModsPage inherits Rectangle {
                     label: Locale.fill(Locale.t("Update to {0}"), Mods.update-version, "");
                     command: "update";
                     primary: true;
+                    sidebar-action: true;
                 }
                 HorizontalLayout {
                     spacing: 6px;
@@ -506,7 +507,7 @@ export component ModsPage inherits Rectangle {
                         label: Locale.t("Details");
                         command: "details";
                     }
-                    if Mods.basic && Mods.needs-import: ModButton { label: Locale.t("Import"); command: "import"; primary: true; }
+                    if Mods.basic && Mods.needs-import: ModButton { label: Locale.t("Import"); command: "import"; primary: true; sidebar-action: true; }
                     if !Mods.basic: ModButton {
                         label: Locale.t("Remove");
                         command: "remove";
@@ -521,6 +522,7 @@ export component ModsPage inherits Rectangle {
                     label: Mods.rows[Mods.index].badge == "Installed" ? Locale.t("Installed") : Locale.t("Add to") + " " + Players.profile-name;
                     enabled: !Mods.busy && Mods.rows[Mods.index].badge != "Installed";
                     primary: true;
+                    sidebar-action: true;
                     command: "install";
                 }
 
@@ -549,6 +551,7 @@ export component ModsPage inherits Rectangle {
                 label: Locale.t("Import mod");
                 command: "import";
                 primary: true;
+                sidebar-action: true;
             }
         }
     }
@@ -566,30 +569,16 @@ export component ModReviewDialog inherits ModalLayer {
     wrap-focus(backwards) => { if root.busy { root.focus(); } else if backwards { confirm.focus(); } else { cancel.focus(); } }
     dismissed => { if !root.busy { root.cancel-review(); } }
 
-    card := ConfirmDialog {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        dialog-max-width: 590px;
-        height: min(parent.height - 32px, header.preferred-height + content.preferred-height + footer.preferred-height + 36px);
-        background: Ink.page;
-        border-color: Ink.line;
-        border-width: 1px;
+        dialog-max-width: 660px;
+        content-height: body.preferred-height;
 
-        VerticalLayout {
-            padding: 18px;
-            spacing: 0px;
-            header := VerticalLayout {
-                padding: 6px;
-                padding-bottom: 18px;
-                Text {
-                    text: root.title;
-                    font-size: 28px;
-                    font-weight: 750;
-                    color: Ink.text;
-                    wrap: word-wrap;
-                }
-            }
+        body := DialogBody {
+            DialogTitle { text: root.title; }
             Rectangle {
+                preferred-height: min(content.preferred-height, 340px);
                 min-height: 0px;
                 vertical-stretch: 1;
                 background: Ink.well;
@@ -612,23 +601,20 @@ export component ModReviewDialog inherits ModalLayer {
                     }
                 }
             }
-            footer := VerticalLayout {
-                padding-top: 16px;
+            VerticalLayout {
                 spacing: 10px;
                 if root.status != "": CopyText {
                     text: root.status;
                     color: Ink.gold;
                 }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 10px;
-                    cancel := Action {
+                DialogActions {
+                    cancel := DialogAction {
                         enabled: !root.busy;
                         label: Locale.t("Cancel");
                         clicked => { root.cancel-review(); }
                         init => { self.focus(); }
                     }
-                    confirm := Action {
+                    confirm := DialogAction {
                         enabled: !root.busy;
                         label: root.confirm-label;
                         clicked => { root.confirm-review(); }

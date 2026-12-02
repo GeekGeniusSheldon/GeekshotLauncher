@@ -316,7 +316,7 @@ export component HomePage inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 13px;
-                    padding-top: root.short-window ? 4px : 10px;
+                    padding-top: root.short-window ? 12px : 18px;
                     padding-bottom: root.short-window ? 4px : 8px;
                     max-width: 615px;
 
@@ -437,7 +437,6 @@ export component HomePage inherits Rectangle {
         y: 0;
         height: root.height;
         width: Ink.detail-width(root.width);
-        colour: Players.colour;
 
         VerticalLayout {
             spacing: 10px;

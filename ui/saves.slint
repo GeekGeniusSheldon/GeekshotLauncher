@@ -3,9 +3,10 @@ import { EditableTitle } from "editable-title.slint";
 import { ScrollView, PageList } from "scroll-view.slint";
 import { Players, SlotRow } from "player-model.slint";
 import { Game } from "game-model.slint";
-import { Action, Ink, Locale, PageTitle } from "widgets.slint";
+import { Action, Ink, Locale, PageActionHeader } from "widgets.slint";
 import {
     FooterAction,
+    EmptyStateCard,
     GameAction,
     PosterTitle,
     PanelTitle,
@@ -129,57 +130,33 @@ export component SavePage inherits HorizontalLayout {
         padding-right: root.inset;
         padding-top: Ink.page-top(root.width);
         padding-bottom: root.details ? 24px : 0px;
-        if !root.details: HorizontalLayout {
-            padding-bottom: 6px;
-            spacing: 8px;
-            cross-axis-alignment: center;
+        if !root.details: PageActionHeader {
+            page-width: root.width;
+            text: Locale.t("Saves");
+            value: Players.slots.length;
+            value-label: self.value + " " + Locale.t("saves");
 
-            PageTitle {
-                page-width: root.width;
-                width: self.preferred-width;
-                text: Locale.t("Saves");
-                value: Players.slots.length;
-                value-label: self.value + " " + Locale.t("saves");
+            GameAction {
+                icon: @image-url("icons/plus.svg");
+                text: Locale.t("New save");
+                compact: root.width < 1120px;
+                enabled: !Players.busy;
+                clicked => { Players.action("new-save",""); }
             }
 
-            Rectangle {
-                horizontal-stretch: 1;
+            GameAction {
+                icon: @image-url("icons/upload.svg");
+                text: Locale.t("Import");
+                compact: root.width < 1120px;
+                enabled: !Players.busy;
+                clicked => { Players.action("import-menu",""); }
             }
 
-            // "Open save folder" under the two buttons in every language: beside them, a longer translation (the French
-            // one) made the row wider than its column and pushed the side panel out
-            // of the window.
-            VerticalLayout {
-                alignment: center;
-
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    GameAction {
-                        icon: @image-url("icons/plus.svg");
-                        text: Locale.t("New save");
-                        enabled: !Players.busy;
-                        clicked => { Players.action("new-save",""); }
-                    }
-
-                    GameAction {
-                        icon: @image-url("icons/upload.svg");
-                        text: Locale.t("Import");
-                        enabled: !Players.busy;
-                        clicked => { Players.action("import-menu",""); }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: end;
-
-                    GameAction {
-                        icon: @image-url("icons/folder.svg");
-                        text: Locale.t("Open save folder");
-                        quiet: true;
-                        clicked => { Players.action("open-saves",""); }
-                    }
-                }
+            GameAction {
+                icon: @image-url("icons/folder.svg");
+                text: Locale.t("Open save folder");
+                compact: root.width < 1120px;
+                clicked => { Players.action("open-saves",""); }
             }
         }
         if Players.message != "": Note {
@@ -197,24 +174,9 @@ export component SavePage inherits HorizontalLayout {
                     inspected: i == root.index;
                     picked => { root.selected-id = s.id; }
                 }
-                if !root.has-save: Rectangle {
-                    height: 100px;
-                    background: Ink.raised;
-                    border-radius: 12px;
-
-                    VerticalLayout {
-                        padding: 18px;
-                        spacing: 4px;
-                        alignment: center;
-
-                        PanelTitle {
-                            text: Locale.t("No saves yet");
-                        }
-
-                        Note {
-                            text: Locale.t("Start a game or import a save for this profile.");
-                        }
-                    }
+                if !root.has-save: EmptyStateCard {
+                    title: Locale.t("No saves yet");
+                    detail: Locale.t("Start a game or import a save for this profile.");
                 }
             }
         }
@@ -284,7 +246,6 @@ export component SavePage inherits HorizontalLayout {
 
     SidePanel {
         width: Ink.detail-width(root.width);
-        accent: Ink.sage;
 
         VerticalLayout {
             summary := ScrollView {
@@ -301,11 +262,21 @@ export component SavePage inherits HorizontalLayout {
                     if !root.details && root.has-save: Kicker {
                         text: root.slot.saved + " · " + root.slot.slot-label;
                     }
-                    if !root.details: EditableTitle {
-                        title: root.has-save ? root.slot.name : Players.profile-name;
+                    if !root.details && !root.has-save: VerticalLayout {
+                        spacing: 10px;
+
+                        Kicker { text: Locale.t("SAVE"); }
+                        PanelTitle {
+                            text: Locale.t("No save yet");
+                            font-size: 28px;
+                        }
+                        Note { text: Locale.t("Select a new save to start a fresh game."); }
+                    }
+                    if !root.details && root.has-save: EditableTitle {
+                        title: root.slot.name;
                         size: root.width < 1050px ? 25px : 30px;
                         item-id: root.slot.id;
-                        enabled: root.has-save && !Players.busy;
+                        enabled: !Players.busy;
                         edit-label: Locale.t("Rename save");
                         submit(value) => { return Players.rename-save(root.slot.id, value); }
                     }
@@ -372,14 +343,18 @@ export component SavePage inherits HorizontalLayout {
                 }
             }
 
-            if !root.details: Rule { }
+            if !root.details && root.has-save: Rule { }
             if !root.details: VerticalLayout {
                 padding: Ink.panel-inset(Ink.detail-width(root.width));
-                spacing: 8px;
+                padding-top: root.has-save ? self.padding : 0px;
+                spacing: root.has-save ? 8px : 18px;
+
+                if !root.has-save: Rule { }
 
                 GameAction {
                     text: root.has-save ? Locale.t("Continue from here") : Locale.t("Select new save");
                     primary: true;
+                    sidebar-action: true;
                     enabled: !Players.busy;
                     clicked => { Players.action(root.has-save ? "continue" : "new-save",root.slot.id); }
                 }

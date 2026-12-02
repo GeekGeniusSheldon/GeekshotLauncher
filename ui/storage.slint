@@ -1,15 +1,14 @@
 import { PathHint } from "settings-row.slint";
 import { ProgressBar } from "widgets.slint";
 import { Pressable } from "widgets.slint";
-import { ModalLayer, SideSheet } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Game } from "game-model.slint";
 import { Dropdown } from "menu.slint";
 import { Preferences, DiskGroup, SettingsGroup } from "settings-model.slint";
 import { Ink, Locale, PageTitle } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
-import { ScrollView } from "scroll-view.slint";
+import { PageList, ScrollView } from "scroll-view.slint";
 import {
-    FooterAction,
     GameAction,
     PanelTitle,
     Rule,
@@ -97,7 +96,7 @@ export component StorageSection inherits Rectangle {
     init => { Preferences.measure(); }
 
     storage-content := ScrollView {
-        width: min(parent.width, 900px);
+        width: min(parent.width, Ink.settings-content-max-width);
         x: (parent.width - self.width) / 2;
         horizontal-inset: root.inset;
         VerticalLayout {
@@ -333,100 +332,91 @@ export component StorageSection inherits Rectangle {
 export component StorageReviewDialog inherits ModalLayer {
     wrap-focus(backwards) => { if Preferences.cleaning { root.focus(); } else if backwards && remove.enabled { remove.focus(); } else { keep.focus(); } }
     dismissed => { if !Preferences.cleaning { StorageReview.dismiss(); } }
-    SideSheet {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        sheet-width: 490px;
-        background: Ink.mustard;
+        dialog-max-width: 720px;
+        content-height: body.preferred-height;
 
-        Rectangle {
-            x: 22px;
-            y: 22px;
-            width: parent.width - 44px;
-            height: parent.height - 44px;
-            background: Ink.black;
-            border-radius: 14px;
+        body := DialogBody {
+            DialogTitle {
+                text: StorageReview.reclaiming && Preferences.reclaim-previous ? Locale.t("Remove previous launcher files?") : StorageReview.reclaiming ? Locale.t("Clean up build files?") : StorageReview.reviewing ? Locale.t("Remove launcher data") : Preferences.gc-review != "" ? Locale.t("Remove unused mod files?") : StorageReview.pending-cache == "shader-cache" ? Locale.t("Clear shader cache?") : Locale.t("Remove cache?");
+            }
 
-            VerticalLayout {
-                padding: 22px;
-                spacing: 14px;
+            PageList {
+                preferred-height: min(review.preferred-height, 390px);
+                min-height: 0px;
+                end-padding: 0px;
 
-                PanelTitle {
-                    text: StorageReview.reclaiming && Preferences.reclaim-previous ? Locale.t("Remove previous launcher files?") : StorageReview.reclaiming ? Locale.t("Clean up build files?") : StorageReview.reviewing ? Locale.t("Remove launcher data") : Preferences.gc-review != "" ? Locale.t("Remove unused mod files?") : StorageReview.pending-cache == "shader-cache" ? Locale.t("Clear shader cache?") : Locale.t("Remove cache?");
-                }
+                review := VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
 
-                if StorageReview.reclaiming: Label {
-                    text: Locale.t("Estimated space to free") + " · " + Preferences.reclaim-size;
-                    color: Ink.sand;
-                }
-                Note {
-                    text: StorageReview.reclaiming && Preferences.reclaim-previous ? (Preferences.reclaim-folder != "" ? Preferences.reclaim-folder + "\n" : "") + Locale.t("Only the listed generated files will be removed. The previous launcher may need to rebuild them. Saves, mods and original game files are kept.") : StorageReview.reclaiming ? Locale.t("Restoring a previous version or playing a game used only by the stable launcher may require rebuilding it. Older tools may need to download again. Your current installed versions, saves, mods and original game files are kept.") : StorageReview.reviewing ? Locale.t("Review the folders below. Finish running builds and close Longshot before removing data.") : Preferences.gc-review != "" ? Preferences.gc-review : StorageReview.pending-cache == "shader-cache" ? Locale.t("Longshot will prepare these shaders again the next time it needs them.") : Locale.t("The next build or play may take longer.");
-                }
-
-                if StorageReview.reviewing: CheckBox {
-                    text: Locale.t("Permanently delete profiles, saves and existing backups. No final backup will be made.");
-                    checked: StorageReview.remove-profiles;
-                    enabled: !Preferences.cleaning;
-                    toggled => { StorageReview.remove-profiles = self.checked; Preferences.review-removal(self.checked); }
-                }
-                ScrollView {
-                    VerticalLayout {
-                        alignment: start;
-
-                        if StorageReview.reclaiming: VerticalLayout {
-                            for category[index] in Preferences.reclaim-categories: CheckBox {
-                                text: category.label;
-                                checked: category.checked;
-                                enabled: !Preferences.cleaning;
-                                toggled => { Preferences.toggle-reclaim(index, self.checked); }
-                            }
-                        }
-                        if !StorageReview.reclaiming || Preferences.reclaim-categories.length == 0: Note {
-                            text: StorageReview.reclaiming ? Preferences.reclaim-list : StorageReview.reviewing ? Preferences.removal-list : Locale.display-path(StorageReview.pending-path);
-                            wrap: char-wrap;
-                        }
+                    if StorageReview.reclaiming: Label {
+                        text: Locale.t("Estimated space to free") + " · " + Preferences.reclaim-size;
+                        color: Ink.sand;
                     }
-                }
-
-                if Preferences.status != "": Note {
-                    text: Preferences.status;
-                }
-                if Preferences.reclaim-running: VerticalLayout {
-                    height: self.preferred-height;
-                    spacing: 6px;
                     Note {
-                        text: Preferences.reclaim-total == 0 ? Locale.t("Checking files…")
-                            : Locale.fill(Locale.t("Removed {0} of {1} files"), "\{Preferences.reclaim-removed}", "\{Preferences.reclaim-total}");
+                        text: StorageReview.reclaiming && Preferences.reclaim-previous ? (Preferences.reclaim-folder != "" ? Preferences.reclaim-folder + "\n" : "") + Locale.t("Only the listed generated files will be removed. The previous launcher may need to rebuild them. Saves, mods and original game files are kept.") : StorageReview.reclaiming ? Locale.t("Restoring a previous version or playing a game used only by the stable launcher may require rebuilding it. Older tools may need to download again. Your current installed versions, saves, mods and original game files are kept.") : StorageReview.reviewing ? Locale.t("Review the folders below. Finish running builds and close Longshot before removing data.") : Preferences.gc-review != "" ? Preferences.gc-review : StorageReview.pending-cache == "shader-cache" ? Locale.t("Longshot will prepare these shaders again the next time it needs them.") : Locale.t("The next build or play may take longer.");
                     }
-                    ProgressBar { fraction: Preferences.reclaim-total == 0 ? -1 : Preferences.reclaim-removed / Preferences.reclaim-total; }
-                }
-                Rule { }
 
-                HorizontalLayout {
-                    spacing: 7px;
-
-                    keep := FooterAction {
-                        text: StorageReview.reclaiming ? Locale.t("Cancel") : Locale.t("Keep");
+                    if StorageReview.reviewing: CheckBox {
+                        text: Locale.t("Permanently delete profiles, saves and existing backups. No final backup will be made.");
+                        checked: StorageReview.remove-profiles;
                         enabled: !Preferences.cleaning;
-                        init => { self.focus(); }
-                        clicked => { StorageReview.dismiss(); }
+                        toggled => { StorageReview.remove-profiles = self.checked; Preferences.review-removal(self.checked); }
                     }
 
-                    remove := FooterAction {
-                        text: StorageReview.reclaiming ? Locale.t("Clean up") : StorageReview.reviewing ? Locale.t("Remove listed data") : Preferences.gc-review != "" ? Locale.t("Remove unused") : StorageReview.pending-cache == "shader-cache" ? Locale.t("Clear cache") : Locale.t("Remove cache");
-                        danger: true;
-                        enabled: StorageReview.can-clean && (!StorageReview.reviewing || Preferences.removal-list != "") && (!StorageReview.reclaiming || Preferences.reclaim-selected);
-                        clicked => {
-                            if StorageReview.reclaiming {
-                                Preferences.reclaim-build-files(true, "", "");
-                            } else if StorageReview.reviewing {
-                                Preferences.remove-reviewed();
-                            } else if Preferences.gc-review != "" {
-                                Preferences.unused-mods(false);
-                            } else {
-                                Preferences.clear-cache(StorageReview.pending-cache, StorageReview.pending-path);
-                                StorageReview.dismiss();
-                            }
+                    if StorageReview.reclaiming: VerticalLayout {
+                        for category[index] in Preferences.reclaim-categories: CheckBox {
+                            text: category.label;
+                            checked: category.checked;
+                            enabled: !Preferences.cleaning;
+                            toggled => { Preferences.toggle-reclaim(index, self.checked); }
+                        }
+                    }
+                    if !StorageReview.reclaiming || Preferences.reclaim-categories.length == 0: Note {
+                        text: StorageReview.reclaiming ? Preferences.reclaim-list : StorageReview.reviewing ? Preferences.removal-list : Locale.display-path(StorageReview.pending-path);
+                        wrap: char-wrap;
+                    }
+                }
+            }
+
+            if Preferences.status != "": Note {
+                text: Preferences.status;
+            }
+            if Preferences.reclaim-running: VerticalLayout {
+                height: self.preferred-height;
+                spacing: 6px;
+                Note {
+                    text: Preferences.reclaim-total == 0 ? Locale.t("Checking files…")
+                        : Locale.fill(Locale.t("Removed {0} of {1} files"), "\{Preferences.reclaim-removed}", "\{Preferences.reclaim-total}");
+                }
+                ProgressBar { fraction: Preferences.reclaim-total == 0 ? -1 : Preferences.reclaim-removed / Preferences.reclaim-total; }
+            }
+
+            DialogActions {
+                keep := DialogAction {
+                    label: StorageReview.reclaiming ? Locale.t("Cancel") : Locale.t("Keep");
+                    enabled: !Preferences.cleaning;
+                    init => { self.focus(); }
+                    clicked => { StorageReview.dismiss(); }
+                }
+
+                remove := DialogAction {
+                    label: StorageReview.reclaiming ? Locale.t("Clean up") : StorageReview.reviewing ? Locale.t("Remove listed data") : Preferences.gc-review != "" ? Locale.t("Remove unused") : StorageReview.pending-cache == "shader-cache" ? Locale.t("Clear cache") : Locale.t("Remove cache");
+                    danger: true;
+                    enabled: StorageReview.can-clean && (!StorageReview.reviewing || Preferences.removal-list != "") && (!StorageReview.reclaiming || Preferences.reclaim-selected);
+                    clicked => {
+                        if StorageReview.reclaiming {
+                            Preferences.reclaim-build-files(true, "", "");
+                        } else if StorageReview.reviewing {
+                            Preferences.remove-reviewed();
+                        } else if Preferences.gc-review != "" {
+                            Preferences.unused-mods(false);
+                        } else {
+                            Preferences.clear-cache(StorageReview.pending-cache, StorageReview.pending-path);
+                            StorageReview.dismiss();
                         }
                     }
                 }

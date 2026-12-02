@@ -26,7 +26,7 @@ export component VersionEntry inherits ListCard {
     private property <length> side-inset: 12px;
     private property <bool> compact: self.width < 640px;
     private property <string> status-text: Locale.t(root.entry.status);
-    height: root.header ? storage-action.preferred-height : 60px;
+    height: root.header ? 36px : 60px;
     private property <bool> active: !root.header && root.index == Game.selected;
     inspected: !root.header && root.index == Game.inspected-index;
     hovered: !root.header && select-key.hovered;
@@ -151,18 +151,7 @@ export component VersionEntry inherits ListCard {
 
         Rectangle {
             height: root.height;
-            width: max(row-actions.min-width, storage-action.min-width - root.side-inset);
-
-            storage-action := GameAction {
-                x: parent.width - self.width + root.side-inset;
-                y: (parent.height - self.height) / 2;
-                width: self.min-width;
-                visible: root.header;
-                enabled: root.header;
-                quiet: true;
-                text: Locale.t("Manage storage") + "  ›";
-                clicked => { Game.show-storage(); }
-            }
+            width: row-actions.min-width;
 
             // Reserve the same measured space in the header and every row.
             row-actions := HorizontalLayout {

@@ -1,4 +1,4 @@
-import { ConfirmDialog, ModalLayer } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Action, Ink, Kicker, Locale } from "widgets.slint";
 import { Note, Rule } from "game-controls.slint";
 
@@ -71,34 +71,22 @@ export component GraphicsDriverDialog inherits ModalLayer {
     dismissed => { GraphicsDriver.open = false; }
     wrap-focus(backwards) => { close.focus(); }
 
-    ConfirmDialog {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        dialog-max-width: 640px;
-        margin: 32px;
-        height: min(panel.preferred-height, root.height - 2 * self.margin);
-        border-radius: 16px;
-        border-width: 1px;
-        border-color: Ink.line;
-        background: Ink.raised;
+        dialog-max-width: 660px;
+        content-height: panel.preferred-height;
 
-        panel := VerticalLayout {
-            padding: 24px;
-            spacing: 14px;
-            Kicker { text: Locale.t("GRAPHICS DRIVER"); color: Ink.mustard; }
-            Text {
-                text: Locale.t("Update your graphics driver");
-                color: Ink.text;
-                font-size: 24px;
-                font-weight: 700;
-                wrap: word-wrap;
-            }
+        panel := DialogBody {
+            Kicker { text: Locale.t("GRAPHICS DRIVER"); }
+            DialogTitle { text: Locale.t("Update your graphics driver"); }
             Note {
                 text: Locale.fill(Locale.t("Your PC uses {0}, from {1}. A newer driver fixes crashes and stutter in games."), GraphicsDriver.name, GraphicsDriver.system);
             }
             Rule { }
             Flickable {
-                preferred-height: steps.preferred-height;
+                preferred-height: min(steps.preferred-height, 360px);
+                min-height: 0px;
                 vertical-stretch: 1;
                 content-height: steps.preferred-height;
                 interactive: self.content-height > self.height;
@@ -117,9 +105,8 @@ export component GraphicsDriverDialog inherits ModalLayer {
                     }
                 }
             }
-            HorizontalLayout {
-                alignment: end;
-                close := Action {
+            DialogActions {
+                close := DialogAction {
                     primary: true;
                     label: Locale.t("Close");
                     clicked => { root.dismissed(); }

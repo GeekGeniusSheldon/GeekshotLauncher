@@ -12,9 +12,10 @@ import { StorageReview, StorageReviewDialog } from "storage.slint";
 import { LaunchPage } from "launch.slint";
 import { FolderChangeDialog } from "folder-change.slint";
 import { RomfsDialog } from "romfs-dialog.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle } from "modal-layer.slint";
 import { Palette } from "std-widgets.slint";
 
-import { Page, Ink, Locale, Action, Kicker, ColourStripe } from "widgets.slint";
+import { Page, Ink, Locale, Action, Kicker, ColourStripe, ProgressBar } from "widgets.slint";
 import {
     Game,
     GamePage,
@@ -110,12 +111,13 @@ component Tab inherits Rectangle {
     in property <bool> selected;
     in property <bool> enabled: true;
     callback clicked;
-    min-width: caption.preferred-width + (root.compact ? 16px : 34px);
-    height: 70px;
+    min-width: caption.preferred-width + (root.compact ? 16px : 28px);
+    height: 42px;
+    border-radius: 8px;
     in property <bool> compact;
     border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : transparent;
     border-width: (Ink.focus-visible && key.has-focus) ? 3px : 1px;
-    background: selected || (enabled && key.hovered) ? #1a1411 : transparent;
+    background: root.selected ? Ink.page : root.enabled && key.hovered ? Ink.well : transparent;
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
@@ -206,6 +208,7 @@ export component MainWindow inherits Window {
     private property <bool> home-shortcuts: root.shortcuts-available && root.page == Page.home;
     private property <length> content-bottom: hints.y;
     changed content-bottom => { MenuValues.content-bottom = root.content-bottom; }
+    private property <bool> show-navigation: !Game.first-run && root.page != Page.choose-player;
     private property <bool> header-disabled: root.navigation-locked || root.modal-open;
     changed header-disabled => { if root.header-disabled { Shell.popup = Popup.closed; } }
     in-out property <bool> asking-to-stop;
@@ -260,11 +263,11 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 24px;
                     padding-right: 12px;
-                    spacing: 2px;
+                    spacing: 4px;
                     cross-axis-alignment: center;
 
                     brand := Rectangle {
-                        private property <bool> available: !root.header-disabled && !Game.first-run && root.page != Page.choose-player;
+                        private property <bool> available: !root.header-disabled && root.show-navigation;
                         width: brand-content.preferred-width;
                         height: 46px;
                         border-radius: 6px;
@@ -301,7 +304,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    if !Game.first-run && root.page != Page.choose-player: profile-chip := Rectangle {
+                    if root.show-navigation: profile-chip := Rectangle {
                         private property <int> restore: Shell.restore-focus;
                         changed restore => { if Shell.opener == Popup.profile { profile-key.focus(); } }
                         function open-menu() { if root.header-disabled { return; } Shell.anchor-x = self.absolute-position.x; Shell.anchor-y = self.absolute-position.y + self.height; Shell.popup = Popup.profile; }
@@ -373,14 +376,14 @@ export component MainWindow inherits Window {
                         { name:"Mods", page:Page.mods },
                         { name:"Settings", page:Page.settings }
                     ]: Tab {
-                        visible: !Game.first-run && root.page != Page.choose-player;
+                        visible: root.show-navigation;
                         enabled: !root.header-disabled;
                         compact: root.width < 1180px;
                         label: Locale.t(tab.name);
                         selected: root.page == tab.page;
                         clicked => { root.navigate(tab.page); }
                     }
-                    Rectangle {
+                    if root.show-navigation: Rectangle {
                         width: 17px;
                         height: 28px;
                         Rectangle {
@@ -523,26 +526,23 @@ export component MainWindow inherits Window {
         }
         if Preferences.changing-folder: FolderChangeDialog { }
         if Preferences.romfs-open: RomfsDialog { }
-        if Updates.applying: Rectangle {
-            background: #16100bf2;
+        if Updates.applying: updating := ModalLayer {
+            init => { updating.focus(); }
+            wrap-focus(_) => { updating.focus(); }
 
-            TouchArea { }
+            DialogCard {
+                viewport-width: updating.width;
+                viewport-height: updating.height;
+                content-height: body.preferred-height;
 
-            VerticalLayout {
-                alignment: center;
-                spacing: 12px;
-
-                Text {
-                    text: Updates.status;
-                    color: Ink.text;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: round(Updates.progress * 100) + "%";
-                    color: Ink.muted;
-                    horizontal-alignment: center;
+                body := DialogBody {
+                    DialogTitle { text: Updates.status; }
+                    ProgressBar { fraction: Updates.progress; }
+                    Text {
+                        text: round(Updates.progress * 100) + "%";
+                        color: Ink.muted;
+                        horizontal-alignment: center;
+                    }
                 }
             }
         }

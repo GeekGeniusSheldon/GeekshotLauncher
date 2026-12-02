@@ -1,8 +1,8 @@
 import { PathHint } from "settings-row.slint";
-import { ModalLayer, ConfirmDialog } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Preferences } from "settings-model.slint";
-import { Action, Ink, Locale, ProgressBar } from "widgets.slint";
-import { Note, PanelTitle } from "game-controls.slint";
+import { Ink, Locale, ProgressBar } from "widgets.slint";
+import { Note } from "game-controls.slint";
 
 export component RomfsDialog inherits ModalLayer {
     init => { action.focus(); }
@@ -13,16 +13,13 @@ export component RomfsDialog inherits ModalLayer {
         else { root.focus(); }
     }
 
-    ConfirmDialog {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        height: contents.preferred-height;
+        content-height: contents.preferred-height;
 
-        contents := VerticalLayout {
-            padding: 24px;
-            spacing: 14px;
-
-            PanelTitle {
+        contents := DialogBody {
+            DialogTitle {
                 text: Preferences.romfs-running
                     ? (Preferences.romfs-cancelling ? Locale.t("Cancelling…") : Locale.t("Extracting game RomFS…"))
                     : (Preferences.romfs-error == "" ? Locale.t("RomFS extracted") : Locale.t("Could not extract RomFS"));
@@ -46,17 +43,19 @@ export component RomfsDialog inherits ModalLayer {
                 color: Ink.russet;
                 wrap: char-wrap;
             }
-            action := Action {
-                label: Preferences.romfs-running ? Locale.t("Cancel") : Locale.t("Close");
-                enabled: !Preferences.romfs-running || !Preferences.romfs-cancelling;
-                primary: !Preferences.romfs-running;
-                clicked => {
-                    if Preferences.romfs-running {
-                        Preferences.romfs-cancelling = true;
-                        Preferences.cancel-romfs();
-                        root.focus();
-                    } else {
-                        Preferences.romfs-open = false;
+            DialogActions {
+                action := DialogAction {
+                    label: Preferences.romfs-running ? Locale.t("Cancel") : Locale.t("Close");
+                    enabled: !Preferences.romfs-running || !Preferences.romfs-cancelling;
+                    primary: !Preferences.romfs-running;
+                    clicked => {
+                        if Preferences.romfs-running {
+                            Preferences.romfs-cancelling = true;
+                            Preferences.cancel-romfs();
+                            root.focus();
+                        } else {
+                            Preferences.romfs-open = false;
+                        }
                     }
                 }
             }

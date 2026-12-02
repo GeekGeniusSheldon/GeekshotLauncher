@@ -115,7 +115,9 @@ fn navigate(ui: &MainWindow, root: &Path, page: Page) {
         return;
     }
     if ui.get_page() == Page::Build && page != Page::Build {
-        ui.global::<Game>().set_play_after_build(false);
+        let game = ui.global::<Game>();
+        game.set_play_after_build(false);
+        game.set_status("".into());
     }
     if ui.get_page() != page || ui.global::<Updates>().get_show_notes() {
         ui.global::<Game>().set_show_log(false);
@@ -246,16 +248,6 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
         .on_navigate(with_window!(ui, |ui, page| {
             ui.invoke_navigate(page);
         }));
-    let weak = ui.as_weak();
-    ui.global::<Game>().on_show_storage(move || {
-        if let Some(ui) = weak.upgrade()
-            && !busy(&ui)
-        {
-            ui.global::<Preferences>()
-                .set_section(SettingsGroup::Storage);
-            ui.invoke_navigate(Page::Settings);
-        }
-    });
     if !choose_profile {
         game::first_run(&ui, &root)?;
     }
@@ -554,6 +546,43 @@ fn main() -> std::process::ExitCode {
             }
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use slint::platform::{
+        Platform, WindowAdapter,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+    use std::rc::Rc;
+
+    #[test]
+    fn builder_status_stays_in_the_wizard() -> Result<()> {
+        struct TestDisplay;
+        impl Platform for TestDisplay {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        slint::platform::set_platform(Box::new(TestDisplay)).unwrap();
+
+        let home = tempfile::tempdir()?;
+        players::initialize(home.path())?;
+        let ui = MainWindow::new()?;
+        ui.set_page(Page::Build);
+        let game = ui.global::<Game>();
+        game.set_status("The builder is still preparing".into());
+
+        navigate(&ui, home.path(), Page::Versions);
+        assert_eq!(ui.get_page(), Page::Versions);
+        assert!(game.get_status().is_empty());
+
+        game.set_status("Could not check for versions".into());
+        navigate(&ui, home.path(), Page::Versions);
+        assert_eq!(game.get_status(), "Could not check for versions");
+        Ok(())
     }
 }
 

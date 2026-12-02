@@ -229,7 +229,6 @@ export component ProfilePage inherits HorizontalLayout {
 
     SidePanel {
         width: root.rail;
-        accent: root.player.colour;
 
         VerticalLayout {
             ScrollView {
@@ -332,6 +331,7 @@ export component ProfilePage inherits HorizontalLayout {
                     constrain-width: true;
                     text: root.player.id == Players.profile-id ? Locale.t("Current profile") : Locale.t("Switch to") + " " + root.player.name;
                     primary: true;
+                    sidebar-action: true;
                     enabled: !root.player.damaged && root.player.id != Players.profile-id;
                     clicked => { Players.action("switch",root.player.id); }
                 }

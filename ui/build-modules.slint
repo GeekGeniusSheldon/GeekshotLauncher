@@ -1,8 +1,8 @@
 import { PathHint } from "settings-row.slint";
-import { ModalLayer } from "modal-layer.slint";
-import { Action, Ink, Locale } from "widgets.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
+import { Ink, Locale } from "widgets.slint";
 import { Game } from "game-model.slint";
-import { GameAction, Kicker, Note, PanelTitle } from "game-controls.slint";
+import { GameAction, Kicker, Note } from "game-controls.slint";
 import { LicenseDocument } from "license-document.slint";
 
 component ModuleCard inherits Rectangle {
@@ -11,7 +11,7 @@ component ModuleCard inherits Rectangle {
     in property <bool> active;
     in property <bool> enabled: true;
     in property <length> column-width;
-    height: 58px;
+    height: 62px;
     min-width: root.column-width > 0px ? root.column-width : 130px;
     preferred-width: self.min-width;
     max-width: root.column-width > 0px ? root.column-width : 1000000px;
@@ -19,7 +19,7 @@ component ModuleCard inherits Rectangle {
     opacity: enabled ? 1 : 0.55;
     background: (enabled && pointer.has-hover) || active ? Ink.selected : Ink.well;
     border-radius: 8px;
-    border-width: (Ink.focus-visible && focus.has-focus) ? 2px : 1px;
+    border-width: 2px;
     border-color: (Ink.focus-visible && focus.has-focus) ? Ink.mustard : active ? Ink.sage : Ink.line;
     accessible-role: button;
     accessible-label: name + " · " + status.text;
@@ -28,8 +28,8 @@ component ModuleCard inherits Rectangle {
     accessible-action-default => { if root.enabled { Game.ask-license(root.key); } }
 
     VerticalLayout {
-        padding-left: 10px;
-        padding-right: 8px;
+        padding-left: 12px;
+        padding-right: 10px;
         alignment: center;
         spacing: 2px;
 
@@ -97,31 +97,26 @@ export component ModuleCards inherits FlexboxLayout {
 export component ModuleDialog inherits ModalLayer {
     private property <bool> notice: Game.license == "fsr4" && !Game.windows;
     private property <bool> active: Game.license-active;
-    wrap-focus(backwards) => { if backwards && accept.enabled { accept.focus(); } else { terms.focus(); } }
+    wrap-focus(backwards) => {
+        if !backwards { terms.focus(); }
+        else if accept.enabled { accept.focus(); }
+        else { close.focus(); }
+    }
     dismiss-on-backdrop: true;
     dismissed => { Game.license = ""; }
 
-    Rectangle {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        width: min(640px,root.width - 36px);
-        height: min(root.height - 32px, max(230px, form.preferred-height));
-        background: Ink.black;
-        border-radius: 12px;
-        border-width: 1px;
-        border-color: Ink.line;
+    DialogCard {
+        viewport-width: root.width;
+        viewport-height: root.height;
+        dialog-max-width: 640px;
+        content-height: form.preferred-height;
 
-        TouchArea { }
-
-        form := VerticalLayout {
-            padding: 22px;
-            spacing: 10px;
-
+        form := DialogBody {
             Kicker {
                 text: Locale.t("Optional module");
             }
 
-            PanelTitle {
+            DialogTitle {
                 text: Game.license == "dlss" ? "NVIDIA DLSS" : Game.license == "fsr4" ? "AMD FSR 4" : "Intel XeSS";
             }
 
@@ -138,7 +133,7 @@ export component ModuleDialog inherits ModalLayer {
                 clicked => { Game.license-expanded = !Game.license-expanded; }
             }
             if Game.license-expanded: LicenseDocument {
-                height: min(root.notice ? 115px : 230px, max(85px, root.height - 325px));
+                height: min(root.notice ? 115px : 230px, max(85px, root.height - 385px));
                 title: root.notice ? Locale.t("Library notice") : Locale.t("Licence terms");
                 text: Game.license-document;
             }
@@ -148,7 +143,7 @@ export component ModuleDialog inherits ModalLayer {
                 quiet: true;
                 clicked => { Game.open-license(); }
             }
-            if Game.license == "fsr4" && !Game.windows: Action {
+            if Game.license == "fsr4" && !Game.windows: DialogAction {
                 label: Game.license-library == "" ? Locale.t("Choose FSR 4 library") : Locale.t("Change FSR 4 library");
                 clicked => { Game.choose-library(); }
             }
@@ -157,16 +152,13 @@ export component ModuleDialog inherits ModalLayer {
                 font-size: 12px;
                 wrap: char-wrap;
             }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-
-                close := Action {
+            DialogActions {
+                close := DialogAction {
                     label: Locale.t("Close");
                     clicked => { Game.license = ""; }
                 }
 
-                accept := Action {
+                accept := DialogAction {
                     label: root.active ? Locale.t("Disable") : Game.license-required && !root.notice ? Locale.t("Accept and enable") : Locale.t("Enable");
                     primary: !root.active;
                     enabled: root.active || Game.license != "fsr4" || Game.windows || Game.license-library != "";

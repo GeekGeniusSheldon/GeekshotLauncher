@@ -1,6 +1,6 @@
-import { Action, ProgressBar } from "widgets.slint";
+import { ProgressBar } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
-import { ConfirmDialog, ModalLayer } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import {
     Game,
     GameStep,
@@ -10,7 +10,7 @@ import {
 import { FilesStep, WizardSteps } from "build-files.slint";
 import { BuildProgress } from "build-progress.slint";
 import { VersionsPage } from "game-versions.slint";
-import { GameAction, PanelTitle, Note } from "game-controls.slint";
+import { Note } from "game-controls.slint";
 import { Ink, Locale } from "widgets.slint";
 export { Game, GameStep, NoteBlock, VersionRow, WizardSteps }
 export component GamePage inherits Rectangle {
@@ -24,16 +24,13 @@ export component GamePage inherits Rectangle {
 export component RemoveVersionDialog inherits ModalLayer {
     wrap-focus(backwards) => { if Game.busy { root.focus(); } else if backwards { remove.focus(); } else { cancel.focus(); } }
     dismissed => { if !Game.busy { Game.confirming-removal = false; } }
-    ConfirmDialog {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        height: dialog.preferred-height;
+        content-height: body.preferred-height;
 
-        dialog := VerticalLayout {
-            padding: 24px;
-            spacing: 15px;
-
-            PanelTitle {
+        body := DialogBody {
+            DialogTitle {
                 text: Game.busy ? Locale.fill(Locale.t("Removing {0}…"), Game.removal-tag, "") : Locale.t("Remove") + " " + Game.removal-tag + "?";
             }
 
@@ -58,18 +55,16 @@ export component RemoveVersionDialog inherits ModalLayer {
             if !Game.busy && Game.status != "": Note {
                 text: Game.status;
             }
-            HorizontalLayout {
-                spacing: 8px;
-
-                cancel := GameAction {
-                    text: Locale.t("Cancel");
+            DialogActions {
+                cancel := DialogAction {
+                    label: Locale.t("Cancel");
                     enabled: !Game.busy;
                     init => { self.focus(); }
                     clicked => { Game.confirming-removal = false; }
                 }
 
-                remove := GameAction {
-                    text: Locale.t("Remove");
+                remove := DialogAction {
+                    label: Locale.t("Remove");
                     enabled: !Game.busy;
                     danger: true;
                     clicked => { Game.confirm-remove(); }
@@ -84,46 +79,26 @@ export component StopBuildDialog inherits ModalLayer {
     callback stop();
     wrap-focus(backwards) => { if backwards { stop.focus(); } else { keep-building.focus(); } }
 
-    ConfirmDialog {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
         dialog-max-width: 490px;
-        margin: 32px;
-        height: stop-panel.preferred-height + 40px;
-        border-radius: 16px;
-        border-width: 1px;
-        border-color: Ink.line;
-        background: Ink.raised;
+        content-height: body.preferred-height;
 
-        stop-panel := VerticalLayout {
-            padding: 20px;
-            spacing: 14px;
+        body := DialogBody {
+            DialogTitle { text: Locale.t("Stop the build?"); }
+            Note { text: Locale.t("The current build will stop. You can start it again later."); }
 
-            Text {
-                text: Locale.t("Stop the build?");
-                color: Ink.text;
-                font-size: 24px;
-                font-weight: 700;
-            }
-
-            Text {
-                text: Locale.t("The current build will stop. You can start it again later.");
-                color: Ink.muted;
-                wrap: word-wrap;
-            }
-
-            HorizontalLayout {
-                alignment: end;
-                spacing: 10px;
-
-                keep-building := Action {
+            DialogActions {
+                keep-building := DialogAction {
                     label: Locale.t("Keep building");
                     init => { self.focus(); }
                     clicked => { root.dismissed(); }
                 }
 
-                stop := Action {
+                stop := DialogAction {
                     label: root.close-after-stop ? Locale.t("Stop and close") : Locale.t("Stop");
+                    danger: true;
                     clicked => { root.stop(); }
                 }
             }

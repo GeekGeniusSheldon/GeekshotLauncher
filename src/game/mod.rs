@@ -84,7 +84,7 @@ pub fn original_game(profile_dir: &Path, settings: &Value) -> Result<Option<std:
         .or_else(|| source::read(settings)))
 }
 
-pub fn drop_file(ui: &MainWindow, path: &Path) -> Result<()> {
+pub fn drop_file(ui: &MainWindow, home: &Path, path: &Path) -> Result<()> {
     let game = ui.global::<Game>();
     anyhow::ensure!(
         !game.get_busy()
@@ -97,6 +97,10 @@ pub fn drop_file(ui: &MainWindow, path: &Path) -> Result<()> {
         "Finish the current operation first."
     );
     let path = process::validated_source(path)?;
+    // An update can target another installation. Its source stays local to that wizard.
+    if game.get_update_target().is_empty() {
+        chooser::remember_for_player(home, &path)?;
+    }
     if game.get_source_path().as_str() == path.to_string_lossy() {
         if game.get_step() == crate::GameStep::Files {
             game.invoke_retry_check();
@@ -408,13 +412,17 @@ fn find_files(ui: &MainWindow) {
     game.set_searching(true);
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let paths = discover::game_files();
+        let options: Vec<_> = discover::game_files()
+            .into_iter()
+            .map(|path| crate::SourceCandidate {
+                path: path.to_string_lossy().as_ref().into(),
+                folder: path.is_dir(),
+            })
+            .collect();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let g = ui.global::<Game>();
+            g.set_found(ModelRc::new(slint::VecModel::from(options)));
             g.set_searching(false);
-            g.set_found(labels(
-                paths.into_iter().map(|p| p.to_string_lossy().into_owned()),
-            ));
         });
     });
 }

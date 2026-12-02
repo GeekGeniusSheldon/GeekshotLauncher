@@ -1,7 +1,7 @@
 import { Typography } from "widgets.slint";
 import { Avatar } from "widgets.slint";
 import { Pressable } from "widgets.slint";
-import { ModalLayer, SideSheet } from "modal-layer.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Dropdown, MenuAction } from "menu.slint";
 import { TextField } from "text-field.slint";
 import { Action, Ink, Locale } from "widgets.slint";
@@ -143,124 +143,96 @@ export component PlayerPrompt inherits ModalLayer {
     property <int> expanded-location: -1;
     init => { if !Players.asks-name { cancel.focus(); } }
     dismissed => { Players.cancel(); }
-    wrap-focus(backwards) => { cancel.focus(); }
+    wrap-focus(_) => { cancel.focus(); }
 
-    SideSheet {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
-        sheet-min-width: 292px;
-        background: Ink.mustard;
+        dialog-max-width: Players.browsing-saves ? 700px : 560px;
+        content-height: body.preferred-height;
 
-        VerticalLayout {
-            padding: 24px;
+        body := DialogBody {
+            DialogTitle { text: Players.prompt; }
 
-            Rectangle {
-                background: Ink.black;
-                border-radius: 14px;
+            Sub {
+                text: Players.question;
+            }
 
-                VerticalLayout {
-                    padding: 24px;
-                    spacing: 16px;
+            if Players.browsing-saves: ScrollView {
+                preferred-height: min(max(112px, sources.preferred-height), 320px);
+                min-height: 0px;
+                vertical-stretch: 1;
 
-                    SectionTitle {
-                        text: Players.prompt;
+                sources := VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    if Players.import-sources.length == 0: Sub {
+                        text: Locale.t("No save locations detected.");
                     }
+                    for source[i] in Players.import-sources: VerticalLayout {
+                        spacing: 4px;
 
-                    Sub {
-                        text: Players.question;
-                    }
+                        MenuAction {
+                            label: (root.expanded-location == i ? "⌄  " : "›  ") + source.label + "  (" + source.slots.length + ")";
+                            clicked => { root.expanded-location = root.expanded-location == i ? -1 : i; }
+                        }
 
-                    if Players.browsing-saves: ScrollView {
-                        vertical-stretch: 1;
+                        if root.expanded-location == i: VerticalLayout {
+                            padding: 5px;
+                            spacing: 5px;
 
-                        VerticalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            if Players.import-sources.length == 0: Sub {
-                                text: Locale.t("No save locations detected.");
+                            Text {
+                                text: source.path;
+                                font-size: 12px;
+                                color: Ink.muted;
+                                overflow: elide;
+                                min-width: 0px;
                             }
-                            for source[i] in Players.import-sources: VerticalLayout {
-                                spacing: 4px;
 
-                                MenuAction {
-                                    label: (root.expanded-location == i ? "⌄  " : "›  ") + source.label + "  (" + source.slots.length + ")";
-                                    clicked => { root.expanded-location = root.expanded-location == i ? -1 : i; }
-                                }
-
-                                if root.expanded-location == i: VerticalLayout {
-                                    padding: 5px;
-                                    spacing: 5px;
-
-                                    Text {
-                                        text: source.path;
-                                        font-size: 12px;
-                                        color: Ink.muted;
-                                        overflow: elide;
-                                        min-width: 0px;
-                                    }
-
-                                    for slot[j] in source.slots: MenuAction {
-                                        label: slot;
-                                        clicked => { Players.import-slot(i, j); }
-                                    }
-                                }
+                            for slot[j] in source.slots: MenuAction {
+                                label: slot;
+                                clicked => { Players.import-slot(i, j); }
                             }
                         }
                     }
-                    if Players.browsing-saves: VerticalLayout {
-                        spacing: 6px;
+                }
+            }
+            if Players.browsing-saves && Players.message != "": Sub {
+                text: Players.message;
+                color: Ink.russet;
+            }
+            if Players.asks-name: TextField {
+                init => { self.focus(); }
+                placeholder-text: Locale.t("Profile name");
+                text <=> Players.entry;
+                accepted => { Players.confirm(); }
+            }
+            if Players.choices.length > 0: Dropdown {
+                model: Players.choices;
+                current-index <=> Players.choice;
+            }
+            if Players.asks-settings: CheckBox {
+                text: Locale.t("Keep the destination’s game settings");
+                checked <=> Players.keep-settings;
+            }
 
-                        Action {
-                            label: Locale.t("Open file");
-                            clicked => { Players.action("import-file", ""); }
-                        }
-
-                        Action {
-                            label: Locale.t("Open folder");
-                            clicked => { Players.action("import-folder", ""); }
-                        }
-                    }
-                    if Players.browsing-saves && Players.message != "": Sub {
-                        text: Players.message;
-                        color: Ink.russet;
-                    }
-                    if Players.asks-name: TextField {
-                        init => { self.focus(); }
-                        placeholder-text: Locale.t("Profile name");
-                        text <=> Players.entry;
-                        accepted => { Players.confirm(); }
-                    }
-                    if Players.choices.length > 0: Dropdown {
-                        model: Players.choices;
-                        current-index <=> Players.choice;
-                    }
-                    if Players.asks-settings: CheckBox {
-                        text: Locale.t("Keep the destination’s game settings");
-                        checked <=> Players.keep-settings;
-                    }
-                    if !Players.browsing-saves: Rectangle {
-                        vertical-stretch: 1;
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        background: Ink.line;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        cancel := Action {
-                            label: Locale.t("Cancel");
-                            clicked => { Players.cancel(); }
-                        }
-
-                        if !Players.browsing-saves: Action {
-                            label: Locale.t("Continue");
-                            primary: true;
-                            clicked => { Players.confirm(); }
-                        }
-                    }
+            DialogActions {
+                if Players.browsing-saves: DialogAction {
+                    label: Locale.t("Open file");
+                    clicked => { Players.action("import-file", ""); }
+                }
+                if Players.browsing-saves: DialogAction {
+                    label: Locale.t("Open folder");
+                    clicked => { Players.action("import-folder", ""); }
+                }
+                cancel := DialogAction {
+                    label: Locale.t("Cancel");
+                    clicked => { Players.cancel(); }
+                }
+                if !Players.browsing-saves: DialogAction {
+                    label: Locale.t("Continue");
+                    primary: true;
+                    clicked => { Players.confirm(); }
                 }
             }
         }

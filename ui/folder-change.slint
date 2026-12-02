@@ -1,6 +1,6 @@
 import { PathHint } from "settings-row.slint";
-import { ModalLayer, SideSheet } from "modal-layer.slint";
-import { Action, Ink, Locale, SideCard } from "widgets.slint";
+import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
+import { Ink, Locale } from "widgets.slint";
 import { PageList } from "scroll-view.slint";
 import { FolderStage, Preferences } from "settings-model.slint";
 
@@ -8,19 +8,22 @@ export component FolderChangeDialog inherits ModalLayer {
     private property <bool> review: Preferences.folder-stage == FolderStage.review;
     dismissed => { Preferences.cancel-folder(); }
     wrap-focus(_) => { if cancel.enabled { cancel.focus(); } else { root.focus(); } }
-    SideSheet {
+    DialogCard {
         viewport-width: root.width;
         viewport-height: root.height;
+        dialog-max-width: 680px;
+        content-height: body.preferred-height;
 
-        SideCard {
-            Text {
+        body := DialogBody {
+            DialogTitle {
                 text: root.review ? Locale.t("Move existing files?") : Preferences.folder-stage == FolderStage.cancelling ? Locale.t("Cancelling…") : Locale.t("Changing folder…");
-                font-weight: 800;
-                font-size: 26px;
-                color: Ink.text;
             }
             PageList {
-                VerticalLayout {
+                preferred-height: min(paths.preferred-height, 300px);
+                min-height: 0px;
+                end-padding: 0px;
+
+                paths := VerticalLayout {
                     alignment: start;
                     spacing: 14px;
                     if root.review: Text {
@@ -37,20 +40,19 @@ export component FolderChangeDialog inherits ModalLayer {
                     }
                 }
             }
-            VerticalLayout {
-                spacing: 8px;
-                cancel := Action {
+
+            DialogActions {
+                cancel := DialogAction {
                     label: root.review && Preferences.moving-data-folder ? Locale.t("Keep current folder") : Locale.t("Cancel");
                     init => { self.focus(); }
                     enabled: Preferences.folder-stage != FolderStage.cancelling;
-                    quiet: true;
                     clicked => { Preferences.cancel-folder(); }
                 }
-                if root.review && !Preferences.moving-data-folder: Action {
+                if root.review && !Preferences.moving-data-folder: DialogAction {
                     label: Locale.t("Leave files here");
                     clicked => { Preferences.apply-folder(false); }
                 }
-                if root.review: Action {
+                if root.review: DialogAction {
                     label: Locale.t("Move files");
                     primary: true;
                     clicked => { Preferences.apply-folder(true); }

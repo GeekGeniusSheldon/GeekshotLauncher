@@ -98,6 +98,7 @@ export component LogViewer inherits VerticalLayout {
     private property <string> level: "INFO";
     private property <[LogEntry]> shown: query == "" && level == "DEBUG" ? rows : Logbook.filter(rows,query,level);
     callback raw() -> string;
+    public function focus-search() { search.focus(); }
     public function copy-log() {
         clip.text = root.raw();
         if clip.text != "" { clip.select-all(); clip.copy(); clip.text = ""; }
@@ -128,7 +129,7 @@ export component LogViewer inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px;
 
-        TextField {
+        search := TextField {
             horizontal-stretch: 1;
             placeholder-text: Locale.t("Search this log");
             text <=> root.query;

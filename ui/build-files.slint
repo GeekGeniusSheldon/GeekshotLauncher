@@ -9,6 +9,7 @@ import { CheckBox } from "check-box.slint";
 import { ScrollView, PageList } from "scroll-view.slint";
 import {
     GameAction,
+    FormHeading,
     PosterTitle,
     PanelTitle,
     Label,
@@ -23,8 +24,8 @@ import { Game, GameStep } from "game-model.slint";
 export component WizardSteps inherits HorizontalLayout {
     spacing: 7px;
     height: 34px;
-    private property <int> active:Game.step == GameStep.welcome ? 0 : Game.step == GameStep.files || Game.step == GameStep.settings ? 1 : 2;
-    for label[idx] in [Locale.t("Welcome"), Locale.t("Your game"), Locale.t("Build")]: VerticalLayout {
+    private property <int> active: Game.step == GameStep.welcome ? 0 : Game.step == GameStep.ready ? 2 : 1;
+    for label[idx] in [Locale.t("Welcome"), Locale.t("Build"), Locale.t("Play")]: VerticalLayout {
         spacing: 4px;
         max-width: 118px;
 
@@ -44,6 +45,7 @@ export component WizardSteps inherits HorizontalLayout {
 
 component Statement inherits HorizontalLayout {
     in property <bool> positive: true;
+    in property <bool> compact;
     in property <string> title;
     in property <string> detail;
     spacing: 8px;
@@ -68,121 +70,143 @@ component Statement inherits HorizontalLayout {
 
         Label {
             text: root.title;
+            font-size: root.compact ? 14px : 15px;
         }
 
         Note {
             text: root.detail;
-            font-size: 14px;
+            font-size: root.compact ? 13px : 14px;
         }
     }
 }
 
-component Need inherits HorizontalLayout {
-    in property <string> number;
+component BuildPlayStep inherits HorizontalLayout {
+    in property <image> icon;
     in property <string> title;
     in property <string> detail;
     spacing: 12px;
+    cross-axis-alignment: center;
 
     Rectangle {
-        width: 32px;
-        height: 32px;
-        border-width: 1px;
-        border-color: Ink.line;
-        border-radius: 6px;
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: Ink.well;
 
-        Label {
-            text: root.number;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        Image {
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: Ink.sand;
+            accessible-role: none;
         }
     }
 
     VerticalLayout {
-        spacing: 4px;
+        min-width: 0px;
+        horizontal-stretch: 1;
+        spacing: 3px;
 
-        Label {
-            text: root.title;
-        }
-
-        Note {
-            text: root.detail;
-        }
+        Label { text: root.title; }
+        Note { text: root.detail; font-size: 14px; }
     }
 }
 
 component WelcomeText inherits VerticalLayout {
     in property <bool> compact;
-    spacing: 18px;
+    in property <bool> short-window;
+    spacing: root.short-window ? 10px : 18px;
 
-    PosterTitle {
-        text: Locale.t("Welcome to\nLongshot.");
-        font-size: root.compact ? 48px : 72px;
+    VerticalLayout {
+        spacing: root.short-window ? 4px : 8px;
+
+        HorizontalLayout {
+            alignment: start;
+            Image {
+                width: root.short-window ? 32px : 54px;
+                height: self.width;
+                source: @image-url("../assets/longshot-standalone.svg");
+                accessible-role: none;
+            }
+        }
+
+        PosterTitle {
+            text: root.short-window ? Locale.t("Welcome to Longshot") : Locale.t("Welcome to\nLongshot.");
+            font-size: root.short-window ? 42px : root.compact ? 48px : 72px;
+        }
     }
 
     Note {
-        text: Locale.t("A PC version of the game, built on your own computer from a copy of the game you own. Here’s what that means before you start.");
+        text: Locale.t("Build a native PC version of the game from your own copy.");
         font-size: 18px;
         color: Ink.text;
     }
 
-    HorizontalLayout {
-        padding-top: 8px;
-        spacing: 20px;
+    Rectangle {
+        height: steps.preferred-height;
+        border-radius: 12px;
+        background: Ink.raised;
 
-        VerticalLayout {
-            alignment: start;
-            spacing: 17px;
+        steps := VerticalLayout {
+            padding: root.short-window ? 12px : 18px;
+            spacing: root.short-window ? 8px : 10px;
 
-            Kicker {
-                text: Locale.t("WHAT IT IS");
+            VerticalLayout {
+                padding-bottom: root.short-window ? 6px : 8px;
+                PanelTitle { text: Locale.t("How to build and play"); }
             }
 
+            BuildPlayStep {
+                icon: @image-url("icons/file.svg");
+                title: Locale.t("Choose your game copy");
+                detail: Locale.t("Select a .nup or .nx file, or a folder containing romfs and exefs. Longshot checks your copy on this PC.");
+            }
             Rule { }
-
-            Statement {
-                title: Locale.t("Made for PC");
-                detail: Locale.t("The game’s code is translated to run directly on your PC.");
+            BuildPlayStep {
+                icon: @image-url("icons/gear.svg");
+                title: Locale.t("Build Longshot");
+                detail: Locale.t("Pick a version and start the build.") + " " + Game.first-build-space
+                    + " " + Locale.t("You can keep using your PC while it runs.");
             }
-
-            Statement {
-                title: Locale.t("Built from your copy");
-                detail: Locale.t("Your game stays on this PC while Longshot builds it.");
-            }
-
-            Statement {
-                title: Locale.t("Free and open source");
-                detail: Locale.t("Anyone can read the launcher’s source code.");
+            Rule { }
+            BuildPlayStep {
+                icon: @image-url("icons/play.svg");
+                title: Locale.t("Play from Home");
+                detail: Locale.t("Choose your built version and a save, then select Play Longshot.");
             }
         }
+    }
+}
 
-        VerticalLayout {
-            alignment: start;
-            spacing: 17px;
+component WelcomeAbout inherits VerticalLayout {
+    in property <bool> compact;
+    spacing: root.compact ? 8px : 12px;
 
-            Kicker {
-                text: Locale.t("WHAT IT ISN’T");
-            }
+    FormHeading { text: Locale.t("WHAT IT IS"); }
+    Statement {
+        compact: root.compact;
+        title: Locale.t("Made for PC");
+        detail: Locale.t("Longshot recompiles the game to run natively on your PC.");
+    }
+    Statement {
+        compact: root.compact;
+        title: Locale.t("New features");
+        detail: Locale.t("Adds support for upscaling, frame generation, and more.");
+    }
+    Statement {
+        compact: root.compact;
+        title: Locale.t("Free and open source");
+        detail: Locale.t("Anyone can read the launcher’s source code.");
+    }
 
-            Rule { }
+    Rule { }
 
-            Statement {
-                positive: false;
-                title: Locale.t("Not the game itself");
-                detail: Locale.t("You’ll need a copy of the game from your own cartridge.");
-            }
-
-            Statement {
-                positive: false;
-                title: Locale.t("Not an emulator");
-                detail: Locale.t("The finished game runs as a PC program.");
-            }
-
-            Statement {
-                positive: false;
-                title: Locale.t("Not official");
-                detail: Locale.t("Longshot is an independent project.");
-            }
-        }
+    FormHeading { text: Locale.t("WHAT IT ISN’T"); }
+    Statement {
+        compact: root.compact;
+        positive: false;
+        title: Locale.t("Not the game itself");
+        detail: Locale.t("Bring your own copy of the game. Longshot is an independent project.");
     }
 }
 
@@ -227,7 +251,7 @@ component VersionChoice inherits VerticalLayout {
     }
     if root.earlier && Game.build-releases.length > 0: Dropdown {
         accessible-label: Locale.t("Version");
-        enabled: !Game.busy;
+        enabled: !Game.busy || !Game.checking-file;
         model: Game.build-releases;
         current-value <=> Game.release-choice;
         selected(_) => { Game.prepare-tools(); }
@@ -259,7 +283,7 @@ component Options inherits VerticalLayout {
     private property <bool> advanced;
     spacing: 10px;
 
-    Kicker {
+    FormHeading {
         text: Locale.t("Optional modules");
     }
 
@@ -414,6 +438,7 @@ component SourceText inherits VerticalLayout {
 export component FilesStep inherits Rectangle {
     private property <bool> welcome:Game.step == GameStep.welcome;
     private property <bool> checked:Game.step == GameStep.settings;
+    private property <bool> show-file-progress: !root.checked && Game.source-path != "" && (Game.busy || Game.tools-busy);
     private property <{
         source: string,
         work: string,
@@ -457,16 +482,22 @@ export component FilesStep inherits Rectangle {
                     VerticalLayout {
                         alignment: start;
                         padding: root.width < 960px ? 24px : 52px;
-                        padding-top: root.height < 530px ? 18px : 34px;
-                        spacing: 20px;
+                        padding-top: root.height < 530px ? 24px : 40px;
+                        padding-bottom: root.welcome ? (root.height < 530px ? 8px : 24px) : self.padding;
+                        spacing: root.welcome && root.height < 530px ? 14px : 20px;
 
                         WizardSteps { }
 
-                        if root.welcome: WelcomeText {
-                            compact: root.width < 1000px;
-                        }
-                        if !root.welcome: SourceText {
-                            compact: root.width < 1000px;
+                        VerticalLayout {
+                            padding-top: root.welcome && root.height < 530px ? 12px : 16px;
+
+                            if root.welcome: WelcomeText {
+                                compact: root.width < 1000px;
+                                short-window: root.height < 530px;
+                            }
+                            if !root.welcome: SourceText {
+                                compact: root.width < 1000px;
+                            }
                         }
                         if !root.welcome: Options { }
                     }
@@ -485,50 +516,23 @@ export component FilesStep inherits Rectangle {
                             alignment: start;
                             spacing: 10px;
 
-                            Kicker {
-                                text: root.welcome ? Locale.t("BEFORE YOU START") : Locale.t("STEP 2 OF 3");
+                            if root.welcome: WelcomeAbout {
+                                compact: root.height < 530px;
                             }
 
-                            PanelTitle {
-                                text: root.welcome ? Locale.t("What you’ll need") : Locale.t("Your build");
+                            if !root.welcome: PanelTitle {
+                                text: Locale.t("Your build");
                                 font-size: 28px;
                             }
 
-                            VerticalLayout {
-                                padding-top: root.welcome ? 8px : 0px;
-                                Rule { }
-                            }
+                            if !root.welcome: Rule { }
 
-                            if root.welcome: VerticalLayout {
-                                spacing: 16px;
-
-                                Need {
-                                    number: "1";
-                                    title: Locale.t("Your own copy of the game");
-                                    detail: Locale.t("A supported game file or extracted romfs and exefs folders. Longshot checks them before building.");
-                                }
-
-                                Rule { }
-
-                                Need {
-                                    number: "2";
-                                    title: Locale.t("Free space for the first build");
-                                    detail: Game.first-build-space;
-                                }
-
-                                Rule { }
-
-                                Need {
-                                    number: "3";
-                                    title: Locale.t("Time for the first build");
-                                    detail: Locale.t("The first build takes the longest. Later updates can reuse the work.");
-                                }
-                            }
                             if !root.welcome: VerticalLayout {
                                 spacing: 6px;
 
                                 BuildField {
                                     name: Locale.t("Channel");
+                                    spacing: 10px;
                                     if Game.install-tag != "" || Game.update-target != "": BuildValue {
                                         value: Locale.t(Game.track);
                                     }
@@ -569,7 +573,7 @@ export component FilesStep inherits Rectangle {
                                             text: installed ? Locale.t("Installed on this PC") : preparing && Game.status != "" ? Game.status : Game.tools-note;
                                             color: installed ? Ink.sage : Game.tools-failed ? Ink.russet : Ink.sand;
                                         }
-                                        if Game.tools-busy || preparing: ProgressBar {
+                                        if (Game.tools-busy || preparing) && !root.show-file-progress: ProgressBar {
                                             fraction: Game.tools-busy ? Game.tools-fraction : Game.check-fraction;
                                         }
                                         if Game.tools-failed: GameAction {
@@ -586,10 +590,23 @@ export component FilesStep inherits Rectangle {
                                         spacing: 5px;
                                         private property <bool> verifying: Game.busy && Game.checking-file;
                                         Note {
-                                            text: root.checked ? Locale.t("Verified") : verifying ? Locale.t("Verifying…") : Game.file-error ? Locale.t("Check failed") : Game.source-path == "" ? Locale.t("Choose a file") : Locale.t("Waiting for the builder");
+                                            text: root.checked ? Locale.t("Verified")
+                                                : verifying ? Locale.t("Checking game file…")
+                                                : Game.file-error && !root.show-file-progress ? Locale.t("Check failed")
+                                                : Game.source-path == "" ? Locale.t("Choose a file")
+                                                : Game.tools-failed ? Locale.t("Retry download")
+                                                : Game.tools-busy && Game.tools-note != "" ? Locale.t(Game.tools-note)
+                                                : Game.busy && Game.status != "" ? Locale.t(Game.status)
+                                                : root.show-file-progress ? Locale.t("Preparing to check…")
+                                                : Game.warning != "" && (!Game.source-approved || Game.typed-number != Game.confirm-number) ? Locale.t("Review this version")
+                                                : Game.install-tag == "" && Game.track == "Earlier release" && Game.release-choice == "" ? Locale.t("Choose version")
+                                                : Game.install-tag == "" && Game.track == "Pull request" && Game.number == "" ? Locale.t("Choose an open pull request")
+                                                : Locale.t("File selected");
                                             color: root.checked ? Ink.sage : Game.file-error ? Ink.russet : Ink.sand;
                                         }
-                                        if verifying: ProgressBar { fraction: Game.check-fraction; }
+                                        if root.show-file-progress: ProgressBar {
+                                            fraction: Game.tools-busy && !verifying ? Game.tools-fraction : Game.check-fraction;
+                                        }
                                     }
                                 }
                                 HorizontalLayout {
@@ -610,14 +627,13 @@ export component FilesStep inherits Rectangle {
                         }
                     }
 
-                    Rule { }
-
                     VerticalLayout {
                         padding-top: 8px;
                         spacing: 10px;
                         if root.welcome: GameAction {
                             text: Locale.t("Get started");
                             primary: true;
+                            sidebar-action: true;
                             clicked => { Game.get-started(); }
                         }
                         if root.welcome: GameAction {
@@ -628,6 +644,7 @@ export component FilesStep inherits Rectangle {
                         if !root.welcome: GameAction {
                             text: Game.busy && Game.checking-file && !root.checked ? Locale.t("Verifying…") : Game.file-error ? Locale.t("Try again") : Locale.t("Build Longshot");
                             primary: true;
+                            sidebar-action: true;
                             enabled: !Game.busy && (root.checked || Game.file-error) && Game.license == "" && !Game.folders-open;
                             clicked => { if Game.file-error { Game.retry-check(); } else { Game.start(); } }
                         }

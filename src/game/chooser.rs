@@ -1,5 +1,5 @@
-//! The builder keeps a draft source until the check passes. Settings records a
-//! validated source path immediately and only in the current player's profile.
+//! Settings and new builds remember the selected source path in the current
+//! player's profile. Each build still checks the selected source with its builder.
 use super::process::validated_source;
 use crate::{Game, MainWindow, Preferences, players};
 use anyhow::{Result, ensure};
@@ -25,12 +25,16 @@ fn save_for_player(home: &Path, choice: Option<&Path>) -> Result<Option<PathBuf>
         return Ok(None);
     };
     let path = validated_source(choice)?;
+    remember_for_player(home, &path)?;
+    Ok(Some(path))
+}
+
+pub(super) fn remember_for_player(home: &Path, path: &Path) -> Result<()> {
     let profile = players::current_dir(home)?;
-    let value = serde_json::to_value(&path)?;
+    let value = serde_json::to_value(path)?;
     players::patch_profile(&profile, |record| {
         record.insert("game".into(), value);
-    })?;
-    Ok(Some(path))
+    })
 }
 
 fn settings_choice(ui: &MainWindow, home: &Path, pick: impl FnOnce() -> Option<PathBuf>) -> bool {
@@ -57,9 +61,9 @@ fn settings_choice(ui: &MainWindow, home: &Path, pick: impl FnOnce() -> Option<P
     }
 }
 
-fn build_choice(ui: &MainWindow, choice: Option<PathBuf>) -> bool {
+fn build_choice(ui: &MainWindow, home: &Path, choice: Option<PathBuf>) -> bool {
     let Some(path) = choice else { return false };
-    match super::drop_file(ui, &path) {
+    match super::drop_file(ui, home, &path) {
         Ok(()) => true,
         Err(e) => {
             let g = ui.global::<Game>();
@@ -72,15 +76,15 @@ fn build_choice(ui: &MainWindow, choice: Option<PathBuf>) -> bool {
 
 pub(super) fn bind(ui: &MainWindow, home: &Path) {
     let game = ui.global::<Game>();
-    let weak = ui.as_weak();
+    let (weak, home_dir) = (ui.as_weak(), home.to_owned());
     game.on_choose_source(move |folder| {
         weak.upgrade()
-            .is_some_and(|ui| build_choice(&ui, pick(folder)))
+            .is_some_and(|ui| build_choice(&ui, &home_dir, pick(folder)))
     });
-    let weak = ui.as_weak();
+    let (weak, home_dir) = (ui.as_weak(), home.to_owned());
     game.on_select_source(move |path| {
         weak.upgrade()
-            .is_some_and(|ui| build_choice(&ui, Some(PathBuf::from(path.as_str()))))
+            .is_some_and(|ui| build_choice(&ui, &home_dir, Some(PathBuf::from(path.as_str()))))
     });
     let prefs = ui.global::<Preferences>();
     let (weak, home_dir) = (ui.as_weak(), home.to_owned());
@@ -101,6 +105,44 @@ mod tests {
     use super::*;
     use crate::home;
     use std::fs;
+    #[test]
+    fn new_build_selection_is_saved_before_the_builder_check() -> Result<()> {
+        use slint::platform::{
+            Platform, WindowAdapter,
+            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        };
+        use std::rc::Rc;
+
+        struct TestDisplay;
+        impl Platform for TestDisplay {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        slint::platform::set_platform(Box::new(TestDisplay)).unwrap();
+
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("launcher");
+        players::initialize(&home)?;
+        let source = temp.path().join("example.nup");
+        fs::write(&source, [])?;
+        let path = source.canonicalize()?;
+
+        let ui = MainWindow::new()?;
+        bind(&ui, &home);
+        let game = ui.global::<Game>();
+        game.set_step(crate::GameStep::Files);
+        assert!(game.invoke_select_source(source.to_str().unwrap().into()));
+        let profile = players::current_dir(&home)?;
+        assert_eq!(
+            super::super::original_game(&profile, &home::settings(&home)?)?,
+            Some(path)
+        );
+        assert_eq!(game.get_step(), crate::GameStep::Files);
+        assert!(!home.join("versions").exists());
+        Ok(())
+    }
+
     #[test]
     fn suggestions_and_custom_choices_change_only_the_active_profile() -> Result<()> {
         let temp = tempfile::tempdir()?;

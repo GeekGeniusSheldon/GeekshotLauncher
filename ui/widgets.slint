@@ -22,6 +22,7 @@ export global Ink {
     public pure function panel-inset(panel-width: length) -> length { return panel-width < 365px ? 16px : 24px; }
     public pure function detail-width(page-width: length) -> length { return page-width * 0.345; }
     out property <length> form-control-width: 240px;
+    out property <length> settings-content-max-width: 960px;
     out property <color> button-outline: #f2e3c666;
     out property <color> page: #211710;
     out property <color> raised: #33261b;
@@ -99,6 +100,7 @@ export component Button inherits Rectangle {
     in property <length> trailing-icon-size: root.size * 1.4;
     in property <length> horizontal-padding: 10px;
     in property <bool> primary;
+    in property <bool> sidebar-action;
     in property <bool> enabled: true;
     in property <bool> quiet;
     in property <length> size: 15px;
@@ -149,7 +151,7 @@ export component Button inherits Rectangle {
         }
         if root.game-style || root.label != "": Text {
             text: root.label;
-            font-size: root.game-style ? (root.compact ? 13px : root.quiet ? 14px : 15px) : root.size;
+            font-size: (root.game-style ? (root.compact ? 13px : root.quiet ? 14px : 15px) : root.size) + (root.primary && root.sidebar-action ? 2px : 0px);
             font-weight: root.primary ? (root.game-style ? 800 : 750) : 600;
             color: root.primary ? Ink.on-primary : root.muted ? Ink.muted : root.game-style && root.quiet ? Ink.mustard : Ink.text;
             horizontal-alignment: root.game-style ? left : center;
@@ -225,6 +227,35 @@ export component PageTitle inherits Rectangle {
     }
 }
 
+export component PageActionHeader inherits Rectangle {
+    in property <length> page-width;
+    in property <string> text;
+    in property <string> value;
+    in property <string> value-label: root.value;
+    private property <bool> stacked: root.width < title.preferred-width + actions.preferred-width + 8px;
+    height: root.stacked ? title.height + 8px + actions.height : max(title.height, actions.height);
+
+    title := PageTitle {
+        x: 0px;
+        y: root.stacked ? 0px : (root.height - self.height) / 2;
+        width: root.stacked ? root.width : root.width - actions.width - 8px;
+        page-width: root.page-width;
+        text: root.text;
+        value: root.value;
+        value-label: root.value-label;
+    }
+
+    actions := HorizontalLayout {
+        x: root.width - self.width;
+        y: root.stacked ? title.height + 8px : (root.height - self.height) / 2;
+        width: min(root.width, self.preferred-width);
+        height: self.preferred-height;
+        cross-axis-alignment: center;
+        spacing: 8px;
+        @children
+    }
+}
+
 export component StateTitle inherits Text {
     font-family: Typography.display-family;
     font-weight: Typography.display-weight;
@@ -248,9 +279,6 @@ export component CopyText inherits Text {
 }
 
 export component SidePanel inherits Rectangle {
-    in property <color> accent: Ink.sage;
-    background: accent;
-
     card := Rectangle {
         x: Ink.panel-inset(root.width);
         y: self.x;
@@ -264,9 +292,6 @@ export component SidePanel inherits Rectangle {
 }
 
 export component SideCard inherits SidePanel {
-    in property <color> colour: Ink.sage;
-    accent: root.colour;
-
     VerticalLayout {
         padding: Ink.panel-inset(root.width);
         spacing: 12px;

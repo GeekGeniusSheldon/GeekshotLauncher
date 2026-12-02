@@ -66,6 +66,7 @@ else: sys.exit(1)
         xess: false,
         language: "fr".into(),
         shaders: true,
+        streamline: false,
     };
     let try_copy = || reuse::existing(&p, &options, &Cancel::default(), &mut |_, _| {});
     let out = try_copy()?.context("Matching build was not reused")?;
@@ -114,6 +115,30 @@ else: sys.exit(1)
     changed["upscalers"] = json!(["dlss"]);
     home::write_json(&build.join("longshot_build.json"), &changed)?;
     assert!(try_copy()?.is_none());
+    assert!(!out.exists());
+
+    // A folder that asked for Streamline (placed, kept by a file of the player's, or skipped) is not copied into
+    // a version without it, since the builder's key for it carries Streamline; and a version with Streamline
+    // lets the builder do its work.
+    let mut placed = record.clone();
+    for asked in ["placed", "kept", "skipped"] {
+        placed["streamline"] = json!(asked);
+        home::write_json(&build.join("longshot_build.json"), &placed)?;
+        assert!(try_copy()?.is_none(), "{asked}");
+        assert!(!out.exists());
+    }
+    home::write_json(&build.join("longshot_build.json"), &record)?;
+    let plain = try_copy()?.context("A build that never asked for Streamline is reused")?;
+    fs::remove_dir_all(&plain)?;
+    let wanted = Options {
+        dlss: false,
+        fsr: false,
+        xess: false,
+        language: "fr".into(),
+        shaders: true,
+        streamline: true,
+    };
+    assert!(reuse::existing(&p, &wanted, &Cancel::default(), &mut |_, _| {})?.is_none());
     assert!(!out.exists());
 
     let mut tree = record.clone();

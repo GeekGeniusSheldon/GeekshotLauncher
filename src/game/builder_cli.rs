@@ -39,6 +39,9 @@ pub(super) struct Build<'a> {
     pub upscalers: &'a [&'static str],
     pub prepare_shaders: bool,
     pub jobs: u32,
+    /// `--streamline on|off`, the profile's choice of NVIDIA Streamline: `None` for a builder whose `info` does
+    /// not list the `streamline` capability, which would refuse the flag.
+    pub streamline: Option<bool>,
 }
 
 /// One builder command of protocol 2.
@@ -204,6 +207,10 @@ fn build_settings(cmd: &mut Command, args: &Build<'_>) {
         .arg(if args.prepare_shaders { "on" } else { "off" })
         .arg("--jobs")
         .arg(args.jobs.to_string());
+    // Always said when the builder can: the profile is shared between versions and may hold another's choice.
+    if let Some(on) = args.streamline {
+        cmd.arg("--streamline").arg(if on { "on" } else { "off" });
+    }
 }
 
 /// A version whose builder speaks another protocol: it is updated, never called with this launcher's flags.
@@ -226,9 +233,16 @@ impl std::fmt::Display for OldBuilder {
 }
 impl std::error::Error for OldBuilder {}
 
-/// The protocols already asked, by program, its size and time (an update in place changes them).
+/// What an `info` of a builder said that stays true for its program: its protocol and `capabilities.builder`.
+#[derive(Clone)]
+struct Known {
+    protocol: Option<u64>,
+    capabilities: Vec<String>,
+}
+
+/// The builders already asked, by program, its size and time (an update in place changes them).
 type Key = (PathBuf, u64, Option<SystemTime>);
-static PROTOCOLS: Mutex<Option<HashMap<Key, Option<u64>>>> = Mutex::new(None);
+static PROTOCOLS: Mutex<Option<HashMap<Key, Known>>> = Mutex::new(None);
 /// The home folder whose [`KNOWN_FILE`] was read into [`PROTOCOLS`].
 static LOADED: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// One lock per builder program: a builder is asked once at a time, and the others wait for its answer.
@@ -255,7 +269,9 @@ fn nanos(time: Option<SystemTime>) -> Option<u128> {
 }
 
 /// What an earlier run of the launcher learned (once per process): a builder whose size and time are the same is the
-/// same builder, so a restart does not wait for a cold program to answer again.
+/// same builder, so a restart does not wait for a cold program to answer again. A row without `capabilities` (written
+/// by a launcher that kept only the protocol) is left out: that builder is asked once more, rather than taken for one
+/// that can do nothing.
 fn load_known(ctx: &Context) {
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     if loaded.as_deref() == Some(ctx.home.as_path()) {
@@ -268,12 +284,13 @@ fn load_known(ctx: &Context) {
     let mut known = PROTOCOLS.lock().unwrap_or_else(|e| e.into_inner());
     let known = known.get_or_insert_with(HashMap::new);
     for row in file["builders"].as_array().into_iter().flatten() {
-        let (Some(path), Some(len), Some(time)) = (
+        let (Some(path), Some(len), Some(time), Some(capabilities)) = (
             row["path"].as_str(),
             row["size"].as_u64(),
             row["modified"]
                 .as_str()
                 .and_then(|t| t.parse::<u128>().ok()),
+            row["capabilities"].as_array(),
         ) else {
             continue;
         };
@@ -281,7 +298,13 @@ fn load_known(ctx: &Context) {
             continue;
         };
         if key.1 == len && nanos(key.2) == Some(time) {
-            known.entry(key).or_insert(row["protocol"].as_u64());
+            known.entry(key).or_insert_with(|| Known {
+                protocol: row["protocol"].as_u64(),
+                capabilities: capabilities
+                    .iter()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect(),
+            });
         }
     }
 }
@@ -295,12 +318,13 @@ fn save_known(ctx: &Context) {
         .iter()
         .flatten()
         .filter(|(k, _)| key(&k.0).is_some_and(|now| now == **k))
-        .filter_map(|((path, size, time), protocol)| {
+        .filter_map(|((path, size, time), known)| {
             Some(serde_json::json!({
                 "path": path,
                 "size": size,
                 "modified": nanos(*time)?.to_string(),
-                "protocol": protocol,
+                "protocol": known.protocol,
+                "capabilities": known.capabilities,
             }))
         })
         .collect();
@@ -335,28 +359,54 @@ fn take_turn(exe: &Path, cancel: &Cancel) -> Result<Turn> {
 /// by another thread is waited for, not asked again at the same time (each ask that gave up killed the builder
 /// partway through a slow start).
 pub(super) fn protocol(ctx: &Context, exe: &Path) -> Result<Option<u64>> {
+    Ok(known_or_asked(ctx, exe)?.protocol)
+}
+
+/// Whether the builder `exe` says it can do `name` (`info`'s `capabilities.builder`), asked once per program.
+pub(super) fn can(ctx: &Context, exe: &Path, name: &str) -> Result<bool> {
+    Ok(known_or_asked(ctx, exe)?
+        .capabilities
+        .iter()
+        .any(|c| c == name))
+}
+
+/// What `exe`'s `info` said: from this run or an earlier one ([`load_known`]), else asked once it is this thread's
+/// turn ([`take_turn`]).
+fn known_or_asked(ctx: &Context, exe: &Path) -> Result<Known> {
     load_known(ctx);
-    if let Some(known) = known_protocol(exe) {
+    if let Some(known) = known(exe) {
         return Ok(known);
     }
     let cancel = Cancel::default();
     let _turn = take_turn(exe, &cancel)?;
-    if let Some(known) = known_protocol(exe) {
+    if let Some(known) = known(exe) {
         return Ok(known);
     }
     let info = ask(ctx, exe, PROTOCOL_TIMEOUT, &cancel)?;
-    Ok(info_protocol(&info))
+    Ok(Known {
+        protocol: info_protocol(&info),
+        capabilities: builder_capabilities(&info),
+    })
 }
 
 /// The protocol already known for `exe`, without asking it.
 pub(super) fn known_protocol(exe: &Path) -> Option<Option<u64>> {
+    known(exe).map(|k| k.protocol)
+}
+
+/// Whether `exe` can do `name`, when an earlier `info` of it said, without asking it.
+pub(super) fn known_can(exe: &Path, name: &str) -> Option<bool> {
+    known(exe).map(|k| k.capabilities.iter().any(|c| c == name))
+}
+
+fn known(exe: &Path) -> Option<Known> {
     let key = key(exe)?;
     PROTOCOLS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()?
         .get(&key)
-        .copied()
+        .cloned()
 }
 
 /// `info`'s `protocol`.
@@ -364,14 +414,30 @@ pub(super) fn info_protocol(info: &serde_json::Value) -> Option<u64> {
     info["protocol"].as_u64()
 }
 
-/// Remember the protocol an `info` of `exe` said.
+/// What the launcher may ask of a builder, from its `info` answer (`capabilities.builder`).
+pub(super) fn builder_capabilities(info: &serde_json::Value) -> Vec<String> {
+    info["capabilities"]["builder"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Remember the protocol and capabilities an `info` of `exe` said.
 fn note_info(exe: &Path, info: &serde_json::Value) {
     if let Some(key) = key(exe) {
         PROTOCOLS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(HashMap::new)
-            .insert(key, info_protocol(info));
+            .insert(
+                key,
+                Known {
+                    protocol: info_protocol(info),
+                    capabilities: builder_capabilities(info),
+                },
+            );
     }
 }
 
@@ -379,6 +445,15 @@ fn note_info(exe: &Path, info: &serde_json::Value) {
 #[cfg(test)]
 pub(super) fn assume_speaks(exe: &Path) {
     note_info(exe, &serde_json::json!({ "protocol": PROTOCOL }));
+}
+
+/// Take the file `exe` for a builder of this protocol that can do `capabilities`, without asking it (tests).
+#[cfg(test)]
+pub(super) fn assume_can(exe: &Path, capabilities: &[&str]) {
+    note_info(
+        exe,
+        &serde_json::json!({ "protocol": PROTOCOL, "capabilities": {"builder": capabilities} }),
+    );
 }
 
 /// Refuse a builder of another protocol ([`OldBuilder`]).
@@ -485,6 +560,7 @@ mod tests {
                 upscalers: &[],
                 prepare_shaders: true,
                 jobs: 4,
+                streamline: Some(true),
             }),
             Invoke::Play { own_windows: false },
             Invoke::Info,
@@ -548,6 +624,7 @@ mod tests {
                 upscalers: &["dlss", "fsr4"],
                 prepare_shaders: false,
                 jobs: 6,
+                streamline: None,
             }),
             false,
         );
@@ -568,6 +645,47 @@ mod tests {
         let shaders = build.iter().position(|a| a == "--prepare-shaders").unwrap();
         assert_eq!(build[shaders + 1], "off");
         assert!(!build.iter().any(|a| a == "--send-build-statistics"));
+        // A builder without the capability hears nothing of Streamline.
+        assert!(!build.iter().any(|a| a.contains("streamline")), "{build:?}");
+    }
+
+    #[test]
+    fn a_build_says_streamline_on_or_off_only_to_a_builder_that_can() {
+        for (choice, said) in [
+            (Some(true), Some("on")),
+            (Some(false), Some("off")),
+            (None, None),
+        ] {
+            let build = words(
+                Invoke::Build(Build {
+                    game: Path::new("/g.nup"),
+                    language: "fr",
+                    upscalers: &["dlss"],
+                    prepare_shaders: true,
+                    jobs: 2,
+                    streamline: choice,
+                }),
+                false,
+            );
+            let at = build.iter().position(|a| a == "--streamline");
+            assert_eq!(at.map(|i| build[i + 1].as_str()), said, "{build:?}");
+            // Streamline is never an --accept-licenses vendor: its receipt is the launcher's to write.
+            let accept = build.iter().position(|a| a == "--accept-licenses").unwrap();
+            assert_eq!(build[accept + 1], "nvidia", "{build:?}");
+        }
+    }
+
+    #[test]
+    fn the_builders_capabilities_are_read_from_info() {
+        let new = serde_json::json!({"capabilities": {"builder": ["play", "info", "streamline"], "game": []}});
+        assert_eq!(builder_capabilities(&new), ["play", "info", "streamline"]);
+        for old in [
+            serde_json::json!({"capabilities": {"builder": ["play", "info"]}}),
+            serde_json::json!({"capabilities": {}}),
+            serde_json::json!({}),
+        ] {
+            assert!(!builder_capabilities(&old).iter().any(|c| c == "streamline"));
+        }
     }
 
     #[test]
@@ -687,7 +805,6 @@ mod tests {
     }
 
     /// A new run of the launcher, as far as `exe` goes: nothing in memory.
-    #[cfg(unix)]
     fn restart(exe: &Path) {
         if let Some(known) = PROTOCOLS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             known.retain(|key, _| key.0 != exe);
@@ -735,6 +852,50 @@ mod tests {
         restart(&exe);
         assert_eq!(protocol(&ctx, &exe)?, Some(PROTOCOL));
         assert_eq!(starts(&exe), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_builders_capabilities_are_known_again_after_a_restart() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let ctx = Context {
+            home: temp.path().join("home"),
+            cache: temp.path().join("cache"),
+            profile: temp.path().join("profile"),
+            settings: serde_json::json!({}),
+        };
+        std::fs::create_dir_all(&ctx.home)?;
+        let able = temp.path().join("able");
+        let unable = temp.path().join("unable");
+        std::fs::write(&able, "able")?;
+        std::fs::write(&unable, "unable")?;
+        assume_can(&able, &["play", "info", "streamline"]);
+        assume_can(&unable, &["play", "info"]);
+        save_known(&ctx);
+        restart(&able);
+        restart(&unable);
+        assert_eq!(known_can(&able, "streamline"), None);
+        load_known(&ctx);
+        assert_eq!(known_protocol(&able), Some(Some(PROTOCOL)));
+        assert_eq!(known_can(&able, "streamline"), Some(true));
+        assert_eq!(known_can(&unable, "streamline"), Some(false));
+
+        // A row kept by a launcher that saved only the protocol: its builder is asked again, not taken for one
+        // that can do nothing.
+        let (_, size, time) = key(&able).unwrap();
+        crate::home::write_json(
+            &ctx.home.join(KNOWN_FILE),
+            &serde_json::json!({ "builders": [{
+                "path": able,
+                "size": size,
+                "modified": nanos(time).unwrap().to_string(),
+                "protocol": PROTOCOL,
+            }] }),
+        )?;
+        restart(&able);
+        load_known(&ctx);
+        assert_eq!(known_protocol(&able), None);
+        assert_eq!(known_can(&able, "streamline"), None);
         Ok(())
     }
 }

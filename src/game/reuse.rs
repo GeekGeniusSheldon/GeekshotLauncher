@@ -50,7 +50,13 @@ pub(super) fn existing_with(
 ) -> Result<Option<PathBuf>> {
     // The builder owns a player's choice to opt out of shader preparation.
     // A rebuild or an update in place brings the version's own game up to date.
-    if !options.shaders || !matches!(p.intent, BuildIntent::New) || !p.game.is_file() {
+    // A version that wants Streamline is built rather than copied: kept simple on purpose, as the builder
+    // places its runtime on a build of a profile that takes it.
+    if options.streamline
+        || !options.shaders
+        || !matches!(p.intent, BuildIntent::New)
+        || !p.game.is_file()
+    {
         return Ok(None);
     }
     let versions: Vec<_> = versions::listed(&p.ctx.home)?
@@ -174,6 +180,9 @@ fn copy_candidate(
             && manifest["stamp"]["builder"].is_string()
             && manifest["stamp"]["builder"] == target_info["version"]["stamp"]
             && same_upscalers(&manifest["upscalers"], &options.upscalers())
+            // Streamline asked for at all ("placed", "kept" or "skipped"): the builder's key for that folder
+            // carries it, so the copy would never be up to date for a version without it.
+            && manifest["streamline"].is_null()
             && manifest["game"]["nup"].as_str().map(Path::new) == Some(p.game.as_path()),
         "Different builder or game"
     );

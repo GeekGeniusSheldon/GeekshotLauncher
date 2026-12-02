@@ -2,7 +2,9 @@ mod modules;
 mod options;
 use crate::{home, players};
 use anyhow::{Context, Result, bail, ensure};
-pub(super) use modules::set_modules;
+pub(super) use modules::{
+    accepted_streamline, record_streamline_receipt, set_modules, set_streamline,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -21,6 +23,7 @@ pub(super) struct Version {
     pub id: String,
     pub default: bool,
     modules: Option<Vec<&'static str>>,
+    streamline: bool,
     /// The folder wrote its record: it holds a complete version.
     described: bool,
     previous_tags: Vec<String>,
@@ -47,6 +50,7 @@ impl Version {
             folder,
             default: false,
             modules: None,
+            streamline: false,
             described: false,
             previous_tags: vec![],
         })
@@ -59,6 +63,7 @@ impl Version {
             id: entry.id().to_owned(),
             default: default == Some(entry.id()),
             modules: modules::recorded(record),
+            streamline: modules::recorded_streamline(record),
             described: true,
             previous_tags: record["previousTags"]
                 .as_array()
@@ -440,9 +445,8 @@ pub(super) fn start_for(
         });
     }
     super::sharing::before_play(&builder, &exe, &found.folder)?;
-    let enabled = version.modules()?;
-    modules::prepare_licenses(&builder, &enabled)?;
-    modules::prepare_upscalers(&builder, &enabled)?;
+    let enabled =
+        modules::prepare_play_on(&builder, &version, found.can("streamline"), cfg!(windows))?;
     let mut cmd = super::builder_cli::invoke_for(
         &builder,
         &exe,
@@ -1217,6 +1221,145 @@ mod removal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamline_is_a_version_choice_inside_dlss() -> Result<()> {
+        use modules::set_streamline_on;
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let nightly = home.join("versions/nightly-42-aaaaaaaa");
+        let stable = home.join("versions/v3.2.0");
+        for (folder, tag) in [(&nightly, "nightly-42-aaaaaaaa"), (&stable, "v3.2.0")] {
+            crate::game::fake_version(folder)?;
+            register(home, tag, home, &folder.join("builds/default"), &["dlss"])?;
+        }
+        let accepted = json!({"streamlineLicense": true});
+        // What Play writes into the profile: the choice, the licence, Windows and the channel all count.
+        let takes = |folder: &Path, settings: &Value, windows: bool| -> Result<bool> {
+            by_folder(home, folder)?.takes_streamline(settings, windows)
+        };
+        assert!(!by_folder(home, &nightly)?.streamline());
+        assert!(
+            set_streamline_on(home, &nightly, true, false).is_err(),
+            "Linux"
+        );
+        assert_eq!(set_streamline(home, &nightly, true).is_ok(), cfg!(windows));
+        set_streamline_on(home, &nightly, false, true)?;
+        // Off by default; the stable channel does not offer it yet.
+        assert!(set_streamline_on(home, &stable, true, true).is_err());
+        assert!(!takes(&nightly, &accepted, true)?);
+        set_streamline_on(home, &nightly, true, true)?;
+        assert!(by_folder(home, &nightly)?.streamline());
+        assert!(takes(&nightly, &accepted, true)?);
+        assert!(!takes(&nightly, &json!({}), true)?, "licence");
+        assert!(!takes(&nightly, &accepted, false)?, "Linux");
+        assert!(!by_folder(home, &stable)?.streamline());
+        // The module list is unchanged: Streamline is not an upscaler.
+        assert_eq!(by_folder(home, &nightly)?.modules()?, ["dlss"]);
+        set_modules(home, &nightly, &["dlss", "fsr4"])?;
+        assert!(by_folder(home, &nightly)?.streamline());
+        // Turning DLSS off turns Streamline off with it, in the record as in a new build's.
+        set_modules(home, &nightly, &["fsr4"])?;
+        assert!(!by_folder(home, &nightly)?.streamline());
+        assert!(!takes(&nightly, &accepted, true)?);
+        assert!(set_streamline_on(home, &nightly, true, true).is_err());
+        set_modules(home, &nightly, &["dlss"])?;
+        assert!(!by_folder(home, &nightly)?.streamline());
+        set_streamline_on(home, &nightly, true, true)?;
+        register(
+            home,
+            "nightly-42-aaaaaaaa",
+            home,
+            &nightly.join("builds/default"),
+            &["dlss"],
+        )?;
+        assert!(
+            by_folder(home, &nightly)?.streamline(),
+            "an update keeps it"
+        );
+        register(
+            home,
+            "nightly-42-aaaaaaaa",
+            home,
+            &nightly.join("builds/default"),
+            &[],
+        )?;
+        assert!(
+            !by_folder(home, &nightly)?.streamline(),
+            "built without DLSS"
+        );
+        Ok(())
+    }
+
+    /// Play hands the version's choice to a builder that can take it, through the profile, and leaves the profile's
+    /// key alone for one that can't.
+    #[test]
+    fn play_writes_streamline_into_the_profile_only_for_a_builder_that_can() -> Result<()> {
+        use modules::{prepare_play_on, set_streamline_on};
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let nightly = home.join("versions/nightly-42-aaaaaaaa");
+        crate::game::fake_version(&nightly)?;
+        register(
+            home,
+            "nightly-42-aaaaaaaa",
+            home,
+            &nightly.join("builds/default"),
+            &["dlss"],
+        )?;
+        let profile = home.join("profiles/default");
+        std::fs::create_dir_all(&profile)?;
+        let file = profile.join("profile.json");
+        let ctx = Builder {
+            home: home.into(),
+            cache: home.join("cache"),
+            profile: profile.clone(),
+            settings: json!({"dlssLicense": true, "streamlineLicense": true}),
+        };
+        let pin = "625db07d4bca5abc67d781c42af7e7fb0761f1b6";
+        // Another version of this profile chose Streamline.
+        home::write_json(
+            &file,
+            &json!({"v": 1, "name": "Player", "streamline": true}),
+        )?;
+        let version = || by_folder(home, &nightly);
+
+        assert_eq!(prepare_play_on(&ctx, &version()?, false, true)?, ["dlss"]);
+        let unable = home::read_json(&file)?;
+        assert_eq!(
+            unable["streamline"], true,
+            "a builder that can't: the key as it was"
+        );
+        assert!(unable["licenses"].get("streamline").is_none());
+        assert_eq!(unable["upscalers"], json!(["dlss"]));
+
+        prepare_play_on(&ctx, &version()?, true, true)?;
+        let off = home::read_json(&file)?;
+        assert!(
+            off.get("streamline").is_none(),
+            "not chosen for this version: taken out"
+        );
+        assert!(off["licenses"].get("streamline").is_none());
+
+        set_streamline_on(home, &nightly, true, true)?;
+        prepare_play_on(&ctx, &version()?, true, true)?;
+        let on = home::read_json(&file)?;
+        assert_eq!(on["streamline"], true);
+        assert_eq!(on["licenses"]["streamline"], pin);
+
+        set_streamline_on(home, &nightly, false, true)?;
+        prepare_play_on(&ctx, &version()?, true, true)?;
+        let again = home::read_json(&file)?;
+        assert!(again.get("streamline").is_none());
+        assert_eq!(again["licenses"]["streamline"], pin, "the consent is kept");
+
+        // Linux never takes it, even from a builder that can.
+        set_streamline_on(home, &nightly, true, true)?;
+        prepare_play_on(&ctx, &version()?, true, false)?;
+        assert!(home::read_json(&file)?.get("streamline").is_none());
+        Ok(())
+    }
+
     #[test]
     fn a_folder_is_a_version_once_its_record_is_written() -> Result<()> {
         let temp = tempfile::tempdir()?;

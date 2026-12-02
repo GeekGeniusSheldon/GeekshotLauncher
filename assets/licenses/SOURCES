@@ -1,5 +1,5 @@
 Optional game module licence texts, embedded verbatim for offline review.
-The builder fetches the SDK files separately after consent. See scripts/fetch.py in Longshot for its SHA-256 pins.
+The builder fetches the SDK files separately after consent. See scripts/fetch.py in Longshot for its SHA-256 pins, and builder/crates/build-driver/src/runtimes.rs for Streamline's.
 
 NVIDIA-DLSS.txt
 https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt
@@ -12,3 +12,11 @@ https://github.com/intel/xess/blob/de0fb9c1c510661c571164e1418ceca8101dab69/LICE
 
 Intel-XeSS-notices.txt
 https://github.com/intel/xess/blob/de0fb9c1c510661c571164e1418ceca8101dab69/third-party-programs.txt
+
+NVIDIA-Reflex.txt
+https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip (bin/x64/reflex.license.txt, SHA-256 ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe)
+NVIDIA ships it as Windows-1252 text with CRLF line endings: kept as it is, and decoded for display (src/game/licenses.rs), without its trailing empty lines.
+
+Streamline-MIT.txt
+https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/license.txt (SHA-256 7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d)
+The same bytes as license.txt in the release zip: CRLF line endings, no final newline.

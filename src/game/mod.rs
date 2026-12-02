@@ -289,6 +289,14 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
                     dlss: inspected && inspected_modules.contains(&"dlss"),
                     fsr: inspected && inspected_modules.contains(&"fsr4"),
                     xess: inspected && inspected_modules.contains(&"xess"),
+                    // What the builder placed, not what was asked: its build record says so.
+                    streamline: inspected
+                        && inspected_modules.contains(&"dlss")
+                        && version.streamline()
+                        && home::read_json(
+                            &info::folder(&version.folder, &profile).join("longshot_build.json"),
+                        )
+                        .is_ok_and(|record| info::streamline_placed(&record)),
                     copy_suffix,
                     title: version_title(&version.tag, &nightly).into(),
                     tag: version.tag.as_str().into(),

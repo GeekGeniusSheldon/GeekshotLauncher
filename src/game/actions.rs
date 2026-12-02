@@ -17,7 +17,13 @@ use std::{
 };
 fn set_upscaler(g: &Game<'_>, key: &str, enabled: bool) {
     match key {
-        "dlss" => g.set_dlss(enabled),
+        "dlss" => {
+            g.set_dlss(enabled);
+            // Streamline lives inside the DLSS card.
+            if !enabled {
+                g.set_streamline(false);
+            }
+        }
         "fsr4" => g.set_fsr(enabled),
         "xess" => g.set_xess(enabled),
         _ => (),
@@ -216,6 +222,7 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
 
 fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
     game.on_prepare_tools(session.action(|window, home, work| {
+        keep_offered_streamline(&window.global::<Game>(), cfg!(windows));
         super::preload::start(window, home, work);
         Ok(())
     }));
@@ -301,6 +308,206 @@ fn module_page(window: &MainWindow) -> Result<crate::Page> {
     Ok(page)
 }
 
+/// The channel of the version the Build page would install, for the offers that depend on it.
+fn wizard_channel(g: &Game<'_>) -> super::channel::Channel {
+    use super::channel::Channel;
+    let tag = g.get_install_tag();
+    if !tag.is_empty() {
+        return Channel::from_prefix(&tag);
+    }
+    match g.get_track().as_str() {
+        "Nightly" => Channel::Nightly,
+        "Main" => Channel::Main,
+        "Pull request" => Channel::PullRequest,
+        "Earlier release" => Channel::from_prefix(&g.get_release_choice()),
+        _ => Channel::Stable,
+    }
+}
+
+/// The Build page's choice of Streamline stands only on a channel that offers it (checked on a change of
+/// channel or release).
+fn keep_offered_streamline(g: &Game<'_>, windows: bool) {
+    if !super::licenses::streamline_offered(windows, wizard_channel(g)) {
+        g.set_streamline(false);
+    }
+}
+
+thread_local! {
+    /// The version folder whose dialog (DLSS's or Streamline's) asked its builder about Streamline, for the answer
+    /// that comes later.
+    static STREAMLINE_ASKED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The dialogs' `streamline-support` for a builder that can place Streamline (`Some(true)`), can't
+/// (`Some(false)`: greyed, and it says so) or is not known yet (greyed, without saying why).
+fn streamline_support(can: Option<bool>) -> i32 {
+    match can {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+
+/// Show whether the builder of the version at `folder` can place Streamline: what an earlier `info` of it said,
+/// else asked in the background (a builder of another protocol lists nothing, so it can't).
+fn show_streamline_support(window: &MainWindow, home: &Path, folder: &Path) {
+    let g = window.global::<Game>();
+    let exe = folder.join(super::process::executable());
+    STREAMLINE_ASKED.with_borrow_mut(|asked| *asked = Some(folder.to_owned()));
+    let known = super::builder_cli::known_can(&exe, "streamline");
+    g.set_streamline_support(streamline_support(known));
+    if known.is_some() {
+        return;
+    }
+    let weak = window.as_weak();
+    let home = home.to_owned();
+    let folder = folder.to_owned();
+    std::thread::spawn(move || {
+        let asked = super::process::Context::load(&home)
+            .and_then(|ctx| super::builder_cli::can(&ctx, &exe, "streamline"));
+        let Ok(can) = asked else {
+            return;
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if STREAMLINE_ASKED.with_borrow(|asked| asked.as_deref() == Some(folder.as_path())) {
+                ui.global::<Game>()
+                    .set_streamline_support(streamline_support(Some(can)));
+            }
+        });
+    });
+}
+
+/// Turn Frame Generation through Streamline on or off where its dialog was opened: the version it was opened
+/// for (Versions), or the build about to start (Build).
+fn set_streamline(
+    window: &MainWindow,
+    home: &Path,
+    reviewed: &Option<PathBuf>,
+    on: bool,
+) -> Result<()> {
+    let page = module_page(window)?;
+    let g = window.global::<Game>();
+    if let Some(folder) = reviewed {
+        ensure!(
+            page == crate::Page::Versions,
+            "Open the module again for the selected installation."
+        );
+        let _lease = super::move_lease(home)?;
+        let v = inspected_version(window, home)?;
+        ensure!(
+            &v.folder == folder,
+            "The selected installation changed. Open the module again."
+        );
+        crate::players::ensure_paths_idle(&[folder])?;
+        versions::set_streamline(home, folder, on)?;
+        refresh(window, home);
+    } else {
+        ensure!(
+            page == crate::Page::Build,
+            "Open the module again for the current build."
+        );
+        ensure!(!on || g.get_dlss(), "Enable NVIDIA DLSS first.");
+        g.set_streamline(on);
+    }
+    g.set_streamline_checked(on);
+    Ok(())
+}
+
+/// The licence a dialog asks for: a module's, or Streamline's (`streamline`), which has a dialog of its own
+/// without being a module.
+fn dialog_license(key: &str) -> Result<super::licenses::License> {
+    Ok(if key == "streamline" {
+        *super::licenses::STREAMLINE
+    } else {
+        super::licenses::for_module(key, cfg!(windows))?
+    })
+}
+
+/// Opens (or shows again) a module's dialog for the page it is asked from, with its state as saved: the Build
+/// page's choices, or the inspected installation's. Streamline's dialog (`streamline`) opens only where DLSS
+/// is on and offers it.
+fn show_license(
+    window: &MainWindow,
+    home: &Path,
+    key: &str,
+    target: &std::cell::RefCell<Option<PathBuf>>,
+) -> Result<()> {
+    let page = module_page(window)?;
+    let g = window.global::<Game>();
+    let license = dialog_license(key)?;
+    let settings = home::settings(home)?;
+    let streamline = key == "streamline";
+    // Streamline's dialog reads DLSS's state: it goes with that module.
+    let module = if streamline { "dlss" } else { key };
+    let (version, active, library, offered, checked) = if page == crate::Page::Versions {
+        let v = inspected_version(window, home)?;
+        let active = v.modules()?.contains(&module);
+        let offered = module == "dlss"
+            && super::licenses::streamline_offered(
+                cfg!(windows),
+                super::channel::Channel::from_prefix(&v.tag),
+            );
+        if offered {
+            show_streamline_support(window, home, &v.folder);
+        }
+        let lib = super::upscaler::library_for(&v.folder).or_else(|| {
+            settings["fsrLibraryPath"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+        });
+        (
+            Some(v.folder.clone()),
+            active,
+            lib,
+            offered,
+            // As Play reads it: a choice without the licence accepted is not taken.
+            v.streamline() && versions::accepted_streamline(&settings),
+        )
+    } else {
+        let active = match module {
+            "dlss" => g.get_dlss(),
+            "fsr4" => g.get_fsr(),
+            _ => g.get_xess(),
+        };
+        (
+            None,
+            active,
+            Some(PathBuf::from(g.get_fsr_library().as_str())),
+            module == "dlss"
+                && super::licenses::streamline_offered(cfg!(windows), wizard_channel(&g)),
+            g.get_streamline(),
+        )
+    };
+    let checked = offered && checked;
+    ensure!(
+        !streamline || offered,
+        "Frame Generation through Streamline is unavailable for this installation."
+    );
+    ensure!(!streamline || active, "Enable NVIDIA DLSS first.");
+    let required = settings[license.setting] != true;
+    // Streamline's dialog comes unasked once DLSS is accepted: its licence text is open as long as it asks for it.
+    let expanded = license.first_view(home)? || (streamline && required);
+    g.set_license_installed(version.is_some());
+    g.set_streamline_offered(offered);
+    g.set_streamline_checked(checked);
+    *target.borrow_mut() = version;
+    g.set_license_active(if streamline { checked } else { active });
+    g.set_license_library(
+        library
+            .as_deref()
+            .and_then(Path::to_str)
+            .unwrap_or_default()
+            .into(),
+    );
+    g.set_license_required(required);
+    g.set_license_text(license.summary.into());
+    g.set_license_document(license.document.into());
+    g.set_license_expanded(expanded);
+    g.set_license(key.into());
+    Ok(())
+}
+
 fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
     let reviewed = Rc::new(std::cell::RefCell::new(None::<PathBuf>));
     let target = reviewed.clone();
@@ -323,54 +530,12 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
     }));
     game.on_ask_license(
         session.with_argument(move |window, home, _, key: SharedString| {
-            let page = module_page(window)?;
-            let g = window.global::<Game>();
-            let key = key.as_str();
-            let license = super::licenses::for_module(key, cfg!(windows))?;
-            let settings = home::settings(home)?;
-            let (version, active, library) = if page == crate::Page::Versions {
-                let v = inspected_version(window, home)?;
-                let active = v.modules()?.contains(&key);
-                let lib = super::upscaler::library_for(&v.folder).or_else(|| {
-                    settings["fsrLibraryPath"]
-                        .as_str()
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_file())
-                });
-                (Some(v.folder), active, lib)
-            } else {
-                let active = match key {
-                    "dlss" => g.get_dlss(),
-                    "fsr4" => g.get_fsr(),
-                    _ => g.get_xess(),
-                };
-                (
-                    None,
-                    active,
-                    Some(PathBuf::from(g.get_fsr_library().as_str())),
-                )
-            };
-            let expanded = license.first_view(home)?;
-            *target.borrow_mut() = version;
-            g.set_license_active(active);
-            g.set_license_library(
-                library
-                    .as_deref()
-                    .and_then(Path::to_str)
-                    .unwrap_or_default()
-                    .into(),
-            );
-            g.set_license_required(settings[license.setting] != true);
-            g.set_license_text(license.summary.into());
-            g.set_license_document(license.document.into());
-            g.set_license_expanded(expanded);
-            g.set_license(key.into());
-            Ok(())
+            show_license(window, home, key.as_str(), &target)
         }),
     );
     game.on_open_license(session.action(|window, _, _| {
         let key = window.global::<Game>().get_license();
-        if let Some(url) = super::licenses::for_module(&key, cfg!(windows))?.source {
+        if let Some(url) = dialog_license(&key)?.source {
             open::that_detached(url)?;
         }
         Ok(())
@@ -379,8 +544,36 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
         let page = module_page(window)?;
         let g = window.global::<Game>();
         let key = g.get_license();
-        let license = super::licenses::for_module(&key, cfg!(windows))?;
         let enable = !g.get_license_active();
+        if key == "streamline" {
+            // Not a module: its licence is the launcher's to record (each profile gets its receipt before a build
+            // or play takes it), and the choice is the inspected version's, or the build's about to start.
+            // Turned on only for a builder known to place it, as the dialog's button says.
+            ensure!(
+                !enable || !g.get_license_installed() || g.get_streamline_support() == 1,
+                "This version's builder can't add Streamline yet. Update the version to use it."
+            );
+            // The choice first: where it can't be saved (the game is running), no licence is recorded. A choice
+            // without its licence is not taken.
+            let folder = reviewed.borrow().clone();
+            set_streamline(window, home, &folder, enable)?;
+            if enable {
+                let recorded = home::patch_settings(
+                    home,
+                    &json!({(super::licenses::STREAMLINE.setting): true}),
+                );
+                if recorded.is_err() && folder.is_none() {
+                    // The Build page's choice stands only with its licence: its build would refuse it.
+                    g.set_streamline(false);
+                    g.set_streamline_checked(false);
+                }
+                recorded?;
+                g.set_license_required(false);
+            }
+            g.set_license("".into());
+            return Ok(());
+        }
+        let license = super::licenses::for_module(&key, cfg!(windows))?;
         let path = g.get_license_library();
         let source = Path::new(path.as_str());
         let fsr = key == "fsr4" && !cfg!(windows) && enable;
@@ -432,6 +625,18 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
                 g.set_fsr_library(path);
             }
             set_upscaler(&g, &key, enable);
+        }
+        // DLSS just turned on where Streamline is offered: the dialog becomes Streamline's, unless the inspected
+        // version's builder is known not to place it.
+        let unusable = g.get_license_installed() && g.get_streamline_support() == 2;
+        if key == "dlss" && enable && g.get_streamline_offered() && !unusable {
+            // DLSS's change is saved: if Streamline's dialog can't be shown, this one closes rather than offer
+            // DLSS a second time.
+            let shown = show_license(window, home, "streamline", &reviewed);
+            if shown.is_err() {
+                g.set_license("".into());
+            }
+            return shown;
         }
         g.set_license("".into());
         Ok(())
@@ -673,6 +878,8 @@ mod module_tests {
         let other_tag = "nightly-34-abcdef01";
         let other = home.join("versions").join(other_tag);
         crate::game::fake_listed_version(&other, other_tag)?;
+        let stable_tag = "v3.2.0";
+        crate::game::fake_listed_version(&home.join("versions").join(stable_tag), stable_tag)?;
         let profile = home.join("profiles/default");
         std::fs::create_dir_all(&profile)?;
         home::write_json(
@@ -715,18 +922,149 @@ mod module_tests {
         game.invoke_ask_license("dlss".into());
         assert!(!game.get_license_expanded());
         game.invoke_accept_license();
-        assert!(game.get_license().is_empty(), "{}", game.get_status());
         assert!(versions::selected(home, None)?.modules()?.is_empty());
         assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
         assert!(!game.get_dlss());
+        // Where Streamline is offered (Windows), accepting DLSS turns the dialog into Streamline's own, which asks
+        // for its licence with the text open; elsewhere it closes.
+        assert_eq!(
+            game.get_license(),
+            if cfg!(windows) { "streamline" } else { "" },
+            "{}",
+            game.get_status()
+        );
+        if cfg!(windows) {
+            assert!(!game.get_license_active());
+            assert!(game.get_license_required());
+            assert!(game.get_license_expanded());
+            assert!(game.get_license_installed());
+            game.set_license("".into()); // Close: DLSS stays on, Streamline off.
+        }
+        assert!(!inspected_version(&ui, home)?.streamline());
+        assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
         game.invoke_ask_license("dlss".into());
+        assert_eq!(game.get_license(), "dlss");
         assert!(game.get_license_active());
+        // DLSS's dialog leads to Streamline's on Windows only, for the inspected version alone.
+        assert_eq!(game.get_streamline_offered(), cfg!(windows));
+        assert!(game.get_license_installed());
+        assert!(!game.get_streamline_checked());
+        game.invoke_ask_license("streamline".into());
+        if cfg!(windows) {
+            assert_eq!(game.get_license(), "streamline", "{}", game.get_status());
+            assert!(game.get_license_required());
+            assert!(game.get_license_expanded());
+            assert!(home::settings(home)?["streamlineLicense"].is_null());
+            // Where the choice can't be saved (another version is inspected by now), no licence is recorded either.
+            game.set_streamline_support(1);
+            let first_index = game
+                .get_version_rows()
+                .iter()
+                .position(|row| row.tag == tag)
+                .unwrap() as i32;
+            game.invoke_inspect_version(first_index);
+            game.invoke_accept_license();
+            assert!(!inspected_version(&ui, home)?.streamline());
+            game.invoke_inspect_version(other_index);
+            assert_eq!(game.get_license(), "streamline");
+            assert!(!inspected_version(&ui, home)?.streamline());
+            assert!(home::settings(home)?["streamlineLicense"].is_null());
+            // Nor for a builder that can't place it, or that hasn't answered yet.
+            for support in [0, 2] {
+                game.set_streamline_support(support);
+                game.invoke_accept_license();
+                assert_eq!(game.get_license(), "streamline");
+                assert!(!inspected_version(&ui, home)?.streamline());
+                assert!(home::settings(home)?["streamlineLicense"].is_null());
+            }
+            game.set_streamline_support(1);
+            game.invoke_accept_license();
+            assert!(game.get_license().is_empty(), "{}", game.get_status());
+            assert_eq!(home::settings(home)?["streamlineLicense"], true);
+            assert!(inspected_version(&ui, home)?.streamline());
+            assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
+            assert!(!versions::selected(home, None)?.streamline());
+            // Opened again: on, and the same button turns it off, then on without asking for the licence again.
+            game.invoke_ask_license("dlss".into());
+            assert!(game.get_streamline_checked());
+            game.invoke_ask_license("streamline".into());
+            assert!(game.get_license_active());
+            assert!(!game.get_license_required());
+            assert!(!game.get_license_expanded());
+            game.invoke_accept_license();
+            assert!(game.get_license().is_empty(), "{}", game.get_status());
+            assert!(!inspected_version(&ui, home)?.streamline());
+            assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
+            game.invoke_ask_license("streamline".into());
+            assert!(!game.get_license_active());
+            assert!(!game.get_license_required());
+            game.set_streamline_support(1);
+            game.invoke_accept_license();
+            assert!(inspected_version(&ui, home)?.streamline());
+            game.invoke_ask_license("dlss".into());
+            assert!(game.get_streamline_checked());
+        } else {
+            // Not offered: Streamline's dialog doesn't open.
+            assert_eq!(game.get_license(), "dlss");
+        }
         game.set_playing(true);
         game.invoke_accept_license();
         assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
         game.set_playing(false);
         game.invoke_accept_license();
         assert!(inspected_version(&ui, home)?.modules()?.is_empty());
+        // Disabling DLSS turns Streamline off with it (turned on above on Windows), and closes the dialog.
+        assert!(!inspected_version(&ui, home)?.streamline());
+        assert!(game.get_license().is_empty());
+        // Without DLSS, Streamline's dialog doesn't open.
+        game.invoke_ask_license("streamline".into());
+        assert!(game.get_license().is_empty());
+        // Another module's dialog closes once accepted.
+        game.invoke_ask_license("fsr4".into());
+        if cfg!(windows) {
+            game.invoke_accept_license();
+            assert!(game.get_license().is_empty(), "{}", game.get_status());
+            assert_eq!(inspected_version(&ui, home)?.modules()?, ["fsr4"]);
+            game.invoke_ask_license("fsr4".into());
+            game.invoke_accept_license();
+            assert!(inspected_version(&ui, home)?.modules()?.is_empty());
+            // DLSS turned on again: Streamline's dialog comes back, its licence already accepted.
+            game.invoke_ask_license("dlss".into());
+            game.invoke_accept_license();
+            assert_eq!(game.get_license(), "streamline", "{}", game.get_status());
+            assert!(!game.get_license_required());
+            assert!(!game.get_license_active());
+            game.set_license("".into());
+            game.invoke_ask_license("dlss".into());
+            game.invoke_accept_license();
+            assert!(inspected_version(&ui, home)?.modules()?.is_empty());
+            // A version whose builder is known not to place Streamline: accepting DLSS closes the dialog too.
+            game.invoke_ask_license("dlss".into());
+            game.set_streamline_support(2);
+            game.invoke_accept_license();
+            assert!(game.get_license().is_empty(), "{}", game.get_status());
+            assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
+            game.invoke_ask_license("dlss".into());
+            game.invoke_accept_license();
+            assert!(inspected_version(&ui, home)?.modules()?.is_empty());
+        }
+        game.set_license("".into());
+        // A Stable version doesn't offer Streamline: accepting DLSS there closes the dialog.
+        let stable_index = game
+            .get_version_rows()
+            .iter()
+            .position(|row| row.tag == stable_tag)
+            .unwrap() as i32;
+        game.invoke_inspect_version(stable_index);
+        game.invoke_ask_license("dlss".into());
+        assert!(!game.get_streamline_offered());
+        game.invoke_accept_license();
+        assert!(game.get_license().is_empty(), "{}", game.get_status());
+        assert_eq!(inspected_version(&ui, home)?.modules()?, ["dlss"]);
+        // Nor does Streamline's own dialog open there, with DLSS on.
+        game.invoke_ask_license("streamline".into());
+        assert!(game.get_license().is_empty());
+        game.invoke_inspect_version(other_index);
         game.invoke_select_version(other_index);
         assert_eq!(game.get_selected(), other_index);
         assert_eq!(versions::selected(home, None)?.tag, other_tag);
@@ -751,6 +1089,68 @@ mod module_tests {
             instance
         );
         assert_eq!(versions::selected(home, None)?.tag, other_tag);
+
+        // The Build page: its DLSS card carries the choice, and turning DLSS off clears it.
+        game.set_dlss(true);
+        game.set_streamline(true);
+        set_upscaler(&game, "dlss", false);
+        assert!(!game.get_streamline());
+        // Its channel, for the offer: the tag being updated, else the track and the release picked.
+        use super::super::channel::Channel;
+        game.set_install_tag("".into());
+        for (track, release, channel) in [
+            ("Stable", "", Channel::Stable),
+            ("Nightly", "", Channel::Nightly),
+            ("Main", "", Channel::Main),
+            ("Pull request", "", Channel::PullRequest),
+            ("Earlier release", "v3.2.0", Channel::Stable),
+            ("Earlier release", "nightly-42-aa", Channel::Nightly),
+        ] {
+            game.set_track(track.into());
+            game.set_release_choice(release.into());
+            assert!(wizard_channel(&game) == channel, "{track} {release}");
+        }
+        game.set_install_tag("pr-7-0123abcd".into());
+        game.set_track("Stable".into());
+        assert!(wizard_channel(&game) == Channel::PullRequest);
+        // A change of channel keeps the choice where it is offered, and clears it elsewhere.
+        game.set_streamline(true);
+        keep_offered_streamline(&game, true);
+        assert!(game.get_streamline());
+        game.set_install_tag("".into());
+        keep_offered_streamline(&game, true);
+        assert!(!game.get_streamline());
+        game.set_track("Nightly".into());
+        game.set_streamline(true);
+        keep_offered_streamline(&game, false);
+        assert!(!game.get_streamline());
+        // The Build page's Streamline dialog (Windows): where its licence can't be recorded, the choice doesn't
+        // stand either, so the card doesn't say Streamline FG for a build that would refuse it.
+        if cfg!(windows) {
+            ui.set_page(crate::Page::Build);
+            game.set_dlss(true);
+            game.invoke_ask_license("streamline".into());
+            assert_eq!(game.get_license(), "streamline", "{}", game.get_status());
+            assert!(!game.get_license_active());
+            let settings = home.join(home::SETTINGS_FILE);
+            let saved = std::fs::read(&settings)?;
+            std::fs::write(&settings, "[]")?;
+            game.invoke_accept_license();
+            assert_eq!(game.get_license(), "streamline");
+            assert!(!game.get_streamline());
+            assert!(!game.get_streamline_checked());
+            std::fs::write(&settings, saved)?;
+            game.invoke_accept_license();
+            assert!(game.get_license().is_empty(), "{}", game.get_status());
+            assert!(game.get_streamline());
+            game.set_dlss(false);
+            game.set_streamline(false);
+        }
+        // The dialog's support: known capable, known not, or not known yet.
+        assert_eq!(
+            [None, Some(true), Some(false)].map(streamline_support),
+            [0, 1, 2]
+        );
         Ok(())
     }
 }

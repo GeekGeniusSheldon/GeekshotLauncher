@@ -293,6 +293,7 @@ export component VersionsPage inherits Rectangle {
                             ModuleCards {
                                 two-column-width: selected-panel.width - 2 * (Ink.panel-inset(selected-panel.width) + selected-content.padding);
                                 dlss: root.entry.dlss;
+                                streamline: root.entry.streamline;
                                 fsr: root.entry.fsr;
                                 xess: root.entry.xess;
                                 enabled: !Game.busy && !Game.playing;

@@ -2022,5 +2022,12 @@
   "Open AMD Software: Adrenalin Edition, check for updates, and install the newest driver. Then restart your PC.": "打开 AMD Software: Adrenalin Edition，检查更新并安装最新的驱动。然后重新启动电脑。",
   "Open Intel Driver & Support Assistant and install the newest graphics driver. Then restart your PC.": "打开 Intel Driver & Support Assistant，安装最新的显卡驱动。然后重新启动电脑。",
   "OR DOWNLOAD IT YOURSELF": "或自行下载",
-  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "从显卡厂商的网站下载适用于你的显卡的最新驱动，运行它，然后重新启动电脑。"
+  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "从显卡厂商的网站下载适用于你的显卡的最新驱动，运行它，然后重新启动电脑。",
+  "The builder downloads NVIDIA Streamline 2.14.16 from NVIDIA and places its DLSS Frame Generation runtime beside the game. It needs an RTX 40 series card or later. Its DLSS Frame Generation file is under the same NVIDIA licence as DLSS. You must be an adult to accept NVIDIA's SDK licence. Streamline's own files come under a second licence, the one below: NVIDIA's SDK licence, then Streamline's MIT licence.": "构建器会从 NVIDIA 下载 NVIDIA Streamline 2.14.16，并把其中的 DLSS 帧生成运行时放在游戏旁边。需要 RTX 40 系列或更新的显卡。其中的 DLSS 帧生成文件采用与 DLSS 相同的 NVIDIA 许可。您必须是成年人才能接受 NVIDIA SDK 许可。Streamline 自身的文件采用第二份许可，见下方：先是 NVIDIA SDK 许可，然后是 Streamline 的 MIT 许可。",
+  "Smoother motion with NVIDIA DLSS or DLAA as the game's Upscaler: DLSS Frame Generation's frames are shown at a more even interval than with NVIDIA's NGX alone.": "当游戏的 Upscaler 为 NVIDIA DLSS 或 DLAA 时画面更流畅：DLSS 帧生成的帧会以比仅用 NVIDIA 的 NGX 时更均匀的间隔显示。",
+  "Low latency: NVIDIA Reflex runs while Streamline does, even with its setting at Off.": "低延迟：Streamline 运行期间，即使 NVIDIA Reflex 的设置为关闭，它也会运行。",
+  "Nothing to set up, and you can turn it off at any time from NVIDIA DLSS.": "无需设置，随时可在 NVIDIA DLSS 中关闭。",
+  "Streamline FG": "Streamline FG",
+  "Frame Generation through NVIDIA Streamline (RTX 40 series and later)": "通过 NVIDIA Streamline 进行帧生成（RTX 40 及更新）",
+  "This version's builder can't add Streamline yet. Update the version to use it.": "此版本的构建器还不能添加 Streamline。请更新版本后使用。"
 }

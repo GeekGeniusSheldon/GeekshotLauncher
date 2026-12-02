@@ -2022,5 +2022,12 @@
   "Open AMD Software: Adrenalin Edition, check for updates, and install the newest driver. Then restart your PC.": "AMD Software: Adrenalin Edition을 열고 업데이트를 확인해 최신 드라이버를 설치하세요. 그런 다음 PC를 다시 시작하세요.",
   "Open Intel Driver & Support Assistant and install the newest graphics driver. Then restart your PC.": "Intel Driver & Support Assistant를 열고 최신 그래픽 드라이버를 설치하세요. 그런 다음 PC를 다시 시작하세요.",
   "OR DOWNLOAD IT YOURSELF": "또는 직접 다운로드",
-  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "제조사 웹사이트에서 그래픽 카드의 최신 드라이버를 내려받아 실행한 다음 PC를 다시 시작하세요."
+  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "제조사 웹사이트에서 그래픽 카드의 최신 드라이버를 내려받아 실행한 다음 PC를 다시 시작하세요.",
+  "The builder downloads NVIDIA Streamline 2.14.16 from NVIDIA and places its DLSS Frame Generation runtime beside the game. It needs an RTX 40 series card or later. Its DLSS Frame Generation file is under the same NVIDIA licence as DLSS. You must be an adult to accept NVIDIA's SDK licence. Streamline's own files come under a second licence, the one below: NVIDIA's SDK licence, then Streamline's MIT licence.": "빌더가 NVIDIA에서 NVIDIA Streamline 2.14.16을 내려받아 DLSS 프레임 생성 런타임을 게임 옆에 둡니다. RTX 40 시리즈 이상의 그래픽 카드가 필요합니다. DLSS 프레임 생성 파일은 DLSS와 같은 NVIDIA 라이선스를 따릅니다. NVIDIA SDK 라이선스에 동의하려면 성인이어야 합니다. Streamline 자체 파일에는 아래의 두 번째 라이선스가 적용됩니다. NVIDIA SDK 라이선스와 Streamline의 MIT 라이선스입니다.",
+  "Smoother motion with NVIDIA DLSS or DLAA as the game's Upscaler: DLSS Frame Generation's frames are shown at a more even interval than with NVIDIA's NGX alone.": "게임의 Upscaler가 NVIDIA DLSS 또는 DLAA일 때 더 부드러운 움직임: DLSS 프레임 생성의 프레임이 NVIDIA의 NGX만 쓸 때보다 더 고른 간격으로 표시됩니다.",
+  "Low latency: NVIDIA Reflex runs while Streamline does, even with its setting at Off.": "낮은 지연 시간: Streamline이 실행되는 동안에는 설정이 꺼짐이어도 NVIDIA Reflex가 작동합니다.",
+  "Nothing to set up, and you can turn it off at any time from NVIDIA DLSS.": "설정할 것이 없으며, NVIDIA DLSS에서 언제든 끌 수 있습니다.",
+  "Streamline FG": "Streamline FG",
+  "Frame Generation through NVIDIA Streamline (RTX 40 series and later)": "NVIDIA Streamline을 통한 프레임 생성(RTX 40 이상)",
+  "This version's builder can't add Streamline yet. Update the version to use it.": "이 버전의 빌더는 아직 Streamline을 추가할 수 없습니다. 사용하려면 버전을 업데이트하세요."
 }

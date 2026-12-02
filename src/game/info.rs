@@ -86,12 +86,27 @@ fn probe(context: &Context, version: &Path) -> anyhow::Result<(bool, PathBuf)> {
     Ok((found.present, found.folder))
 }
 
+/// Whether the builder placed Streamline's runtime in this build, from its record (`longshot_build.json`).
+/// "kept" (a file of the player's stopped it) and "skipped" (it failed) mean it did not.
+pub(super) fn streamline_placed(record: &serde_json::Value) -> bool {
+    record["streamline"] == "placed"
+}
+
 /// What `info` says of a version's game folder for a profile.
 pub(super) struct Described {
     pub present: bool,
     /// Play's fast check finds it current: play starts the game with no build and no shader preparation.
     pub up_to_date: bool,
     pub folder: PathBuf,
+    /// `capabilities.builder`: what the builder can do.
+    pub capabilities: Vec<String>,
+}
+
+impl Described {
+    /// Whether the builder lists capability `name`.
+    pub fn can(&self, name: &str) -> bool {
+        self.capabilities.iter().any(|c| c == name)
+    }
 }
 
 /// Home's background check of whether a version is built: it only refines a guess, so it does not wait long.
@@ -138,6 +153,7 @@ pub(super) fn describe(
         present: info["build"]["present"] == true,
         up_to_date: info["build"]["up_to_date"] == true,
         folder: output,
+        capabilities: super::builder_cli::builder_capabilities(&info),
     })
 }
 
@@ -206,10 +222,12 @@ pub(super) fn invalidate() {
     PROBE.with_borrow_mut(|p| *p = None);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
+    #[cfg(unix)]
     #[test]
     fn a_build_reported_under_the_real_home_is_inside_the_linked_version() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -229,5 +247,31 @@ mod tests {
             .is_err()
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_described_builder_says_what_it_can_do() {
+        let found = Described {
+            present: true,
+            up_to_date: true,
+            folder: PathBuf::new(),
+            capabilities: super::super::builder_cli::builder_capabilities(
+                &json!({"capabilities": {"builder": ["play", "info", "streamline"], "game": []}}),
+            ),
+        };
+        assert!(found.can("streamline") && !found.can("stream"));
+    }
+
+    #[test]
+    fn only_a_placed_runtime_counts_as_streamline() {
+        assert!(streamline_placed(&json!({"streamline": "placed"})));
+        for record in [
+            json!({"streamline": "kept"}),
+            json!({"streamline": "skipped"}),
+            json!({"streamline": true}),
+            json!({}),
+        ] {
+            assert!(!streamline_placed(&record), "{record}");
+        }
     }
 }

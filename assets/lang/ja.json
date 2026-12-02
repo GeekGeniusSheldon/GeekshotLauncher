@@ -2022,5 +2022,12 @@
   "Open AMD Software: Adrenalin Edition, check for updates, and install the newest driver. Then restart your PC.": "AMD Software: Adrenalin Edition を開き、アップデートを確認して最新のドライバーをインストールします。その後、PC を再起動してください。",
   "Open Intel Driver & Support Assistant and install the newest graphics driver. Then restart your PC.": "Intel Driver & Support Assistant を開き、最新のグラフィックドライバーをインストールします。その後、PC を再起動してください。",
   "OR DOWNLOAD IT YOURSELF": "または自分でダウンロード",
-  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "お使いのグラフィックスカードの最新ドライバーをメーカーのウェブサイトからダウンロードして実行し、PC を再起動してください。"
+  "Download the newest driver for your graphics card from its maker's website, run it, then restart your PC.": "お使いのグラフィックスカードの最新ドライバーをメーカーのウェブサイトからダウンロードして実行し、PC を再起動してください。",
+  "The builder downloads NVIDIA Streamline 2.14.16 from NVIDIA and places its DLSS Frame Generation runtime beside the game. It needs an RTX 40 series card or later. Its DLSS Frame Generation file is under the same NVIDIA licence as DLSS. You must be an adult to accept NVIDIA's SDK licence. Streamline's own files come under a second licence, the one below: NVIDIA's SDK licence, then Streamline's MIT licence.": "ビルダーは NVIDIA から NVIDIA Streamline 2.14.16 をダウンロードし、その DLSS フレーム生成ランタイムをゲームの横に配置します。RTX 40 シリーズ以降のカードが必要です。DLSS フレーム生成のファイルは DLSS と同じ NVIDIA ライセンスの下にあります。NVIDIA の SDK ライセンスに同意するには成人である必要があります。Streamline 自体のファイルには下記の 2 つ目のライセンスが適用されます。NVIDIA の SDK ライセンスと、Streamline の MIT ライセンスです。",
+  "Smoother motion with NVIDIA DLSS or DLAA as the game's Upscaler: DLSS Frame Generation's frames are shown at a more even interval than with NVIDIA's NGX alone.": "ゲームの Upscaler が NVIDIA DLSS または DLAA のとき、動きがより滑らかに: DLSS フレーム生成のフレームが、NVIDIA の NGX だけのときより均等な間隔で表示されます。",
+  "Low latency: NVIDIA Reflex runs while Streamline does, even with its setting at Off.": "低遅延: Streamline の動作中は、設定がオフでも NVIDIA Reflex が動作します。",
+  "Nothing to set up, and you can turn it off at any time from NVIDIA DLSS.": "設定は不要で、NVIDIA DLSS からいつでもオフにできます。",
+  "Streamline FG": "Streamline FG",
+  "Frame Generation through NVIDIA Streamline (RTX 40 series and later)": "NVIDIA Streamline によるフレーム生成（RTX 40 以降）",
+  "This version's builder can't add Streamline yet. Update the version to use it.": "このバージョンのビルダーはまだ Streamline を追加できません。使うにはバージョンを更新してください。"
 }

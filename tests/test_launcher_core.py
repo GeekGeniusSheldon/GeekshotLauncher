@@ -55,6 +55,18 @@ def compare_builder(longshot):
         check(f"{sdk} license receipt", receipt[1] if receipt else None, pin)
         if not re.search(rf'/blob/{pin}/[^"]+', licenses):
             raise SystemExit(f"{sdk} license document must link to the same pinned SDK.")
+    # NVIDIA Streamline: the receipt the launcher writes is the builder's pin (the release tag's commit), and its licence
+    # links that release's page, the one scripts/sl_sdk.py takes the runtime from.
+    runtimes = read(longshot, "builder/crates/build-driver/src/runtimes.rs")
+    sl_repo = re.search(r'const SL_REPO: \(&str, &str\) = \("([^"]+)", "([0-9a-f]{40})"\);', runtimes)
+    if sl_repo is None:
+        raise SystemExit("Cannot find SL_REPO in runtimes.rs; update the contract check.")
+    receipt = re.search(r'receipt: Some\(\("streamline", "([0-9a-f]+)"\)\)', licenses)
+    check("Streamline license receipt", receipt[1] if receipt else None, sl_repo[2])
+    sl_version = ast.literal_eval(assigned(read(longshot, "scripts/sl_sdk.py"), "VERSION"))
+    source = re.search(r'source: Some\("(https://github\.com/[^"]*Streamline[^"]*)"\)', licenses)
+    check("Streamline license source", source[1] if source else None,
+          f"https://github.com/{sl_repo[1]}/releases/tag/v{sl_version}")
 
     # The FP16 DLSS 5 files Settings accepts are the ones the game runs, by size and SHA-256.
     model = read(longshot, "gpu/vk/dlss_nr_model.h")

@@ -7,6 +7,7 @@ export struct VersionRow {
     tag: string,
     copy-suffix: string,
     dlss: bool,
+    streamline: bool,
     fsr: bool,
     xess: bool,
     title: string,
@@ -152,6 +153,15 @@ export global Game {
     in-out property <[string]> stock-languages;
     in-out property <[string]> stock-language-names;
     in-out property <bool> dlss;
+    // Frame Generation through NVIDIA Streamline, which goes with the DLSS card (Windows). `streamline` is the
+    // Build page's choice; `streamline-checked` is the choice of the page the dialog was opened from. Its own
+    // dialog is `license == "streamline"`.
+    in-out property <bool> streamline;
+    in property <bool> streamline-offered;
+    // 0: the installation's builder not known yet, 1: it can place Streamline, 2: it can't (older).
+    in property <int> streamline-support;
+    in property <bool> streamline-checked;
+    in property <bool> license-installed;
     in-out property <bool> fsr;
     in-out property <bool> xess;
     in-out property <bool> windows;

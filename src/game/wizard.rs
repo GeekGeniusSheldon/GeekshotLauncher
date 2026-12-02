@@ -215,6 +215,12 @@ pub(super) fn open(
             .into(),
     );
     g.set_dlss(enabled("dlss", "dlss") && super::licenses::accepted("dlss", &ctx.settings));
+    // Off for a new version; an update keeps the version's choice.
+    g.set_streamline(
+        g.get_dlss()
+            && intent.instance().is_some_and(|v| v.streamline())
+            && versions::accepted_streamline(&ctx.settings),
+    );
     g.set_xess(enabled("xess", "xess") && super::licenses::accepted("xess", &ctx.settings));
     g.set_fsr(enabled("fsr", "fsr4") && super::licenses::accepted("fsr4", &ctx.settings));
     // The profile's language (the player's choice, which the game reads over the build's), else the one the version's
@@ -448,6 +454,9 @@ pub(super) struct Options {
     xess: bool,
     pub(super) language: String,
     pub(super) shaders: bool,
+    /// Frame Generation through Streamline, inside DLSS: kept in the version's record, said to a builder that
+    /// can by `build --streamline on|off`, and written into the profile by every Play.
+    pub(super) streamline: bool,
 }
 impl Options {
     pub(super) fn upscalers(&self) -> Vec<&'static str> {
@@ -478,6 +487,12 @@ pub(super) fn build(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
         xess: g.get_xess(),
         language: g.get_language().to_string(),
         shaders: g.get_shaders(),
+        streamline: g.get_dlss()
+            && g.get_streamline()
+            && super::licenses::streamline_offered(
+                cfg!(windows),
+                super::channel::Channel::from_prefix(&p.tag),
+            ),
     };
     let mut settings = home::settings(home_dir)?;
     if !cfg!(windows) && options.fsr {
@@ -488,6 +503,10 @@ pub(super) fn build(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
     ensure!(
         !options.dlss || super::licenses::accepted("dlss", &settings),
         "Accept NVIDIA's licence first."
+    );
+    ensure!(
+        !options.streamline || versions::accepted_streamline(&settings),
+        "Accept the licence for Frame Generation through Streamline first."
     );
     ensure!(
         !options.xess || super::licenses::accepted("xess", &settings),
@@ -674,7 +693,13 @@ fn build_and_register(
     if matches!(p.intent, BuildIntent::New) {
         let _ = std::fs::remove_file(destination.join(versions::INSTALLING));
     }
-    let selected = versions::selected(&p.ctx.home, Some(&folder))?;
+    let mut selected = versions::selected(&p.ctx.home, Some(&folder))?;
+    // Kept even where this version's builder can't place it yet: the Versions page says so, and an update to a
+    // builder that can takes it.
+    if options.streamline != selected.streamline() {
+        versions::set_streamline(&p.ctx.home, &selected.folder, options.streamline)?;
+        selected = versions::selected(&p.ctx.home, Some(&folder))?;
+    }
     remember_build_options(p, options, &selected)?;
     progress("Checking unused builder downloads…", None);
     record("launcher", "[INFO] Checking unused builder downloads");
@@ -809,6 +834,23 @@ fn built_in(folder: &Path, version: &Path) -> Option<PathBuf> {
     (versions::is_build_in(folder, &builds) && registered.is_dir()).then_some(registered)
 }
 
+/// `build --streamline on|off` for a builder that lists the capability (None: it is told nothing of it). Before
+/// `on`, Streamline's receipt goes into the profile: the builder places the runtime only with it, and never
+/// writes it itself.
+fn streamline_flag(
+    ctx: &super::process::Context,
+    exe: &Path,
+    wanted: bool,
+) -> Result<Option<bool>> {
+    if !super::builder_cli::can(ctx, exe, "streamline")? {
+        return Ok(None);
+    }
+    if wanted {
+        versions::record_streamline_receipt(&ctx.profile)?;
+    }
+    Ok(Some(wanted))
+}
+
 fn run_builder(
     p: &Prepared,
     options: &Options,
@@ -819,6 +861,7 @@ fn run_builder(
     record: &mut dyn FnMut(&str, &str),
 ) -> Result<PathBuf> {
     let available = thread::available_parallelism().map_or(1, usize::from) as u32;
+    let streamline = streamline_flag(&p.ctx, &p.exe, options.streamline)?;
     let cmd = super::builder_cli::invoke(
         &p.ctx,
         &p.exe,
@@ -828,6 +871,7 @@ fn run_builder(
             upscalers: &options.upscalers(),
             prepare_shaders: options.shaders,
             jobs: super::forecast::workers(settings["buildWorkers"].as_u64(), available),
+            streamline,
         }),
     )?;
     #[cfg(windows)]
@@ -924,6 +968,7 @@ mod tests {
             xess: false,
             language: "fr".into(),
             shaders: false,
+            streamline: false,
         };
         // (the profile's own game language, which an update of another version must leave alone)
         fs::write(profile.join("settings.ini"), "game_language=zh-Hans\n")?;
@@ -1039,6 +1084,7 @@ fi
             xess: false,
             language: "fr".into(),
             shaders: false,
+            streamline: false,
         };
         execute_build(
             Prepared {
@@ -1128,6 +1174,7 @@ fi
             xess: false,
             language: "en-US".into(),
             shaders: false,
+            streamline: false,
         };
         execute_build(
             prepared,
@@ -1161,6 +1208,8 @@ fi
         assert!(!args.contains(&"--cache") && !args.contains(&"--builder-exe"));
         assert!(!args.contains(&"--accept-licenses"));
         assert!(!args.contains(&"--send-build-statistics"));
+        // A builder whose `info` lists no `streamline` is never told of it.
+        assert!(!args.contains(&"--streamline"));
         let catalog = versions::installed(root)?;
         assert_eq!(catalog.len(), 1);
         let state = home::read_json(&profile.join("profile.json"))?;
@@ -1211,6 +1260,9 @@ fi
             receipt["licenses"]["nvidia"],
             "9981c6350dc58c0ce21f024fd65e31e851c31689"
         );
+        // Nor does its play write Streamline into the profile.
+        assert!(receipt.get("streamline").is_none());
+        assert!(receipt["licenses"].get("streamline").is_none());
         versions::set_modules(root, &version, &[])?;
         let pinned = versions::play(root, Some(&version), Some(&profile), |_| Ok(false))?
             .expect("Steam entry with no mod approvals");
@@ -1242,6 +1294,65 @@ fi
 
 #[cfg(all(test, unix))]
 mod reuse_tests;
+
+#[cfg(test)]
+mod streamline_tests {
+    use super::streamline_flag;
+    use crate::game::process::Context;
+    use crate::home;
+    use anyhow::Result;
+    use serde_json::json;
+    use std::fs;
+
+    /// `build --streamline`: said only to a builder that can, and the receipt goes into the profile before `on`
+    /// (the builder places the runtime only with it, and never writes it).
+    #[test]
+    fn a_build_tells_a_capable_builder_and_writes_the_receipt_before_on() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let profile = root.join("profiles/default");
+        fs::create_dir_all(&profile)?;
+        home::write_json(
+            &profile.join("profile.json"),
+            &json!({"v": 1, "name": "Player"}),
+        )?;
+        let ctx = Context {
+            home: root.into(),
+            cache: root.join("cache"),
+            profile: profile.clone(),
+            settings: json!({"dlssLicense": true, "streamlineLicense": true}),
+        };
+        let read = || home::read_json(&profile.join("profile.json"));
+        let unable = root.join("unable.exe");
+        let able = root.join("able.exe");
+        fs::write(&unable, b"older")?;
+        fs::write(&able, b"newer builder")?;
+        super::super::builder_cli::assume_can(&unable, &["play", "info"]);
+        super::super::builder_cli::assume_can(&able, &["play", "info", "streamline"]);
+
+        assert_eq!(streamline_flag(&ctx, &unable, true)?, None);
+        assert_eq!(
+            read()?,
+            json!({"v": 1, "name": "Player"}),
+            "an unable builder: nothing written"
+        );
+        assert_eq!(streamline_flag(&ctx, &able, false)?, Some(false));
+        assert!(
+            read()?["licenses"].get("streamline").is_none(),
+            "off: no receipt"
+        );
+        assert_eq!(streamline_flag(&ctx, &able, true)?, Some(true));
+        assert_eq!(
+            read()?["licenses"]["streamline"],
+            "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
+        );
+        assert!(
+            read()?.get("streamline").is_none(),
+            "the build writes the choice, not the launcher"
+        );
+        Ok(())
+    }
+}
 
 #[cfg(all(test, windows))]
 mod windows_tests {

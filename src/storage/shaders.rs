@@ -16,6 +16,11 @@ pub(super) const GAME_FILES: &[&str] = &[
     "longshot_programs.idx",
     "longshot_programs.zst.bin",
     "longshot_programs.zst.idx",
+    // The shader store the program cache was written with, and the cache a game keeps for another store
+    // (Longshot's gpu/vk/vk_progcache.cpp).
+    "longshot_shader_store_ref.txt",
+    "longshot_programs.fallback.bin",
+    "longshot_programs.fallback.idx",
     "longshot_module_ids.bin",
     "longshot_pipelines.bin.predicted",
     "longshot_pipelines.bin.predicted_keys",
@@ -287,6 +292,7 @@ pub(super) fn clear(
             let folder = file.parent().unwrap();
             lock_paths.insert(folder.join("longshot_programs.bin.lock"));
             lock_paths.insert(folder.join("longshot_programs.zst.bin.lock"));
+            lock_paths.insert(folder.join("longshot_programs.fallback.bin.lock"));
         }
     }
     let mut locks = Vec::new();
@@ -439,6 +445,46 @@ mod tests {
         fs::remove_file(&registry)?;
         assert!(clear(t.path(), &work, None, &cache).is_err());
         assert!(cache.join("longshot_programs.bin").is_file());
+        Ok(())
+    }
+
+    // The program cache a game keeps for another shader store (Longshot's gpu/vk/vk_progcache.cpp): its record of the
+    // store, and the fallback pair it writes under its own lock when that store is out of reach.
+    #[test]
+    fn the_fallback_program_cache_is_cleared_under_its_own_lock() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let work = t.path().join("work");
+        let version = t.path().join("versions/nightly-42");
+        let cache = version.join("builds/default/cache");
+        fs::create_dir_all(&cache)?;
+        let files = [
+            "longshot_shader_store_ref.txt",
+            "longshot_programs.fallback.bin",
+            "longshot_programs.fallback.idx",
+        ];
+        for name in files {
+            assert!(is_game_cache(name), "{name}");
+            fs::write(cache.join(name), b"generated")?;
+        }
+        let builder_exe = if cfg!(windows) {
+            "Longshot.exe"
+        } else {
+            "Longshot.x86_64"
+        };
+        fs::write(version.join(builder_exe), b"fixture")?;
+        home::write_json(
+            &version.join(game::registry::RECORD),
+            &json!({"format":1,"id":"n","version":"nightly-42"}),
+        )?;
+        let lock_path = cache.join("longshot_programs.fallback.bin.lock");
+        fs::write(&lock_path, b"")?;
+        let lock = fs::File::open(&lock_path)?;
+        lock.try_lock()?;
+        assert!(clear(t.path(), &work, None, &cache).is_err());
+        assert!(files.iter().all(|name| cache.join(name).is_file()));
+        lock.unlock()?;
+        clear(t.path(), &work, None, &cache)?;
+        assert!(files.iter().all(|name| !cache.join(name).exists()));
         Ok(())
     }
 }

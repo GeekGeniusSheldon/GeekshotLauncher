@@ -4,6 +4,7 @@ import { Ink, Locale } from "widgets.slint";
 import { Game } from "game-model.slint";
 import { GameAction, Kicker, Note } from "game-controls.slint";
 import { LicenseDocument } from "license-document.slint";
+import { ScrollView } from "scroll-view.slint";
 
 component ModuleCard inherits Rectangle {
     in property <string> name;
@@ -11,6 +12,8 @@ component ModuleCard inherits Rectangle {
     in property <bool> active;
     in property <bool> enabled: true;
     in property <length> column-width;
+    // What the module carries beside it, shown after "Enabled" (DLSS: Streamline's Frame Generation).
+    in property <string> extra;
     height: 62px;
     min-width: root.column-width > 0px ? root.column-width : 130px;
     preferred-width: self.min-width;
@@ -42,7 +45,7 @@ component ModuleCard inherits Rectangle {
         }
 
         status := Text {
-            text: root.active ? "✓  " + Locale.t("Enabled") : Locale.t("Off");
+            text: root.active ? "✓  " + Locale.t("Enabled") + (root.extra != "" ? " · " + root.extra : "") : Locale.t("Off");
             color: root.active ? Ink.sage : Ink.muted;
             font-size: 12px;
             overflow: elide;
@@ -61,8 +64,31 @@ component ModuleCard inherits Rectangle {
     }
 }
 
+// One point of a list: a dot, then the text, wrapped beside it.
+component Bullet inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 8px;
+
+    Text {
+        text: "•";
+        color: Ink.sage;
+        font-size: 15px;
+        vertical-alignment: top;
+    }
+
+    Text {
+        text: root.text;
+        color: Ink.text;
+        font-size: 15px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
 export component ModuleCards inherits FlexboxLayout {
     in property <bool> dlss: Game.dlss;
+    // Build: the choice for the build about to start. Versions: the builder placed Streamline's runtime.
+    in property <bool> streamline: Game.dlss && Game.streamline;
     in property <bool> fsr: Game.fsr;
     in property <bool> xess: Game.xess;
     in property <bool> enabled: true;
@@ -76,6 +102,7 @@ export component ModuleCards inherits FlexboxLayout {
         name: "NVIDIA DLSS";
         key: "dlss";
         active: root.dlss;
+        extra: root.streamline ? Locale.t("Streamline FG") : "";
         enabled: root.enabled;
     }
     ModuleCard {
@@ -97,13 +124,34 @@ export component ModuleCards inherits FlexboxLayout {
 export component ModuleDialog inherits ModalLayer {
     private property <bool> notice: Game.license == "fsr4" && !Game.windows;
     private property <bool> active: Game.license-active;
+    // Streamline's own dialog, on the modules' template: it goes with DLSS, and comes once DLSS is accepted.
+    private property <bool> streamline: Game.license == "streamline";
+    // The Build page has no installed builder to ask: it offers Streamline by channel, and a builder that
+    // can't place it ignores the choice. Versions asks the installation's builder.
+    private property <int> streamline-support: Game.license-installed ? Game.streamline-support : 1;
+    // DLSS's dialog, once DLSS is on, leads to Streamline's. A choice that is on can always be turned off.
+    private property <bool> streamline-link: Game.license == "dlss" && Game.streamline-offered && root.active;
+    private property <bool> streamline-reachable: root.streamline-link && (root.streamline-support == 1 || Game.streamline-checked);
+    // The link sits in an `if`, so a count asks it to take the focus.
+    private property <int> streamline-focus;
+    // Accepting DLSS turns this dialog into Streamline's, whose button asks for another licence: for a moment
+    // a press on it is ignored, so a double click on the first doesn't accept the second.
+    private property <bool> settling;
+    private property <string> accepted-in;
     wrap-focus(backwards) => {
-        if !backwards { terms.focus(); }
-        else if accept.enabled { accept.focus(); }
-        else { close.focus(); }
+        if backwards && accept.enabled { accept.focus(); }
+        else if backwards { close.focus(); }
+        else if !backwards && root.streamline-reachable { root.streamline-focus += 1; }
+        else { terms.focus(); }
     }
     dismiss-on-backdrop: true;
     dismissed => { Game.license = ""; }
+
+    Timer {
+        interval: 700ms;
+        running: root.settling;
+        triggered => { root.settling = false; }
+    }
 
     DialogCard {
         viewport-width: root.width;
@@ -111,58 +159,127 @@ export component ModuleDialog inherits ModalLayer {
         dialog-max-width: 640px;
         content-height: form.preferred-height;
 
-        form := DialogBody {
-            Kicker {
-                text: Locale.t("Optional module");
-            }
+        // In a short window the licence text shrinks first (its minimum height), then the dialog scrolls: the
+        // shared ScrollView's content is as tall as the dialog, or as the form's minimum when that is taller.
+        scroll := ScrollView {
+            width: parent.width;
+            height: parent.height;
+            end-padding: 0px;
+            horizontal-scrollbar-policy: always-off;
 
-            DialogTitle {
-                text: Game.license == "dlss" ? "NVIDIA DLSS" : Game.license == "fsr4" ? "AMD FSR 4" : "Intel XeSS";
-            }
-
-            Note {
-                text: Locale.t(Game.license-text);
-            }
-
-            terms := GameAction {
-                text: root.notice ? Locale.t("Library notice") : Locale.t("Licence terms");
-                icon: Game.license-expanded ? @image-url("icons/chevron.svg") : @image-url("icons/chevron-right.svg");
-                align-left: true;
-                quiet: true;
-                accessible-expanded: Game.license-expanded;
-                clicked => { Game.license-expanded = !Game.license-expanded; }
-            }
-            if Game.license-expanded: LicenseDocument {
-                height: min(root.notice ? 115px : 230px, max(85px, root.height - 385px));
-                title: root.notice ? Locale.t("Library notice") : Locale.t("Licence terms");
-                text: Game.license-document;
-            }
-            if !root.notice && Game.license-expanded: GameAction {
-                text: Locale.t("View on vendor’s website") + " ↗";
-                align-left: true;
-                quiet: true;
-                clicked => { Game.open-license(); }
-            }
-            if Game.license == "fsr4" && !Game.windows: DialogAction {
-                label: Game.license-library == "" ? Locale.t("Choose FSR 4 library") : Locale.t("Change FSR 4 library");
-                clicked => { Game.choose-library(); }
-            }
-            if Game.license == "fsr4" && !Game.windows && Game.license-library != "": PathHint {
-                path: Game.license-library;
-                font-size: 12px;
-                wrap: char-wrap;
-            }
-            DialogActions {
-                close := DialogAction {
-                    label: Locale.t("Close");
-                    clicked => { Game.license = ""; }
+            form := DialogBody {
+                Kicker {
+                    text: Locale.t("Optional module");
                 }
 
-                accept := DialogAction {
-                    label: root.active ? Locale.t("Disable") : Game.license-required && !root.notice ? Locale.t("Accept and enable") : Locale.t("Enable");
-                    primary: !root.active;
-                    enabled: root.active || Game.license != "fsr4" || Game.windows || Game.license-library != "";
-                    clicked => { Game.accept-license(); }
+                DialogTitle {
+                    text: Game.license == "dlss" ? "NVIDIA DLSS" : root.streamline ? "NVIDIA Streamline" : Game.license == "fsr4" ? "AMD FSR 4" : "Intel XeSS";
+                }
+
+                Note {
+                    text: Locale.t(Game.license-text);
+                }
+
+                if root.streamline-link: GameAction {
+                    property <int> asked: root.streamline-focus;
+                    changed asked => { self.focus(); }
+                    text: Locale.t("Frame Generation through NVIDIA Streamline (RTX 40 series and later)") + " →";
+                    align-left: true;
+                    quiet: true;
+                    enabled: root.streamline-reachable;
+                    clicked => {
+                        Game.ask-license("streamline");
+                        scroll.content-y = 0px;
+                        // This link goes away with DLSS's dialog: the focus goes to Close rather than nowhere.
+                        close.focus();
+                    }
+                }
+                if (root.streamline-link || (root.streamline && !root.active)) && root.streamline-support == 2: Note {
+                    text: Locale.t("This version's builder can't add Streamline yet. Update the version to use it.");
+                }
+
+                terms := GameAction {
+                    text: root.notice ? Locale.t("Library notice") : Locale.t("Licence terms");
+                    icon: Game.license-expanded ? @image-url("icons/chevron.svg") : @image-url("icons/chevron-right.svg");
+                    align-left: true;
+                    quiet: true;
+                    accessible-expanded: Game.license-expanded;
+                    clicked => { Game.license-expanded = !Game.license-expanded; }
+                }
+                if Game.license-expanded && !root.streamline: LicenseDocument {
+                    // The layout takes what the dialog lacks from the licence text, down to its minimum, whatever the language.
+                    min-height: 85px;
+                    preferred-height: root.notice ? 115px : 230px;
+                    max-height: self.preferred-height;
+                    vertical-stretch: 1;
+                    title: root.notice ? Locale.t("Library notice") : Locale.t("Licence terms");
+                    text: Game.license-document;
+                }
+                // Streamline's text has an element of its own: it starts at its top, wherever DLSS's was scrolled to.
+                if Game.license-expanded && root.streamline: LicenseDocument {
+                    min-height: 85px;
+                    preferred-height: 230px;
+                    max-height: self.preferred-height;
+                    vertical-stretch: 1;
+                    title: Locale.t("Licence terms");
+                    text: Game.license-document;
+                }
+                if !root.notice && Game.license-expanded: GameAction {
+                    text: Locale.t("View on vendor’s website") + " ↗";
+                    align-left: true;
+                    quiet: true;
+                    clicked => { Game.open-license(); }
+                }
+                // What Streamline brings, as the game's guide says it (graphics-and-controls.md: Frame generation by, NVIDIA Reflex).
+                if root.streamline: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+
+                    Bullet {
+                        text: Locale.t("Smoother motion with NVIDIA DLSS or DLAA as the game's Upscaler: DLSS Frame Generation's frames are shown at a more even interval than with NVIDIA's NGX alone.");
+                    }
+                    Bullet {
+                        text: Locale.t("Low latency: NVIDIA Reflex runs while Streamline does, even with its setting at Off.");
+                    }
+                    Bullet {
+                        text: Locale.t("Nothing to set up, and you can turn it off at any time from NVIDIA DLSS.");
+                    }
+                }
+                if Game.license == "fsr4" && !Game.windows: DialogAction {
+                    label: Game.license-library == "" ? Locale.t("Choose FSR 4 library") : Locale.t("Change FSR 4 library");
+                    clicked => { Game.choose-library(); }
+                }
+                if Game.license == "fsr4" && !Game.windows && Game.license-library != "": PathHint {
+                    path: Game.license-library;
+                    font-size: 12px;
+                    wrap: char-wrap;
+                }
+                DialogActions {
+                    close := DialogAction {
+                        label: Locale.t("Close");
+                        clicked => { Game.license = ""; }
+                    }
+
+                    accept := DialogAction {
+                        label: root.active ? Locale.t("Disable") : Game.license-required && !root.notice ? Locale.t("Accept and enable") : Locale.t("Enable");
+                        primary: !root.active;
+                        // Streamline turns on only for a builder known to place it.
+                        enabled: root.active || (root.streamline ? root.streamline-support == 1
+                            : Game.license != "fsr4" || Game.windows || Game.license-library != "");
+                        clicked => {
+                            if root.settling { return; }
+                            root.accepted-in = Game.license;
+                            Game.accept-license();
+                            // Another dialog now, Streamline's: shown from its top, with the focus on Close so that
+                            // a second Enter doesn't accept its licence. (Still the same one: the change failed.)
+                            if Game.license != "" && Game.license != root.accepted-in {
+                                root.settling = true;
+                                scroll.content-y = 0px;
+                                close.focus();
+                            }
+                        }
+                    }
                 }
             }
         }

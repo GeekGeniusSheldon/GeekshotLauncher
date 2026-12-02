@@ -17,9 +17,9 @@ Each version folder holds a Longshot builder (`Longshot.exe` or `Longshot.x86_64
 | Kind | Command | Used by |
 | --- | --- | --- |
 | Check | `check --game <file>` | Setup's first screen: the file check |
-| Build | `build --profile <dir> --game <file> --language <code> --upscaler <list> [--accept-licenses <vendors>] --prepare-shaders on\|off --jobs N [--send-build-statistics]` | A new version, a rebuild, an update. The build prepares the shaders itself |
+| Build | `build --profile <dir> --game <file> --language <code> --upscaler <list> [--accept-licenses <vendors>] --prepare-shaders on\|off --jobs N [--streamline on\|off] [--send-build-statistics]` | A new version, a rebuild, an update. The build prepares the shaders itself |
 | Play | `play --profile <dir> [--send-build-statistics]`, `--output json` from the window, `--output user` from a shortcut | Every **Play**: Home, Versions, desktop and Steam shortcuts |
-| Info | `info --profile <dir>` | The version's protocol, its game folder for the profile and whether play finds it current |
+| Info | `info --profile <dir>` | The version's protocol and capabilities, its game folder for the profile and whether play finds it current |
 | Fetch | `fetch <tag> --out <folder> [--from <folder> ...]` | Installing or updating a version's builder |
 | From source | `from-source --commit <sha> --out <folder> --name <version>` | Pull request builds |
 | Verify | `verify --out <folder>` | Reusing an existing build for a new version |
@@ -50,6 +50,21 @@ Play is the same command everywhere; only its `--output` differs.
 
 The version's upscalers are written into the profile's `upscalers` before play (play takes no `--upscaler`), and the
 licences the player accepted into its `licenses`, so each version plays with the modules chosen for it.
+
+## Streamline
+
+Frame Generation through NVIDIA Streamline is a choice inside a version's DLSS module, kept in the version's record
+beside its modules, not an upscaler. The builder reads it from the profile: `"streamline": true` in `profile.json`
+(the key is taken out when off), together with the receipt `licenses.streamline` at Streamline's pin, which only the
+launcher writes (`--accept-licenses` never carries it). Only a builder whose `info` lists `streamline` in
+`capabilities.builder` is told of it (the capabilities are remembered with the protocol):
+
+- **Build**: `--streamline on|off`, after writing the receipt for `on`. The builder writes the choice into the profile.
+- **Play**: play takes no `--streamline`, so the launcher writes the version's choice and the receipt into the profile
+  before it, as for the upscalers.
+
+A builder without the capability is told nothing and its profile key is left as it is; the Versions page greys the
+choice out and says so.
 
 ## Steam tiles
 

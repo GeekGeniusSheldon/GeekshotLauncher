@@ -96,6 +96,7 @@ export component StorageSection inherits Rectangle {
     init => { Preferences.measure(); }
 
     storage-content := ScrollView {
+        fade-color: Ink.black;
         width: min(parent.width, Ink.settings-content-max-width);
         x: (parent.width - self.width) / 2;
         horizontal-inset: root.inset;
@@ -344,6 +345,7 @@ export component StorageReviewDialog inherits ModalLayer {
             }
 
             PageList {
+                fade-color: Ink.black;
                 preferred-height: min(review.preferred-height, 390px);
                 min-height: 0px;
                 end-padding: 0px;

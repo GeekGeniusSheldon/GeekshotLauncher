@@ -4,7 +4,7 @@ import { Game, GameStep } from "game-model.slint";
 import { GameAction, Label, Note, Rule } from "game-controls.slint";
 import { Preferences } from "settings-model.slint";
 import { PageList } from "scroll-view.slint";
-import { Locale } from "widgets.slint";
+import { Ink, Locale } from "widgets.slint";
 
 component FolderChoice inherits VerticalLayout {
     in property <string> title;
@@ -54,6 +54,7 @@ export component BuildFolders inherits ModalLayer {
             DialogTitle { text: Locale.t("Data and cache folders"); }
 
             PageList {
+                fade-color: Ink.black;
                 preferred-height: min(folders.preferred-height, 300px);
                 min-height: 0px;
                 end-padding: 0px;

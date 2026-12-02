@@ -197,6 +197,7 @@ export component BuildProgress inherits Rectangle {
                 Rule { }
 
                 ScrollView {
+                    fade-color: Ink.black;
                     VerticalLayout {
                         alignment: start;
                         spacing: 8px;
@@ -242,6 +243,7 @@ export component BuildProgress inherits Rectangle {
                             border-radius: 8px;
                             forward-focus: report;
                             ScrollView {
+                                fade-color: Ink.well;
                                 x: 10px;
                                 y: 8px;
                                 width: parent.width - 20px;

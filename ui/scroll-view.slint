@@ -8,7 +8,7 @@ export component ScrollView inherits Rectangle {
     // scrollbar never overlaps text or interactive controls.
     in property <length> end-padding: 8px;
     in property <length> horizontal-inset: 0px;
-    in property <color> fade-color: #000000;
+    in property <color> fade-color: Ink.page;
     in property <ScrollBarPolicy> horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
     in-out property <length> content-x <=> sv.content-x;
     in-out property <length> content-y <=> sv.content-y;
@@ -56,12 +56,12 @@ export component ScrollView inherits Rectangle {
         x: 0px;
         y: root.height - self.height;
         width: max(0px, root.width - ScrollMetrics.gutter);
-        height: 48px;
+        height: 32px;
         background: @linear-gradient(
             180deg,
             root.fade-color.with-alpha(0.0) 0%,
             root.fade-color.with-alpha(0.65) 55%,
-            root.fade-color.with-alpha(0.95) 100%
+            root.fade-color 100%
         );
     }
 
@@ -121,7 +121,7 @@ export component ScrollView inherits Rectangle {
 // then share the same right edge as the header, even when scrolling.
 export component PageList inherits Rectangle {
     in property <length> end-padding: 8px;
-    in property <color> fade-color: #000000;
+    in property <color> fade-color: Ink.page;
     vertical-stretch: 1;
     min-width: 0px;
     min-height: 0px;

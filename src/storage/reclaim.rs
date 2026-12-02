@@ -151,11 +151,7 @@ impl Plan {
         self.execute_with_progress(root, |_, _| {})
     }
 
-    fn execute_with_progress(
-        &self,
-        root: &Path,
-        mut progress: impl FnMut(usize, usize),
-    ) -> Result<()> {
+    fn execute_with_progress(&self, root: &Path, progress: impl FnMut(usize, usize)) -> Result<()> {
         let _lease = game::move_lease(root)?;
         let groups: BTreeSet<_> = self
             .files
@@ -215,24 +211,228 @@ impl Plan {
                 }
             }
         }
-        let total = self.files.len();
-        progress(0, total);
-        for (index, (path, file)) in self.files.iter().enumerate() {
-            let meta = fs::symlink_metadata(path)?;
-            ensure!(
-                direct(path)
-                    && meta.is_file()
-                    && meta.len() == file.len
-                    && meta.modified()? == file.modified
-                    && super::file_identity(path, &meta)
-                        .is_some_and(|id| (id.0, id.1) == (file.identity.0, file.identity.1)),
-                "A file changed. Review the cleanup again."
-            );
-            super::Removal::File.execute(path)?;
-            progress(index + 1, total);
-        }
-        Ok(())
+        remove_files(&self.files, progress)
     }
+}
+
+/// Remove each reviewed file while it is still the file reviewed, at the place reviewed:
+/// a folder on its way that became a link stops the cleanup.
+fn remove_files(
+    files: &BTreeMap<PathBuf, File>,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<()> {
+    let total = files.len();
+    progress(0, total);
+    for (index, (path, file)) in files.iter().enumerate() {
+        remove_reviewed(path, file)?;
+        progress(index + 1, total);
+    }
+    Ok(())
+}
+
+fn unchanged(meta: &fs::Metadata, identity: Option<(u64, u64, u64)>, file: &File) -> bool {
+    !super::is_link(meta)
+        && meta.is_file()
+        && meta.len() == file.len
+        && meta.modified().is_ok_and(|time| time == file.modified)
+        && identity.is_some_and(|id| (id.0, id.1) == (file.identity.0, file.identity.1))
+}
+
+/// One handle checks the file and deletes it. The scan recorded each file at its resolved
+/// path, so the path the handle was opened at must be that one: a link at any level, the
+/// file itself included, leads elsewhere. An extraction holds hundreds of thousands of
+/// files: reading only the attributes keeps the antivirus from scanning each one, and
+/// checking the path through the handle replaces a check of every folder above every file.
+#[cfg(windows)]
+fn remove_reviewed(path: &Path, file: &File) -> Result<()> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FileDispositionInfoEx,
+        SetFileInformationByHandle,
+    };
+    let changed = "A file changed. Review the cleanup again.";
+    let failed = || format!("Could not remove {}.", home::display(path));
+    let handle = match fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Ok(handle) => handle,
+        // (a folder put in the file's place does not open as a file)
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                || fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) =>
+        {
+            anyhow::bail!(changed)
+        }
+        Err(e) => return Err(e).with_context(failed),
+    };
+    let meta = handle.metadata().with_context(failed)?;
+    ensure!(
+        unchanged(&meta, super::handle_identity(&handle), file)
+            && final_path(&handle).is_ok_and(|actual| actual == path),
+        changed
+    );
+    let set = |class, info: *const std::ffi::c_void, size: usize| {
+        // The record lives across the call and its size is the one given.
+        unsafe { SetFileInformationByHandle(handle.as_raw_handle(), class, info, size as u32) != 0 }
+    };
+    // POSIX semantics take the name away at once, and a read-only file goes too, as with
+    // fs::remove_file. A file system without them (FAT) or a Windows older than 10 1809
+    // deletes the file when the handle closes, which is at the end of this function.
+    let posix = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    if !set(
+        FileDispositionInfoEx,
+        (&raw const posix).cast(),
+        size_of_val(&posix),
+    ) {
+        remove_legacy(&handle).with_context(failed)?;
+    }
+    Ok(())
+}
+
+/// Legacy disposition requires clearing read-only first. Reopen the checked file by
+/// handle, so a path replacement cannot redirect the attribute change.
+#[cfg(windows)]
+fn remove_legacy(handle: &fs::File) -> std::io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_BASIC_INFO, FILE_DISPOSITION_INFO,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo, GetFileInformationByHandleEx,
+            ReOpenFile, SetFileInformationByHandle,
+        },
+    };
+    let set = |handle: &fs::File, class, info: *const std::ffi::c_void, size: usize| {
+        unsafe { SetFileInformationByHandle(handle.as_raw_handle(), class, info, size as u32) != 0 }
+    };
+    let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut basic).cast(),
+            size_of_val(&basic) as u32,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    let attributes = if basic.FileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+        let raw = unsafe {
+            ReOpenFile(
+                handle.as_raw_handle(),
+                FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                0,
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let attributes = unsafe { fs::File::from_raw_handle(raw) };
+        // Zero times leave them unchanged. Preserve the other attributes.
+        basic.CreationTime = 0;
+        basic.LastAccessTime = 0;
+        basic.LastWriteTime = 0;
+        basic.ChangeTime = 0;
+        basic.FileAttributes &= !FILE_ATTRIBUTE_READONLY;
+        if basic.FileAttributes == 0 {
+            basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+        }
+        if !set(
+            &attributes,
+            FileBasicInfo,
+            (&raw const basic).cast(),
+            size_of_val(&basic),
+        ) {
+            return Err(std::io::Error::last_os_error());
+        }
+        Some(attributes)
+    } else {
+        None
+    };
+    let legacy = FILE_DISPOSITION_INFO { DeleteFile: true };
+    if !set(
+        handle,
+        FileDispositionInfo,
+        (&raw const legacy).cast(),
+        size_of_val(&legacy),
+    ) {
+        let error = std::io::Error::last_os_error();
+        if let Some(attributes) = attributes {
+            basic.FileAttributes &= !FILE_ATTRIBUTE_NORMAL;
+            basic.FileAttributes |= FILE_ATTRIBUTE_READONLY;
+            if !set(
+                &attributes,
+                FileBasicInfo,
+                (&raw const basic).cast(),
+                size_of_val(&basic),
+            ) {
+                let restore_error = std::io::Error::last_os_error();
+                return Err(std::io::Error::new(
+                    restore_error.kind(),
+                    format!("{error}; could not restore the read-only attribute: {restore_error}"),
+                ));
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The path an open file was reached at, spelled as fs::canonicalize spells it (which asks
+/// Windows the same way): every link on the way resolved.
+#[cfg(windows)]
+fn final_path(handle: &fs::File) -> std::io::Result<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+    let mut buffer = vec![0u16; 512];
+    loop {
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // Windows writes at most size characters into the buffer.
+        let written = unsafe {
+            GetFinalPathNameByHandleW(
+                handle.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                size,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        match written {
+            0 => return Err(std::io::Error::last_os_error()),
+            // (too small: the size needed, its terminating zero included)
+            needed if needed >= buffer.len() => buffer.resize(needed, 0),
+            length => return Ok(std::ffi::OsString::from_wide(&buffer[..length]).into()),
+        }
+    }
+}
+
+/// On Linux a check of each folder above the file is cheap, and the file goes by its path.
+#[cfg(not(windows))]
+fn remove_reviewed(path: &Path, file: &File) -> Result<()> {
+    ensure!(direct(path), "A file changed. Review the cleanup again.");
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            anyhow::bail!("A file changed. Review the cleanup again.")
+        }
+        meta => meta?,
+    };
+    ensure!(
+        unchanged(&meta, super::file_identity(path, &meta), file),
+        "A file changed. Review the cleanup again."
+    );
+    fs::remove_file(path).with_context(|| format!("Could not remove {}.", home::display(path)))
 }
 
 pub(super) fn previous_plan(root: &Path) -> Result<Plan> {

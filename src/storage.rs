@@ -517,11 +517,23 @@ fn file_identity(_: &Path, metadata: &fs::Metadata) -> Option<(u64, u64, u64)> {
 
 #[cfg(windows)]
 fn file_identity(path: &Path, _: &fs::Metadata) -> Option<(u64, u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+    // Only the attributes: opening each file for its data would have the antivirus scan it.
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .open(path)
+        .ok()?;
+    handle_identity(&file)
+}
+
+/// (volume, file index, link count) of an open file
+#[cfg(windows)]
+fn handle_identity(file: &fs::File) -> Option<(u64, u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
-    let file = fs::File::open(path).ok()?;
     let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
     // A successful query fills the record while the originating handle is still open.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {

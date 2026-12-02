@@ -224,3 +224,222 @@ fn requires_new_confirmation_when_the_reviewed_files_change_and_skips_links() ->
     }
     Ok(())
 }
+
+fn reviewed(path: &Path) -> Result<(PathBuf, File)> {
+    let path = path.canonicalize()?;
+    let meta = fs::symlink_metadata(&path)?;
+    let identity = super::super::file_identity(&path, &meta).context("no identity")?;
+    let file = File {
+        category: "Extracted RomFS",
+        group: path.parent().unwrap().to_owned(),
+        lock: None,
+        identity,
+        len: meta.len(),
+        modified: meta.modified()?,
+    };
+    Ok((path, file))
+}
+
+#[test]
+fn removal_keeps_a_file_replaced_or_changed_after_review() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("romfs/Area/Sub");
+    let (kept, replaced, gone) = (dir.join("a.bin"), dir.join("b.bin"), dir.join("c.bin"));
+    for path in [&kept, &replaced, &gone] {
+        file(path, b"generated")?;
+    }
+    let removed = dir.join("d.bin");
+    file(&removed, b"generated")?;
+    let mut files = BTreeMap::from([reviewed(&removed)?]);
+    remove_files(&files, |_, _| {})?;
+    assert!(!removed.exists() && kept.exists());
+
+    files = BTreeMap::from([reviewed(&replaced)?]);
+    fs::remove_file(&replaced)?;
+    file(&replaced, b"player's")?;
+    assert!(remove_files(&files, |_, _| {}).is_err());
+    assert_eq!(fs::read(&replaced)?, b"player's");
+
+    files = BTreeMap::from([reviewed(&kept)?]);
+    fs::write(&kept, b"generated, then edited")?;
+    assert!(remove_files(&files, |_, _| {}).is_err());
+    assert_eq!(fs::read(&kept)?, b"generated, then edited");
+
+    files = BTreeMap::from([reviewed(&gone)?]);
+    fs::remove_file(&gone)?;
+    let error = remove_files(&files, |_, _| {}).unwrap_err();
+    assert!(format!("{error:#}").contains("Review the cleanup again"));
+    Ok(())
+}
+
+#[test]
+fn removal_refuses_a_folder_replaced_by_a_link_after_review() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let folder = tmp.path().join("game/romfs");
+    let generated = folder.join("Sub/a.bin");
+    file(&generated, b"generated")?;
+    let files = BTreeMap::from([reviewed(&generated)?]);
+    // The same file, now reached through a link: the review no longer describes this path.
+    let moved = tmp.path().join("elsewhere");
+    fs::rename(&folder, &moved)?;
+    #[cfg(windows)]
+    junction::create(&moved, &folder)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&moved, &folder)?;
+    assert!(remove_files(&files, |_, _| {}).is_err());
+    assert_eq!(fs::read(moved.join("Sub/a.bin"))?, b"generated");
+    Ok(())
+}
+
+#[test]
+fn removal_takes_a_read_only_generated_file() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let generated = tmp.path().join("romfs/Sub/a.bin");
+    file(&generated, b"generated")?;
+    let mut permissions = fs::metadata(&generated)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&generated, permissions)?;
+    remove_files(&BTreeMap::from([reviewed(&generated)?]), |_, _| {})?;
+    assert!(!generated.exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn legacy_removal_handles_read_only_and_restores_it_on_failure() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES};
+
+    let tmp = tempfile::tempdir()?;
+    let generated = tmp.path().join("a.bin");
+    file(&generated, b"generated")?;
+    let mut permissions = fs::metadata(&generated)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&generated, permissions)?;
+
+    // Without DELETE access, disposition fails after clearing the attribute.
+    let no_delete = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .open(&generated)?;
+    assert!(remove_legacy(&no_delete).is_err());
+    assert!(fs::metadata(&generated)?.permissions().readonly());
+    drop(no_delete);
+
+    // Exercise the same fallback used when extended disposition is unsupported.
+    let handle = fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .open(&generated)?;
+    remove_legacy(&handle)?;
+    drop(handle);
+    assert!(!generated.exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires LONGSHOT_LEGACY_DELETE_TEST_DIR on a filesystem without extended disposition"]
+fn legacy_removal_on_filesystem_without_extended_disposition() -> Result<()> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_READ_ATTRIBUTES,
+        FileDispositionInfoEx, SetFileInformationByHandle,
+    };
+
+    let dir = tempfile::tempdir_in(
+        std::env::var_os("LONGSHOT_LEGACY_DELETE_TEST_DIR")
+            .context("set LONGSHOT_LEGACY_DELETE_TEST_DIR to a suitable filesystem")?,
+    )?;
+    let generated = dir.path().join("a.bin");
+    file(&generated, b"generated")?;
+    let mut permissions = fs::metadata(&generated)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&generated, permissions)?;
+    let (path, reviewed_file) = reviewed(&generated)?;
+    let handle = fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .open(&path)?;
+    let posix = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    assert_eq!(
+        unsafe {
+            SetFileInformationByHandle(
+                handle.as_raw_handle(),
+                FileDispositionInfoEx,
+                (&raw const posix).cast(),
+                size_of_val(&posix) as u32,
+            )
+        },
+        0,
+        "filesystem supports extended disposition"
+    );
+    drop(handle);
+    remove_reviewed(&path, &reviewed_file)?;
+    assert!(!generated.exists());
+    Ok(())
+}
+
+#[test]
+fn removal_keeps_a_look_alike_or_a_link_put_in_the_reviewed_place() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("romfs/Sub");
+    let generated = dir.join("a.bin");
+    file(&generated, b"generated")?;
+    let files = BTreeMap::from([reviewed(&generated)?]);
+    // Another file with the same size and time: only its identity tells it apart.
+    let time = fs::metadata(&generated)?.modified()?;
+    fs::rename(&generated, dir.join("kept.bin"))?;
+    file(&generated, b"lookalike")?;
+    fs::File::options()
+        .write(true)
+        .open(&generated)?
+        .set_modified(time)?;
+    assert!(remove_files(&files, |_, _| {}).is_err());
+    assert_eq!(fs::read(&generated)?, b"lookalike");
+
+    // A link to the reviewed file, in its place.
+    fs::remove_file(&generated)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("kept.bin"), &generated)?;
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file(dir.join("kept.bin"), &generated).is_err() {
+        // (creating a symbolic link needs Developer Mode or an administrator)
+        return Ok(());
+    }
+    let files = BTreeMap::from([reviewed(&dir.join("kept.bin"))?])
+        .into_values()
+        .map(|file| (generated.clone(), file))
+        .collect();
+    assert!(remove_files(&files, |_, _| {}).is_err());
+    assert!(fs::symlink_metadata(&generated)?.file_type().is_symlink());
+    assert_eq!(fs::read(dir.join("kept.bin"))?, b"generated");
+    Ok(())
+}
+
+#[test]
+fn removal_stops_when_a_folder_becomes_a_link_during_the_cleanup() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let folder = tmp.path().join("game/romfs");
+    let (first, second) = (folder.join("Sub/a.bin"), folder.join("Sub/b.bin"));
+    file(&first, b"generated")?;
+    file(&second, b"generated")?;
+    let files = BTreeMap::from([reviewed(&first)?, reviewed(&second)?]);
+    let moved = tmp.path().join("elsewhere");
+    // Once the first file is gone, the folder moves and a link takes its place.
+    let result = remove_files(&files, |removed, _| {
+        if removed == 1 {
+            fs::rename(&folder, &moved).unwrap();
+            #[cfg(windows)]
+            junction::create(&moved, &folder).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&moved, &folder).unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert!(!moved.join("Sub/a.bin").exists());
+    assert_eq!(fs::read(moved.join("Sub/b.bin"))?, b"generated");
+    Ok(())
+}

@@ -278,23 +278,22 @@ export component HomePage inherits Rectangle {
             secondary => { GraphicsDriver.dismiss-banner(); }
             primary => { GraphicsDriver.open = true; }
         }
-        available := Flickable {
+        available := ScrollView {
             private property <length> inset: Ink.page-top(root.width);
             x: left.inset;
             y: driver-banner.visible ? driver-banner.y + driver-banner.height : banner.visible ? banner.y + banner.height : 0px;
             width: left.width - 2 * left.inset;
             height: max(0px, facts.y - self.y);
-            content-width: self.width;
-            content-height: max(self.height, hero.preferred-height + 2 * self.inset);
-            interactive: self.content-height > self.height;
+            end-padding: 0px;
 
-            hero := VerticalLayout {
-                x: 0px;
-                y: Shell.crash-message == "" ?
-                    (available.content-height - self.height) / 2 : available.inset;
-                width: available.width;
-                height: self.preferred-height;
-                spacing: root.short-window ? 9px : 15px;
+            VerticalLayout {
+                alignment: Shell.crash-message == "" ? center : start;
+                min-height: max(available.height, hero.preferred-height + 2 * available.inset);
+                padding-top: available.inset;
+                padding-bottom: available.inset;
+
+                hero := VerticalLayout {
+                    spacing: root.short-window ? 9px : 15px;
                 if root.installed || Game.playing: Text {
                     vertical-stretch: 0;
                     text: Shell.crash-message != "" ? Locale.t("Game stopped unexpectedly") : Game.playing ? Locale.t("Game is running") : root.updating ? Locale.t("Update available") : Locale.t("✓  Installed");
@@ -398,6 +397,7 @@ export component HomePage inherits Rectangle {
                     text: Game.status;
                     color: Ink.muted;
                     wrap: word-wrap;
+                }
                 }
             }
         }

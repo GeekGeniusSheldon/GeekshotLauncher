@@ -1,17 +1,119 @@
 import { ScrollView as NativeScrollView } from "std-widgets.slint";
+import { Ink } from "widgets.slint";
 
 global ScrollMetrics { out property <length> gutter: 18px; }
 
-export component ScrollView inherits NativeScrollView {
-    // Fluent places the 14px scrollbar inside the viewport. Keep its hit area
-    // and a small gap clear of the content even when the scrollbar fades out.
+export component ScrollView inherits Rectangle {
+    // Keep a fixed gutter clear of the content so the persistent vertical
+    // scrollbar never overlaps text or interactive controls.
     in property <length> end-padding: 8px;
     in property <length> horizontal-inset: 0px;
-    VerticalLayout {
-        padding-left: root.horizontal-inset;
-        padding-right: max(root.horizontal-inset, ScrollMetrics.gutter);
-        padding-bottom: root.end-padding;
-        @children
+    in property <color> fade-color: #000000;
+    in property <ScrollBarPolicy> horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+    in-out property <length> content-x <=> sv.content-x;
+    in-out property <length> content-y <=> sv.content-y;
+    out property <length> content-width: sv.content-width;
+    out property <length> content-height: sv.content-height;
+    out property <length> visible-width: sv.visible-width;
+    out property <length> visible-height: sv.visible-height;
+    callback scrolled <=> sv.scrolled;
+
+    private property <length> max-scroll: max(0px, sv.content-height - sv.visible-height);
+    private property <bool> scrollable: root.max-scroll > 1px;
+    private property <bool> has-more-below: root.scrollable && sv.content-y > sv.visible-height - sv.content-height + 2px;
+    private property <length> track-margin: 4px;
+    private property <length> track-height: max(0px, root.height - 2 * root.track-margin);
+    private property <length> thumb-height: root.scrollable
+        ? clamp(root.track-height * (sv.visible-height / max(1px, sv.content-height)), min(28px, root.track-height), root.track-height)
+        : 0px;
+    private property <length> thumb-travel: max(0px, root.track-height - root.thumb-height);
+    private property <float> scroll-ratio: root.scrollable
+        ? clamp(-sv.content-y / root.max-scroll, 0, 1)
+        : 0;
+
+    min-width: 0px;
+    min-height: 0px;
+    vertical-stretch: 1;
+    horizontal-stretch: 1;
+
+    sv := NativeScrollView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: root.horizontal-scrollbar-policy;
+
+        VerticalLayout {
+            padding-left: root.horizontal-inset;
+            padding-right: max(root.horizontal-inset, ScrollMetrics.gutter);
+            padding-bottom: root.end-padding;
+            @children
+        }
+    }
+
+    if root.has-more-below: Rectangle {
+        x: 0px;
+        y: root.height - self.height;
+        width: max(0px, root.width - ScrollMetrics.gutter);
+        height: 48px;
+        background: @linear-gradient(
+            180deg,
+            root.fade-color.with-alpha(0.0) 0%,
+            root.fade-color.with-alpha(0.65) 55%,
+            root.fade-color.with-alpha(0.95) 100%
+        );
+    }
+
+    if root.scrollable: track := TouchArea {
+        x: root.width - 14px;
+        y: root.track-margin;
+        width: 12px;
+        height: root.track-height;
+
+        private property <length> drag-start-y;
+        private property <length> drag-start-content-y;
+        private property <bool> dragging-thumb;
+
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                if self.mouse-y >= root.thumb-travel * root.scroll-ratio
+                    && self.mouse-y <= root.thumb-travel * root.scroll-ratio + root.thumb-height
+                {
+                    self.dragging-thumb = true;
+                    self.drag-start-y = self.mouse-y;
+                    self.drag-start-content-y = sv.content-y;
+                } else if root.thumb-travel > 0px {
+                    self.dragging-thumb = true;
+                    sv.content-y = -(clamp(self.mouse-y - root.thumb-height / 2, 0px, root.thumb-travel) / root.thumb-travel) * root.max-scroll;
+                    self.drag-start-y = self.mouse-y;
+                    self.drag-start-content-y = sv.content-y;
+                }
+            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                self.dragging-thumb = false;
+            }
+        }
+
+        moved => {
+            if self.dragging-thumb && root.thumb-travel > 0px {
+                sv.content-y = clamp(
+                    self.drag-start-content-y - ((self.mouse-y - self.drag-start-y) / root.thumb-travel) * root.max-scroll,
+                    -root.max-scroll,
+                    0px,
+                );
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.thumb-travel * root.scroll-ratio;
+            width: track.has-hover || track.pressed ? 8px : 6px;
+            height: root.thumb-height;
+            border-radius: self.width / 2;
+            background: track.pressed ? Ink.sand.with-alpha(0.75)
+                : track.has-hover ? Ink.sand.with-alpha(0.55)
+                : Ink.sand.with-alpha(0.32);
+        }
     }
 }
 
@@ -19,6 +121,7 @@ export component ScrollView inherits NativeScrollView {
 // then share the same right edge as the header, even when scrolling.
 export component PageList inherits Rectangle {
     in property <length> end-padding: 8px;
+    in property <color> fade-color: #000000;
     vertical-stretch: 1;
     min-width: 0px;
     min-height: 0px;
@@ -28,6 +131,7 @@ export component PageList inherits Rectangle {
         width: parent.width + ScrollMetrics.gutter;
         height: parent.height;
         end-padding: root.end-padding;
+        fade-color: root.fade-color;
         @children
     }
 }

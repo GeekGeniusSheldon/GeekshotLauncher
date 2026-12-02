@@ -110,6 +110,7 @@ component Tab inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     in property <bool> enabled: true;
+    in property <bool> danger;
     callback clicked;
     min-width: caption.preferred-width + (root.compact ? 16px : 28px);
     height: 42px;
@@ -117,7 +118,7 @@ component Tab inherits Rectangle {
     in property <bool> compact;
     border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : transparent;
     border-width: (Ink.focus-visible && key.has-focus) ? 3px : 1px;
-    background: root.selected ? Ink.page : root.enabled && key.hovered ? Ink.well : transparent;
+    background: root.selected ? Ink.page : root.enabled && key.hovered ? (root.danger ? #8f2424 : Ink.well) : transparent;
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
@@ -128,7 +129,7 @@ component Tab inherits Rectangle {
 
     caption := Text {
         text: root.icon.width > 0 ? "" : root.label;
-        color: root.selected ? Ink.text : Ink.sand;
+        color: root.selected || (root.danger && root.enabled && key.hovered) ? Ink.text : Ink.sand;
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: 15px;
@@ -140,6 +141,15 @@ component Tab inherits Rectangle {
         colorize: caption.color;
         width: 24px;
         height: 24px;
+    }
+
+    if root.selected: Rectangle {
+        x: 8px;
+        y: parent.height - self.height;
+        width: max(0px, parent.width - 16px);
+        height: 3px;
+        border-radius: 1.5px;
+        background: Ink.mustard;
     }
 
     key := Pressable {
@@ -409,6 +419,7 @@ export component MainWindow inherits Window {
                     }
                     Tab {
                         compact: true;
+                        danger: true;
                         width: 44px;
                         label: "×";
                         accessible-label: Locale.t("Close");
@@ -590,5 +601,14 @@ export component MainWindow inherits Window {
                 label: Locale.t("Switch view");
             }
         }
+    }
+
+    if !root.maximized && !root.full-screen: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-width: 1px;
+        border-color: Ink.line;
     }
 }

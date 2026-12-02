@@ -20,3 +20,7 @@ NVIDIA ships it as Windows-1252 text with CRLF line endings: kept as it is, and 
 Streamline-MIT.txt
 https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/license.txt (SHA-256 7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d)
 The same bytes as license.txt in the release zip: CRLF line endings, no final newline.
+
+fakenvapi-MIT.txt (OptiScaler's fakenvapi, which Longshot's builder ships with the game; shown in Settings › Launcher › View
+licences beside OptiScaler's GPL-3.0, the launcher's own LICENSE text)
+https://github.com/optiscaler/fakenvapi/blob/2c5180ec1b1f74cc57a293b3e4aa3ba634176626/LICENSE

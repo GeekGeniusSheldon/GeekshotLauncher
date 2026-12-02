@@ -207,6 +207,36 @@ fn save(ui: &MainWindow, root: &Path, patch: Value) {
     );
 }
 
+/// Settings › Launcher › View licences: each document, in the order of its list (`ui/settings.slint`). The last two are
+/// OptiScaler's, which Longshot's builder ships with the game (the legal copies go beside its files there): shown here too,
+/// so players can read them
+fn bundled_license(index: i32) -> &'static str {
+    match index {
+        0 => include_str!("../LICENSE"),
+        1 => include_str!("../assets/fonts/AtkinsonHyperlegibleNext-OFL.txt"),
+        2 => include_str!("../assets/fonts/Inter-LICENSE.txt"),
+        3 => include_str!("../assets/fonts/Libertinus-OFL.txt"),
+        4 => concat!(
+            include_str!("../assets/fonts/LongshotDisplay-OFL.txt"),
+            "\n\n",
+            include_str!("../assets/fonts/Noto-CJK-OFL.txt"),
+        ),
+        5 => concat!(
+            "Longshot ships OptiScaler (https://github.com/optiscaler/OptiScaler) as its makers publish it. It is a separate ",
+            "project, not made by Longshot, under the GNU General Public License, version 3. Its source is at that address. ",
+            "A copy of this licence is with the game, in its data/licenses/optiscaler folder.\n\n",
+            include_str!("../LICENSE"),
+        ),
+        6 => concat!(
+            "Longshot ships fakenvapi (https://github.com/optiscaler/fakenvapi) with OptiScaler, as its makers publish it. ",
+            "It is a separate project, not made by Longshot, under the MIT License. Its source is at that address. A copy of ",
+            "this licence is with the game, in its data/licenses/optiscaler folder.\n\n",
+            include_str!("../assets/licenses/fakenvapi-MIT.txt"),
+        ),
+        _ => "",
+    }
+}
+
 pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
     // Reuse the launcher language, game language and a custom build-files
     // folder the previous launcher had chosen; the update channel, profile and
@@ -218,21 +248,7 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
     let p = ui.global::<Preferences>();
     #[cfg(target_os = "linux")]
     controller_rules::bind(ui);
-    p.on_bundled_license(|index| {
-        match index {
-            0 => include_str!("../LICENSE"),
-            1 => include_str!("../assets/fonts/AtkinsonHyperlegibleNext-OFL.txt"),
-            2 => include_str!("../assets/fonts/Inter-LICENSE.txt"),
-            3 => include_str!("../assets/fonts/Libertinus-OFL.txt"),
-            4 => concat!(
-                include_str!("../assets/fonts/LongshotDisplay-OFL.txt"),
-                "\n\n",
-                include_str!("../assets/fonts/Noto-CJK-OFL.txt"),
-            ),
-            _ => "",
-        }
-        .into()
-    });
+    p.on_bundled_license(|index| bundled_license(index).into());
     ui.global::<Locale>()
         .on_display_path(|path| crate::home::display(Path::new(path.as_str())).into());
     crate::storage::cleanup::bind(ui, root);
@@ -455,5 +471,32 @@ mod tests {
             assert_eq!(rows.row_data(0).unwrap().checked, check);
             assert_eq!(rows.row_data(1).unwrap().enabled, check);
         }
+    }
+
+    #[test]
+    fn every_listed_licence_has_its_document_and_optiscalers_are_the_shipped_texts() {
+        use sha2::{Digest, Sha256};
+        let settings = include_str!("../ui/settings.slint");
+        let list = settings
+            .lines()
+            .find(|line| line.contains("\"Longshot Launcher · GPL-3.0-or-later\""))
+            .expect("the licence list");
+        let listed = list.matches(" · ").count() as i32;
+        assert_eq!(listed, 7);
+        for index in 0..listed {
+            assert!(!bundled_license(index).is_empty(), "{index}");
+        }
+        assert_eq!(bundled_license(listed), "");
+        // (OptiScaler's LICENSE is the launcher's own GPL-3.0 text byte for byte; fakenvapi's MIT text at its pinned commit,
+        // assets/licenses/SOURCES)
+        let gpl = bundled_license(5);
+        assert!(gpl.contains("OptiScaler") && !gpl.contains("dlssg"));
+        assert!(gpl.ends_with(include_str!("../LICENSE")));
+        let mit = include_str!("../assets/licenses/fakenvapi-MIT.txt");
+        assert_eq!(
+            format!("{:x}", Sha256::digest(mit.as_bytes())),
+            "d88550cb05d1606394928d0e4dad1a322e6e25f8258627c46f290c76bbf4ff93"
+        );
+        assert!(bundled_license(6).contains("fakenvapi") && bundled_license(6).ends_with(mit));
     }
 }

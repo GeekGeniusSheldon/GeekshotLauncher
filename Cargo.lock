@@ -2582,6 +2582,7 @@ dependencies = [
  "libloading",
  "open",
  "p256",
+ "png",
  "pulldown-cmark",
  "rfd",
  "serde",

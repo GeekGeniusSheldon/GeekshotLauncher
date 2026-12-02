@@ -12,6 +12,20 @@ capsules back in would cut the glyph out of a picture of itself, so the script r
 - `hero_1920x620.png` — the hero strip
 - `logo_998x323.png` — the logo slot (the one slot that keeps real transparency)
 
+**Two older revisions are carried on purpose**, in `previous/` and `older/`: the hero and logo the launcher shipped
+before this change (byte-identical to the copies `main` carries, the release in the field) and the hero and logo the
+Rust port shipped (`5932797e`). `artwork()` compares a grid slot's bytes against all three of its own revisions
+before it removes anything, so a tile written by an installed release gives up its hero and logo to a build's own
+banner instead of holding them forever. A file matching none of them belongs to the player or to Steam and is never
+touched. When the artwork changes again, move what was in `previous/` down to `older/` and copy the release in the
+field's hero and logo into `previous/`; the three tests in `game::steam::hero_art` name each pair.
+
+**The mark comes from one master.** `scripts/make_artwork.py` draws the glyph from
+`assets/longshot.png` (the same file the game build composes its banner from) and sets `LONGSHOT` under it
+at 15% of the glyph's height, the banner's own ratio. The `src_` files contribute only their size and
+their flat field: their baked glyph is never cut out or reused. A branding change is therefore one
+master file, then a regeneration.
+
 **Do not hand-edit the slot files.** Run `python3 scripts/make_artwork.py assets/steam`,
 look at the output, commit. The recipe mirrors the emulator's own start-up screen (Longshot
 `gpu/vk/vk_menu.cpp` `draw_startup`, `gpu/vk/vk_ui.h`): the Longshot glyph, `LONGSHOT` under it
@@ -25,8 +39,8 @@ the `src_` originals and re-run the script; a visual review of the output is par
 not optional. The compositor is deterministic: re-running on unchanged originals reproduces the
 slot files byte for byte.
 
-The glyph is the striped mark from the launcher's earlier artwork, `assets/longshot.png`. The
-`src_` originals were redrawn when the logo changed from the green hookshot: each one keeps its
-size and its flat field `(24,27,38)` (the logo slot: transparency), with `assets/longshot.png`
-centred at 80% of the slot's short side in place of the old glyph. When the logo changes again,
-redraw them the same way and re-run the script.
+The glyph is `assets/longshot.png`, byte for byte the master the game build reads for its banner.
+The `src_` plates are kept for their sizes and their flat field `(24,27,38)` (the logo slot:
+transparency); the script no longer trusts anything drawn inside them. When the mark changes,
+replace the master and re-run the script; when a plate's size or field changes, redraw that
+`src_` plate as bare field.

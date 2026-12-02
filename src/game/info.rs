@@ -153,6 +153,44 @@ fn build_folder(version: &Path, reported: &Path) -> anyhow::Result<PathBuf> {
     Ok(builds.join(reported.file_name().context("Missing build folder name.")?))
 }
 
+/// The game folder for the shortcut paths: ask this build's own `info`, never a cached answer for another
+/// profile. A code-mod profile builds into its own folder, and the default build's banner is not its banner.
+pub(super) fn resolve_folder(ctx: &Context, version: &Path, profile: &Path) -> Option<PathBuf> {
+    let described = describe(
+        ctx,
+        version,
+        SHORTCUT_TIMEOUT,
+        &super::process::Cancel::default(),
+    )
+    .ok()
+    .map(|described| described.folder)
+    .filter(|folder| folder.is_dir());
+    if described.is_some() {
+        return described;
+    }
+    // A failed answer only falls back for the default profile, whose build folder this launcher has always
+    // known. Any other profile abstains: builds/default belongs to a different build, and handing its banner
+    // to this one would look like a player's own art, so the right banner could never take the slot.
+    let is_default = profile.file_name().is_some_and(|name| name == "default");
+    is_default
+        .then(|| folder(version, profile))
+        .filter(|folder| folder.is_dir())
+}
+
+/// A shortcut is a click the player waits on; a builder's first `info` took 15 s on Windows.
+const SHORTCUT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The folder a finished probe reported for this version and profile, and only that: an unknown answer abstains
+/// rather than guessing `builds/default`, which belongs to another profile's build.
+pub(super) fn known_folder(version: &Path, profile: &Path) -> Option<PathBuf> {
+    PROBE.with_borrow(|last| {
+        last.as_ref()
+            .filter(|p| p.version == version && p.profile == profile)
+            .and_then(|p| p.game_folder.clone())
+            .filter(|folder| folder.is_dir())
+    })
+}
+
 /// The builder resolves code-mod profiles into their own build directory.
 pub(super) fn folder(version: &Path, profile: &Path) -> PathBuf {
     PROBE

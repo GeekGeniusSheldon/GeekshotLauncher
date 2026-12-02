@@ -1,7 +1,7 @@
 mod access;
 mod library;
 mod vdf;
-use super::process::{Cancel, Context, executable};
+use super::process::{Cancel, Context, executable, run};
 use crate::home;
 use anyhow::{Context as _, Result, ensure};
 use std::{
@@ -55,6 +55,8 @@ fn installed_with(
     discover: &dyn Fn() -> Option<PathBuf>,
 ) -> bool {
     let version = builder.parent().unwrap_or(builder);
+    // (resolved before `version` becomes its key: an unknown folder abstains later instead of guessing)
+    let known = super::info::known_folder(version, profile);
     let key = profile_key(profile);
     let version = version_key(version);
     if !access::may_look(home) {
@@ -76,6 +78,14 @@ fn installed_with(
         .next();
     match found {
         Some((title, app)) => {
+            // (an existing tile is refreshed here as well as when it is written: a banner can appear only after
+            //  a build that happened since, and the tile would otherwise keep the art it was made with)
+            // (only a folder a finished probe named: guessing the default build here would hand a code-mod
+            //  profile the default banner, and a copied banner looks foreign, so the correct one could never
+            //  replace it afterwards. No answer yet: the refresh abstains and the next write does it)
+            if let Some(game) = known {
+                let _ = artwork(&path, app, Some(game.as_path()));
+            }
             let _ = access::remember(
                 home,
                 &[access::Tile {
@@ -146,6 +156,8 @@ fn write_shortcut(
     notify("Updating Steam…", None);
     let path = library::library().context("Sign in to Steam before managing its shortcuts.")?;
     let builder = version.join(executable());
+    let game = super::info::resolve_folder(ctx, version, &ctx.profile);
+    let game = game.as_deref();
     let existing = library::Shortcuts::open(&path)
         .context("Could not read Steam’s shortcuts. Its library was left untouched.")?
         .owned_in(&ctx.home, &builder, &ctx.profile, title)
@@ -174,14 +186,20 @@ fn write_shortcut(
         (false, Some((_, id))) => {
             let changed =
                 library::use_launcher(&path, title, id, &builder, &ctx.profile, &ctx.home)?;
-            artwork(&path, id)?;
+            if let Some(game) = game {
+                let _ = steam_art(ctx, &builder, game);
+            }
+            artwork(&path, id, game)?;
             let _ = access::remember(&ctx.home, &[tile(id)]);
             if changed { "updated" } else { "unchanged" }
         }
         (false, None) => {
             let (exe, options) = library::launcher_command(&builder, &ctx.profile, &ctx.home)?;
             let id = library::add_tile(&path, title, &exe, &options)?;
-            artwork(&path, id)?;
+            if let Some(game) = game {
+                let _ = steam_art(ctx, &builder, game);
+            }
+            artwork(&path, id, game)?;
             let _ = access::remember(&ctx.home, &[tile(id)]);
             "added"
         }
@@ -194,6 +212,24 @@ fn write_shortcut(
             ""
         }
     ))
+}
+
+/// Does this builder carry the banner command at all? Read from its file, never by running it: an older builder
+/// treats the word as arguments to the game, and asking would start it.
+fn knows_steam_art(builder: &Path) -> bool {
+    fs::read(builder).is_ok_and(|bytes| bytes.windows(9).any(|word| word == b"steam-art"))
+}
+
+/// Ask this version's builder for a banner. A builder that predates the command, or any failure, is optional: the
+/// launcher's generated art is written either way.
+fn steam_art(ctx: &Context, builder: &Path, game: &Path) -> Result<()> {
+    if !knows_steam_art(builder) {
+        return Ok(());
+    }
+    let mut command = ctx.command_for(builder, false, false)?;
+    command.args(["steam-art", "--game"]).arg(game);
+    let cancel = Cancel::default();
+    run(command, "done", &cancel, &mut |_, _| {}).map(|_| ())
 }
 
 /// The one tile that opens the launcher itself (Settings' "Add Longshot Launcher to Steam"): no `--play`.
@@ -255,7 +291,7 @@ pub(crate) fn set_launcher_tile(home: &Path, enabled: bool) -> Result<String> {
             ("removed", None)
         }
         (true, Some((tile_exe, id))) if tile_exe == exe => {
-            artwork(&path, id)?;
+            artwork(&path, id, None)?;
             ("unchanged", Some(id))
         }
         (true, existing) => {
@@ -264,7 +300,7 @@ pub(crate) fn set_launcher_tile(home: &Path, enabled: bool) -> Result<String> {
                 library::remove_tile(&path, LAUNCHER_TILE, id)?;
             }
             let id = library::add_tile(&path, LAUNCHER_TILE, &exe, "")?;
-            artwork(&path, id)?;
+            artwork(&path, id, None)?;
             ("added", Some(id))
         }
     };
@@ -404,33 +440,138 @@ fn migrate_library(home: &Path, path: &Path) -> Result<Vec<access::Tile>> {
     Ok(found)
 }
 
-fn artwork(library: &Path, app: u32) -> Result<()> {
+/// The two file stems a slot is written under: the app id Steam gave, and the launcher's own game id.
+fn slot_stems(app: u32, suffix: &str) -> [String; 2] {
+    [
+        format!("{app}{suffix}"),
+        format!("{}{suffix}", game_id(app)),
+    ]
+}
+
+/// Is the slot held by something this launcher did not write? The comparison is exact bytes, and only art this
+/// launcher has ever shipped counts as its own: a player's file there is foreign and is never touched.
+/// Is anything at all in a slot, in any picture format Steam reads? Used before writing, so a player's .jpg is
+/// never given a competing .png beside it.
+fn slot_is_held(grid: &Path, app: u32, suffix: &str) -> bool {
+    let stems = slot_stems(app, suffix);
+    fs::read_dir(grid).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| stems.iter().any(|s| s == name))
+                && path.extension().is_some_and(|extension| extension != "tmp")
+        })
+    })
+}
+
+fn slot_has_foreign(grid: &Path, app: u32, suffix: &str, ours: &[&[u8]]) -> bool {
+    let stems = slot_stems(app, suffix);
+    fs::read_dir(grid).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            let held = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| stems.iter().any(|s| s == name))
+                && path.extension().is_some_and(|extension| extension != "tmp");
+            // (any picture format Steam reads: a player's custom hero can be a .jpg, and it still holds the slot)
+            held && fs::read(&path).is_ok_and(|bytes| !ours.contains(&bytes.as_slice()))
+        })
+    })
+}
+
+/// Remove grid art this launcher wrote itself (the bytes compared exactly, current or previously shipped), so that
+/// art the player's game folder now carries can take the slot.
+fn retire(grid: &Path, app: u32, suffixes: [(&str, &[&[u8]]); 2]) -> Result<()> {
+    for (suffix, ours) in suffixes {
+        for stem in slot_stems(app, suffix) {
+            let at = grid.join(format!("{stem}.png"));
+            if fs::read(&at).is_ok_and(|bytes| ours.contains(&bytes.as_slice())) {
+                fs::remove_file(&at)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A whole banner the game folder carries: a PNG of exactly the hero's size, which the builder writes beside the
+/// executable when the player's own dump made one. It is decoded, not sampled: a truncated or corrupt file is not a
+/// banner, and must never replace the launcher's own art.
+fn whole_hero(bytes: &[u8]) -> bool {
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = match decoder.read_info() {
+        Ok(reader) => reader,
+        Err(_) => return false,
+    };
+    let info = reader.info();
+    if (info.width, info.height) != (1920, 620) {
+        return false;
+    }
+    let Some(size) = reader.output_buffer_size() else {
+        return false;
+    };
+    let mut frame = vec![0; size];
+    reader.next_frame(&mut frame).is_ok()
+}
+
+fn artwork(library: &Path, app: u32, game: Option<&Path>) -> Result<()> {
     ensure!(
         library.file_name().is_some_and(|n| n == "shortcuts.vdf") && library.is_file(),
         "Steam did not name its shortcuts.vdf."
     );
     let grid = library.parent().unwrap().join("grid");
     fs::create_dir_all(&grid)?;
-    let art: [(&str, &[u8]); 4] = [
-        ("", include_bytes!("../../assets/steam/capsule_920x430.png")),
+    // (the game folder's own banner, when it is a whole one: the builder made it from the player's dump, and the
+    //  launcher's generated logo goes with it, since the banner already carries the mark)
+    let player = game
+        .and_then(|game| fs::read(game.join("longshot_hero.png")).ok())
+        .filter(|bytes| whole_hero(bytes));
+    let generated_hero: &[u8] = include_bytes!("../../assets/steam/hero_1920x620.png");
+    let logo: &[u8] = include_bytes!("../../assets/steam/logo_998x323.png");
+    // (the launcher's own art from the two releases before this one, carried byte for byte: a tile written by either
+    //  holds art the launcher made, so it can give way to the player's banner. A file whose bytes match none of these
+    //  belongs to the player or to Steam, and is never touched: `previous/` is what the release before this one shipped
+    //  (the copy main carries) and `older/` what the Rust port shipped, the two that can be out there)
+    let previous_hero: &[u8] = include_bytes!("../../assets/steam/previous/hero_1920x620.png");
+    let previous_logo: &[u8] = include_bytes!("../../assets/steam/previous/logo_998x323.png");
+    let older_hero: &[u8] = include_bytes!("../../assets/steam/older/hero_1920x620.png");
+    let older_logo: &[u8] = include_bytes!("../../assets/steam/older/logo_998x323.png");
+    let hero_art: [&[u8]; 3] = [generated_hero, previous_hero, older_hero];
+    let logo_art: [&[u8]; 3] = [logo, previous_logo, older_logo];
+    // (a hero the player put there keeps its slot: the banner cannot take it, so the logo must stay as well)
+    let foreign_hero = slot_has_foreign(&grid, app, "_hero", &hero_art);
+    if player.is_some() {
+        retire(&grid, app, [("_hero", &hero_art), ("_logo", &logo_art)])?;
+        if foreign_hero {
+            // (our previous logo came back: the banner was not used, so the generated art belongs together)
+            if !slot_is_held(&grid, app, "_logo") {
+                let stems = slot_stems(app, "_logo");
+                let mut temp = tempfile::NamedTempFile::new_in(&grid)?;
+                temp.write_all(logo)?;
+                let _ = temp.persist_noclobber(grid.join(format!("{}.png", stems[0])));
+            }
+        }
+    }
+    let art: [(&str, &[u8], bool); 4] = [
+        (
+            "",
+            include_bytes!("../../assets/steam/capsule_920x430.png"),
+            true,
+        ),
         (
             "p",
             include_bytes!("../../assets/steam/capsulep_600x900.png"),
+            true,
         ),
-        (
-            "_hero",
-            include_bytes!("../../assets/steam/hero_1920x620.png"),
-        ),
-        (
-            "_logo",
-            include_bytes!("../../assets/steam/logo_998x323.png"),
-        ),
+        ("_hero", player.as_deref().unwrap_or(generated_hero), true),
+        ("_logo", logo, player.is_none() || foreign_hero),
     ];
-    for (suffix, bytes) in art {
-        let stems = [
-            format!("{app}{suffix}"),
-            format!("{}{suffix}", game_id(app)),
-        ];
+    for (suffix, bytes, wanted) in art {
+        if !wanted {
+            continue;
+        }
+        let stems = slot_stems(app, suffix);
         let held = fs::read_dir(&grid)?.flatten().any(|entry| {
             let path = entry.path();
             path.extension().is_some_and(|extension| extension != "tmp")
@@ -798,5 +939,241 @@ mod tests {
             launcher_tile_present_with(home.path(), &absent),
             "an unreadable Steam must not erase what was verified"
         );
+    }
+}
+
+#[cfg(test)]
+mod hero_art {
+    use super::{artwork, whole_hero};
+    use std::fs;
+
+    const GENERATED: &[u8] = include_bytes!("../../assets/steam/hero_1920x620.png");
+    const PREVIOUS_HERO: &[u8] = include_bytes!("../../assets/steam/previous/hero_1920x620.png");
+    const PREVIOUS_LOGO: &[u8] = include_bytes!("../../assets/steam/previous/logo_998x323.png");
+    const OLDER_HERO: &[u8] = include_bytes!("../../assets/steam/older/hero_1920x620.png");
+    const OLDER_LOGO: &[u8] = include_bytes!("../../assets/steam/older/logo_998x323.png");
+
+    #[test]
+    fn whole_hero_is_a_complete_png_of_the_heros_own_size() {
+        assert!(whole_hero(GENERATED), "the generated hero is a whole one");
+        assert!(
+            whole_hero(PREVIOUS_HERO),
+            "the hero the released launcher ships is a whole one too"
+        );
+        assert!(whole_hero(OLDER_HERO), "and the Rust port's");
+        assert!(
+            !whole_hero(&GENERATED[..GENERATED.len() / 2]),
+            "a truncated file is not"
+        );
+        let mut wrong = GENERATED.to_vec();
+        wrong[16..20].copy_from_slice(&1920u32.to_be_bytes());
+        wrong[20..24].copy_from_slice(&621u32.to_be_bytes());
+        assert!(!whole_hero(&wrong), "a banner of another size is not used");
+        assert!(!whole_hero(b"not a png"));
+        // (a signature, an IHDR of the right size and an IEND, with no image data: a file that only looks whole)
+        let mut hollow = Vec::new();
+        hollow.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let mut chunk = |kind: &[u8; 4], body: &[u8]| {
+            hollow.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            hollow.extend_from_slice(kind);
+            hollow.extend_from_slice(body);
+            hollow.extend_from_slice(&[0, 0, 0, 0]); // (a CRC the decoder recomputes far enough to refuse)
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&1920u32.to_be_bytes());
+        ihdr.extend_from_slice(&620u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        chunk(b"IHDR", &ihdr);
+        chunk(b"IEND", &[]);
+        assert!(
+            !whole_hero(&hollow),
+            "header-shaped but no image data is not a banner"
+        );
+    }
+
+    /// A library of its own, a game folder of its own, and (when asked) the art an older launcher left in the grid.
+    fn stage(
+        banner: Option<&[u8]>,
+        grid: &[(&str, &[u8])],
+    ) -> anyhow::Result<(tempfile::TempDir, std::path::PathBuf, std::path::PathBuf)> {
+        let root = tempfile::tempdir()?;
+        let library = root.path().join("shortcuts.vdf");
+        fs::write(&library, b"shortcuts")?;
+        let game = root.path().join("builds/default");
+        fs::create_dir_all(&game)?;
+        if let Some(bytes) = banner {
+            fs::write(game.join("longshot_hero.png"), bytes)?;
+        }
+        let dir = root.path().join("grid");
+        fs::create_dir_all(&dir)?;
+        for (name, bytes) in grid {
+            fs::write(dir.join(format!("{name}.png")), bytes)?;
+        }
+        Ok((root, library, game))
+    }
+
+    #[test]
+    fn the_game_folders_banner_takes_the_hero_slot_and_the_logo_goes() -> anyhow::Result<()> {
+        let (_root, library, game) = stage(Some(PREVIOUS_HERO), &[])?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(
+            fs::read(grid.join("42_hero.png"))?,
+            PREVIOUS_HERO,
+            "the game folder's banner is the hero"
+        );
+        assert!(
+            !grid.join("42_logo.png").exists(),
+            "no generated logo beside it"
+        );
+        Ok(())
+    }
+
+    /// A whole 1920x620 PNG that is nobody's shipped artwork: the stand-in for what a build makes in its own folder.
+    fn a_builds_banner() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1920, 620);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("header");
+            writer
+                .write_image_data(&vec![7u8; 1920 * 620 * 3])
+                .expect("pixels");
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_players_jpeg_logo_is_not_given_a_competing_png() -> anyhow::Result<()> {
+        let banner = a_builds_banner();
+        let root = tempfile::tempdir()?;
+        let library = root.path().join("shortcuts.vdf");
+        fs::write(&library, b"shortcuts")?;
+        let game = root.path().join("builds/default");
+        fs::create_dir_all(&game)?;
+        fs::write(game.join("longshot_hero.png"), &banner)?;
+        let dir = root.path().join("grid");
+        fs::create_dir_all(&dir)?;
+        let hero = b"a player's own jpeg hero".to_vec();
+        let logo = b"a player's own jpeg logo".to_vec();
+        fs::write(dir.join("42_hero.jpg"), &hero)?;
+        fs::write(dir.join("42_logo.jpg"), &logo)?;
+        artwork(&library, 42, Some(&game))?;
+        assert_eq!(fs::read(dir.join("42_hero.jpg"))?, hero);
+        assert_eq!(fs::read(dir.join("42_logo.jpg"))?, logo);
+        assert!(
+            !dir.join("42_logo.png").exists(),
+            "the player's own logo holds the slot in its own format"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_players_jpeg_hero_holds_the_slot_and_keeps_its_logo() -> anyhow::Result<()> {
+        let banner = a_builds_banner();
+        let root = tempfile::tempdir()?;
+        let library = root.path().join("shortcuts.vdf");
+        fs::write(&library, b"shortcuts")?;
+        let game = root.path().join("builds/default");
+        fs::create_dir_all(&game)?;
+        fs::write(game.join("longshot_hero.png"), &banner)?;
+        let dir = root.path().join("grid");
+        fs::create_dir_all(&dir)?;
+        let jpeg = b"a player's own jpeg hero".to_vec();
+        fs::write(dir.join("42_hero.jpg"), &jpeg)?;
+        fs::write(dir.join("42_logo.png"), PREVIOUS_LOGO)?;
+        artwork(&library, 42, Some(&game))?;
+        assert_eq!(
+            fs::read(dir.join("42_hero.jpg"))?,
+            jpeg,
+            "the player's own hero is untouched, whatever its format"
+        );
+        assert_eq!(
+            fs::read(dir.join("42_logo.png"))?,
+            include_bytes!("../../assets/steam/logo_998x323.png").as_slice(),
+            "the launcher's logo comes back, current bytes"
+        );
+        assert!(
+            !dir.join("42_hero.png").exists(),
+            "the banner cannot take a slot a player's hero holds"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_upgrade_retires_the_art_the_released_launcher_shipped() -> anyhow::Result<()> {
+        // (a tile as the current release wrote it: its hero and logo, the bytes main carries, byte for byte)
+        let banner = a_builds_banner();
+        let (_root, library, game) = stage(
+            Some(&banner),
+            &[("42_hero", PREVIOUS_HERO), ("42_logo", PREVIOUS_LOGO)],
+        )?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(
+            fs::read(grid.join("42_hero.png"))?,
+            banner,
+            "the release's hero gives way to the build's banner"
+        );
+        assert!(
+            !grid.join("42_logo.png").is_file(),
+            "the release's logo is recognised as the launcher's own and retires with it"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_upgrade_from_the_rust_port_release_is_retired_too() -> anyhow::Result<()> {
+        let banner = a_builds_banner();
+        let (_root, library, game) = stage(
+            Some(&banner),
+            &[("42_hero", OLDER_HERO), ("42_logo", OLDER_LOGO)],
+        )?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(fs::read(grid.join("42_hero.png"))?, banner);
+        assert!(
+            !grid.join("42_logo.png").is_file(),
+            "the Rust port's logo is the launcher's own as well"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_upgrade_retires_the_previously_shipped_art() -> anyhow::Result<()> {
+        let (_root, library, game) = stage(
+            Some(PREVIOUS_HERO),
+            &[("42_hero", GENERATED), ("42_logo", PREVIOUS_LOGO)],
+        )?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(fs::read(grid.join("42_hero.png"))?, PREVIOUS_HERO);
+        assert!(
+            !fs::read(grid.join("42_logo.png")).is_ok_and(|bytes| bytes == PREVIOUS_LOGO),
+            "the previously shipped logo is recognised as the launcher's own"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_heros_own_art_keeps_its_slot_and_the_logo_stays() -> anyhow::Result<()> {
+        let player = b"a banner the player made";
+        let (_root, library, game) = stage(Some(PREVIOUS_HERO), &[("42_hero", player)])?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(fs::read(grid.join("42_hero.png"))?, player, "untouched");
+        assert!(grid.join("42_logo.png").is_file(), "the logo still belongs");
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_banner_the_slots_are_written_as_before() -> anyhow::Result<()> {
+        let (_root, library, game) = stage(None, &[])?;
+        artwork(&library, 42, Some(&game))?;
+        let grid = library.parent().unwrap().join("grid");
+        assert_eq!(fs::read(grid.join("42_hero.png"))?, GENERATED);
+        assert!(grid.join("42_logo.png").is_file());
+        Ok(())
     }
 }

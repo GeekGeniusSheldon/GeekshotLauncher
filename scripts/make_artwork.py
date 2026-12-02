@@ -31,6 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 STEAM = os.path.join(ROOT, "assets", "steam")
 FONT = os.path.join(ROOT, "assets", "fonts", "LibertinusSerif-Semibold.ttf")
+# The mark itself: the same master the game build draws its banner from (Longshot assets/longshot.png).
+MASTER = os.path.join(ROOT, "assets", "longshot.png")
 assert os.path.exists(FONT), f"the face the start-up screen falls back to is missing: {FONT}"
 
 CREAM = (246, 232, 204)          # the heading colour on the start-up screen
@@ -167,29 +169,27 @@ def make(slot, out, dry=False):
     A flat field (the capsules) means the glyph comes out with its baked
     glow and goes back on the same colour, no seam; the logo's asset carries real alpha, so its
     glyph keeps it and the word goes under it on transparency."""
-    w, h, glyph_frac, em_frac = SLOTS[slot]
+    w, h, glyph_frac, _ = SLOTS[slot]
     src = original(slot)
     assert src.size == (w, h), f"src_{slot}.png is {src.size}, the table says {(w, h)}"
-    src = trim_bars(src)
     has_alpha = src.mode == "RGBA" and src.getchannel("A").getextrema()[0] < 255
     bg = field_color(src)
     if has_alpha:
-        glyph = src.copy()
-        glyph = glyph.crop(glyph.getbbox())           # the alpha's own box
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     elif bg is not None:
-        glyph = cut_glyph(src, bg)
         canvas = Image.new("RGBA", (w, h), (bg[0], bg[1], bg[2], 255))
     else:
         raise SystemExit(f"src_{slot}.png: neither a flat field nor an alpha channel: refusing to recompose it blind")
+    glyph = Image.open(MASTER).convert("RGBA")
+    glyph = glyph.crop(glyph.getbbox())               # the master's own alpha box
 
     gw, gh = glyph.size
-    target = int(min(w, h) * glyph_frac)
+    target = int(min(w, h) * glyph_frac)             # the mark's share of a plate's short side
     scale = target / float(max(gw, gh))
     gw, gh = max(1, int(gw * scale)), max(1, int(gh * scale))
     glyph = glyph.resize((gw, gh), Image.Resampling.LANCZOS)
 
-    em = int(min(w, h) * em_frac)
+    em = max(8, int(gh * 0.15))                       # the banner's MARK_EM_RATIO
     font, em = fit_em(em, GAP_RATIO, 0.88 * w)
     gap = em * GAP_RATIO
     ascent, descent = font.getmetrics()
@@ -197,11 +197,13 @@ def make(slot, out, dry=False):
     gap_gl = int(em * 0.30)          # the start-up screen's 16*k between logo and word, trimmed for a capsule
     total_h = gh + gap_gl + text_h
     free = h - total_h
-    top = max(0, int(free * 0.60))   # (a hair below centre: the eye reads centred art as high)
-    canvas.alpha_composite(glyph, ((w - gw) // 2, top))
+    top = max(0, int(free * 0.60))       # (a hair below centre: the eye reads centred art as high)
+    left = (w - gw) // 2
+    cx = w / 2.0
+    canvas.alpha_composite(glyph, (left, top))
     d = ImageDraw.Draw(canvas)
     y = top + gh + gap_gl
-    draw_spaced(d, w / 2.0, y, font, em, WORD, gap, tuple(CREAM) + (255,))
+    draw_spaced(d, cx, y, font, em, WORD, gap, tuple(CREAM) + (255,))
 
     path = os.path.join(out, f"{slot}.png")
     if dry:

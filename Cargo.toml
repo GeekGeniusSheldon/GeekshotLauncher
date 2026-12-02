@@ -23,6 +23,7 @@ base64 = "0.23"
 chrono = { version = "0.4", features = ["clock"] }
 crc32fast = "1"
 open = "5"
+png = "0.18"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 p256 = { version = "0.13.2", features = ["pem", "ecdsa"] }
 rfd = "0.17"

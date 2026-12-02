@@ -14,6 +14,7 @@ import { FolderChangeDialog } from "folder-change.slint";
 import { RomfsDialog } from "romfs-dialog.slint";
 import { ModalLayer, DialogCard, DialogBody, DialogTitle } from "modal-layer.slint";
 import { Palette } from "std-widgets.slint";
+import { ScrollView as NativeScrollView } from "std-widgets.slint";
 
 import { Page, Ink, Locale, Action, Kicker, ColourStripe, ProgressBar } from "widgets.slint";
 import {
@@ -112,10 +113,11 @@ component Tab inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> danger;
     callback clicked;
-    min-width: caption.preferred-width + (root.compact ? 16px : 28px);
+    min-width: caption.preferred-width + (root.ultra-compact ? 8px : root.compact ? 16px : 28px);
     height: 42px;
     border-radius: 8px;
     in property <bool> compact;
+    in property <bool> ultra-compact;
     border-color: (Ink.focus-visible && key.has-focus) ? Ink.mustard : transparent;
     border-width: (Ink.focus-visible && key.has-focus) ? 3px : 1px;
     background: root.selected ? Ink.page : root.enabled && key.hovered ? (root.danger ? #8f2424 : Ink.well) : transparent;
@@ -132,15 +134,15 @@ component Tab inherits Rectangle {
         color: root.selected || (root.danger && root.enabled && key.hovered) ? Ink.text : Ink.sand;
         horizontal-alignment: center;
         vertical-alignment: center;
-        font-size: 15px;
+        font-size: root.ultra-compact ? 12px : 15px;
         font-weight: 550;
     }
 
     if root.icon.width > 0: Image {
         source: root.icon;
         colorize: caption.color;
-        width: 24px;
-        height: 24px;
+        width: root.ultra-compact ? 18px : 24px;
+        height: root.ultra-compact ? 18px : 24px;
     }
 
     if root.selected: Rectangle {
@@ -193,8 +195,10 @@ export component MainWindow inherits Window {
     icon: @image-url("../assets/longshot-standalone.svg");
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 900px;
-    min-height: 560px;
+    min-width: 440px;
+    min-height: 360px;
+    private property <bool> narrow: root.width < 860px;
+    private property <bool> ultra-compact: root.width < 640px;
     default-font-family: Typography.body-family;
     default-font-size: 16px;
     background: Ink.page;
@@ -208,7 +212,7 @@ export component MainWindow inherits Window {
     in property <bool> tv-mode;
     in-out property <bool> controller-active;
     out property <bool> editing-text: Ink.editing-text;
-    changed page => { Ink.editing-text = false; }
+    changed page => { Ink.editing-text = false; Shell.news-open = false; }
     out property <bool> navigation-locked: (root.page == Page.launch && Game.show-log) || (root.page == Page.build && Game.folders-open) || Game.busy || Players.busy || Mods.busy || Preferences.cleaning || Preferences.changing-folder || Preferences.romfs-running || Preferences.dlss5-busy || Updates.applying;
     out property <bool> modal-open: Updates.channel-prompt || GraphicsDriver.open || StorageReview.open || Game.mod-trust-review != "" || Mods.review != "" || Game.confirming-removal
         || Game.show-log || Game.folders-open || Game.license != "" || Players.prompt != ""
@@ -262,18 +266,23 @@ export component MainWindow inherits Window {
         }
 
         VerticalLayout {
+            min-width: 0px;
+            min-height: 0px;
             ColourStripe { height: 6px; }
 
-            Rectangle {
+            header-bar := Rectangle {
                 height: 70px;
+                min-width: 0px;
+                clip: true;
                 background: Ink.black;
 
                 WindowMoveArea { }
 
                 HorizontalLayout {
-                    padding-left: 24px;
-                    padding-right: 12px;
-                    spacing: 4px;
+                    min-width: 0px;
+                    padding-left: root.ultra-compact ? 8px : root.narrow ? 12px : 24px;
+                    padding-right: root.ultra-compact ? 6px : 12px;
+                    spacing: root.ultra-compact ? 2px : 4px;
                     cross-axis-alignment: center;
 
                     brand := Rectangle {
@@ -289,15 +298,15 @@ export component MainWindow inherits Window {
                         accessible-action-default => { if self.available { root.navigate(root.home-destination); } }
 
                         brand-content := HorizontalLayout {
-                            spacing: 8px;
-                            padding-right: root.width < 1100px ? 20px : 32px;
+                            spacing: root.narrow ? 0px : 8px;
+                            padding-right: root.ultra-compact ? 4px : root.narrow ? 8px : root.width < 1100px ? 20px : 32px;
                             cross-axis-alignment: center;
                             Image {
-                                width: 44px;
-                                height: 44px;
+                                width: root.ultra-compact ? 30px : 44px;
+                                height: root.ultra-compact ? 30px : 44px;
                                 source: @image-url("../assets/longshot-standalone.svg");
                             }
-                            Text {
+                            if !root.narrow: Text {
                                 text: "Longshot Launcher";
                                 color: Ink.text;
                                 font-family: Typography.brand-family;
@@ -318,8 +327,10 @@ export component MainWindow inherits Window {
                         private property <int> restore: Shell.restore-focus;
                         changed restore => { if Shell.opener == Popup.profile { profile-key.focus(); } }
                         function open-menu() { if root.header-disabled { return; } Shell.anchor-x = self.absolute-position.x; Shell.anchor-y = self.absolute-position.y + self.height; Shell.popup = Popup.profile; }
-                        min-width: 96px;
-                        preferred-width: clamp(profile-content.preferred-width, 96px, 320px);
+                        min-width: root.ultra-compact ? 44px : root.narrow ? 84px : 96px;
+                        preferred-width: root.ultra-compact ? clamp(profile-content.preferred-width, 44px, 56px)
+                            : root.narrow ? clamp(profile-content.preferred-width, 84px, 140px)
+                            : clamp(profile-content.preferred-width, 96px, 320px);
                         max-width: self.preferred-width;
                         horizontal-stretch: 0;
                         height: 46px;
@@ -333,21 +344,21 @@ export component MainWindow inherits Window {
                         accessible-action-default => { profile-chip.open-menu(); }
 
                         profile-content := HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            spacing: 7px;
+                            padding-left: root.ultra-compact ? 6px : root.narrow ? 10px : 14px;
+                            padding-right: root.ultra-compact ? 6px : root.narrow ? 10px : 14px;
+                            spacing: root.ultra-compact ? 4px : 7px;
                             cross-axis-alignment: center;
 
                             Avatar {
-                                diameter: 32px;
+                                diameter: root.ultra-compact ? 26px : 32px;
                                 border-radius: 7px;
                                 initial: Players.initial;
                                 colour: Players.colour;
                                 glyph-weight: 800;
-                                glyph-size: 16px;
+                                glyph-size: root.ultra-compact ? 14px : 16px;
                             }
 
-                            profile-name := Text {
+                            if !root.ultra-compact: profile-name := Text {
                                 text: Players.profile-name;
                                 color: Ink.text;
                                 font-weight: 750;
@@ -376,6 +387,7 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle {
+                        min-width: 0px;
                         horizontal-stretch: 1;
                     }
 
@@ -389,30 +401,33 @@ export component MainWindow inherits Window {
                         visible: root.show-navigation;
                         enabled: !root.header-disabled;
                         compact: root.width < 1180px;
+                        ultra-compact: root.ultra-compact;
                         label: Locale.t(tab.name);
                         selected: root.page == tab.page;
                         clicked => { root.navigate(tab.page); }
                     }
                     if root.show-navigation: Rectangle {
-                        width: 17px;
+                        width: root.ultra-compact ? 7px : 17px;
                         height: 28px;
                         Rectangle {
-                            x: 8px;
+                            x: root.ultra-compact ? 3px : 8px;
                             width: 1px;
                             background: Ink.line;
                         }
                     }
 
                     if !root.tv-mode: Tab {
-                        width: 44px;
+                        width: root.ultra-compact ? 28px : 44px;
                         compact: true;
+                        ultra-compact: root.ultra-compact;
                         label: "−";
                         accessible-label: Locale.t("Minimize");
                         clicked => { root.minimized = true; }
                     }
                     if !root.tv-mode: Tab {
-                        width: 44px;
+                        width: root.ultra-compact ? 28px : 44px;
                         compact: true;
+                        ultra-compact: root.ultra-compact;
                         icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
                         accessible-label: root.maximized ? Locale.t("Restore window") : Locale.t("Maximize");
                         clicked => { root.maximized = !root.maximized; }
@@ -420,7 +435,8 @@ export component MainWindow inherits Window {
                     Tab {
                         compact: true;
                         danger: true;
-                        width: 44px;
+                        ultra-compact: root.ultra-compact;
+                        width: root.ultra-compact ? 28px : 44px;
                         label: "×";
                         accessible-label: Locale.t("Close");
                         clicked => { root.request-exit(); }
@@ -460,28 +476,46 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            if root.page == Page.home && !Updates.show-notes: HomePage {
-                focus-request: root.focus-sequence;
-            }
-            if root.page == Page.versions || root.page == Page.build: GamePage {
-                wizard: root.page == Page.build;
-            }
-            if root.page == Page.launch: LaunchPage { }
-            if root.page == Page.settings && !Updates.show-notes: SettingsPage { }
-            if (root.page == Page.settings || root.page == Page.home) && Updates.show-notes: ReleaseNotesPage {
-                entries: Updates.releases;
-                requested-tag: Updates.notes-tag;
-                heading: Locale.t("Launcher release notes");
-                back-label: root.page == Page.home ? Locale.t("Home") : Locale.t("Settings");
-                back => { Updates.show-notes = false; }
-                status: Updates.notes-status;
-                can-retry: Updates.notes-error && !Updates.busy;
-                retry => { Updates.check(); }
-            }
-            if root.page == Page.mods: ModsPage { }
-            if root.page == Page.logs: LogsPage { }
-            if root.page == Page.profiles || root.page == Page.saves || root.page == Page.choose-player: PlayersPage {
-                section: root.page == Page.profiles ? "Profiles" : root.page == Page.saves ? "Saves" : "Who’s playing?";
+            Rectangle {
+                min-width: 0px;
+                min-height: 0px;
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                clip: true;
+
+                if root.page == Page.home && !Updates.show-notes: HomePage {
+                    focus-request: root.focus-sequence;
+                }
+                if root.page != Page.home || Updates.show-notes: NativeScrollView {
+                    horizontal-scrollbar-policy: as-needed;
+                    vertical-scrollbar-policy: as-needed;
+                    VerticalLayout {
+                        min-width: 900px;
+                        min-height: 484px;
+                        Rectangle {
+                            if root.page == Page.versions || root.page == Page.build: GamePage {
+                                wizard: root.page == Page.build;
+                            }
+                            if root.page == Page.launch: LaunchPage { }
+                            if root.page == Page.settings && !Updates.show-notes: SettingsPage { }
+                            if (root.page == Page.settings || root.page == Page.home) && Updates.show-notes: ReleaseNotesPage {
+                                entries: Updates.releases;
+                                requested-tag: Updates.notes-tag;
+                                heading: Locale.t("Launcher release notes");
+                                back-label: root.page == Page.home ? Locale.t("Home") : Locale.t("Settings");
+                                back => { Updates.show-notes = false; }
+                                status: Updates.notes-status;
+                                can-retry: Updates.notes-error && !Updates.busy;
+                                retry => { Updates.check(); }
+                            }
+                            if root.page == Page.mods: ModsPage { }
+                            if root.page == Page.logs: LogsPage { }
+                            if root.page == Page.profiles || root.page == Page.saves || root.page == Page.choose-player: PlayersPage {
+                                section: root.page == Page.profiles ? "Profiles" : root.page == Page.saves ? "Saves" : "Who’s playing?";
+                            }
+                        }
+                    }
+                }
             }
 
         }
@@ -592,7 +626,7 @@ export component MainWindow inherits Window {
                 key-label: "B";
                 label: Locale.t("Back");
             }
-            if root.home-shortcuts: HintKey {
+            if root.home-shortcuts && (!root.narrow || Shell.news-open): HintKey {
                 key-label: "R";
                 label: Locale.t("Scroll news");
             }

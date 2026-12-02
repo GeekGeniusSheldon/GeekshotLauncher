@@ -225,6 +225,8 @@ component UpdateFact inherits Rectangle {
 }
 
 export component HomePage inherits Rectangle {
+    min-width: 0px;
+    min-height: 0px;
     vertical-stretch: 1;
     in property <int> focus-request;
     in property <int> scroll-request: Shell.news-scroll;
@@ -245,13 +247,15 @@ export component HomePage inherits Rectangle {
     private property <bool> can-play-installed: root.updating && root.installed && !Game.playing && Shell.crash-message == "";
     private property <bool> installed: Game.playable;
     private property <bool> compact: self.width < 1120px;
+    private property <bool> narrow: self.width < 860px;
+    changed narrow => { if !root.narrow { Shell.news-open = false; } }
     private property <bool> short-window: self.height < 510px;
 
     left := Rectangle {
         x: 0;
         y: 0;
         height: root.height;
-        width: root.width - news.width;
+        width: root.narrow ? root.width : root.width - news.width;
         private property <length> inset: Ink.page-inset(root.width);
         banner := Banner {
             visible: Updates.offer != "";
@@ -302,8 +306,12 @@ export component HomePage inherits Rectangle {
                     color: Shell.crash-message != "" ? Ink.gold : #a9c47e;
                 }
                 StateTitle {
-                    // Scale with the text column so long localized words fit beside the news panel.
-                    font-size: min(root.short-window ? 60px : root.compact ? 83px : 104px, available.width / 7.6);
+                    // Use 3 coarse width breakpoints matching the existing display-size range so
+                    // long localized words fit beside the news panel without re-rasterizing glyphs
+                    // on every pixel of drag-resize.
+                    font-size: (root.short-window || available.width < 630px) ? 60px
+                        : (root.compact || available.width < 790px) ? 83px
+                        : 104px;
                     vertical-stretch: 0;
                     line-height-factor: 0.92;
                     // Tight leading moves the last baseline closer to the edge of the text box.
@@ -343,16 +351,16 @@ export component HomePage inherits Rectangle {
 
                     launch := Action {
                         primary: true;
-                        horizontal-padding: 26px;
-                        height: 60px;
-                        size: 20px;
+                        horizontal-padding: root.short-window ? 20px : 26px;
+                        height: root.short-window ? 48px : 60px;
+                        size: root.short-window ? 17px : 20px;
                         label: Shell.crash-message != "" ? Locale.t("Play again") : Game.playing ? Locale.t("Playing") : root.updating ? Locale.t("Update and play") : root.installed ? Locale.t("Play Longshot") : Locale.t("Build Longshot");
                         enabled: !Game.busy && !Game.playing;
                         clicked => { if Shell.crash-message != "" { Game.play(); } else if root.updating { Game.update-version(true); } else if root.installed { Game.play(); } else { Game.begin-build(); } }
                     }
 
                     if root.can-play-installed: Action {
-                        horizontal-padding: 26px;
+                        horizontal-padding: root.short-window ? 18px : 26px;
                         height: launch.height;
                         size: 16px;
                         label: Locale.t("Play");
@@ -398,16 +406,21 @@ export component HomePage inherits Rectangle {
                     color: Ink.muted;
                     wrap: word-wrap;
                 }
+                if root.narrow: Action {
+                    label: Locale.t("News");
+                    quiet: true;
+                    clicked => { Shell.news-open = true; }
+                }
                 }
             }
         }
 
         facts := HorizontalLayout {
             x: left.inset;
-            y: left.height - self.height - (root.short-window ? 14px : 40px);
+            y: left.height - self.height - (root.short-window ? 12px : 40px);
             width: available.width;
             height: max(65px, self.min-height);
-            spacing: root.compact ? 12px : 24px;
+            spacing: root.narrow ? 8px : root.compact ? 12px : 24px;
 
             FactLink {
                 destination: Page.mods;
@@ -427,16 +440,17 @@ export component HomePage inherits Rectangle {
             }
 
             UpdateFact {
-                width: max((facts.width - 3 * facts.spacing) / 4, min(225px, facts.width * 0.45));
+                width: root.narrow ? (facts.width - 3 * facts.spacing) / 4 : max((facts.width - 3 * facts.spacing) / 4, min(225px, facts.width * 0.45));
             }
         }
     }
 
     news := SideCard {
+        visible: !root.narrow || Shell.news-open;
         x: root.width - self.width;
         y: 0;
         height: root.height;
-        width: Ink.detail-width(root.width);
+        width: root.narrow ? root.width : Ink.detail-width(root.width);
 
         VerticalLayout {
             spacing: 10px;
@@ -462,6 +476,12 @@ export component HomePage inherits Rectangle {
                     size: 14px;
                     label: Locale.t("All posts") + "  ↗";
                     clicked => { Shell.open-posts(); }
+                }
+                if root.narrow: Action {
+                    quiet: true;
+                    size: 14px;
+                    label: Locale.t("Close");
+                    clicked => { Shell.news-open = false; }
                 }
             }
         }

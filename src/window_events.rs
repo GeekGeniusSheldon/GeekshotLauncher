@@ -17,7 +17,9 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 pub fn bind(ui: &MainWindow, home: PathBuf) {
     // Winit delivers one event per file, even when a player drops a group in one gesture.
     let pending = Rc::new(RefCell::new(Vec::new()));
-    let timer = Timer::default();
+    let drop_timer = Timer::default();
+    let scale_timer = Timer::default();
+    let last_scale = Rc::new(RefCell::new(None));
     let weak = ui.as_weak();
     let mut last_cursor = None;
     ui.window().on_winit_window_event(move |_, event| {
@@ -29,16 +31,23 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
                 ui.set_controller_active(false);
             }
         }
-        if matches!(
-            event,
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-        ) {
+        if !scale_timer.running()
+            && matches!(
+                event,
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+            )
+        {
             let weak = weak.clone();
-            slint::Timer::single_shot(Duration::ZERO, move || {
-                if let Some(ui) = weak.upgrade() {
-                    scale_for_display(&ui);
-                }
-            });
+            let last_scale = last_scale.clone();
+            scale_timer.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(32),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        scale_for_display(&ui, &last_scale);
+                    }
+                },
+            );
         }
         let WindowEvent::DroppedFile(path) = event else {
             return EventResult::Propagate;
@@ -54,7 +63,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
         let pending = pending.clone();
         let weak = ui.as_weak();
         let home = home.clone();
-        timer.start(
+        drop_timer.start(
             TimerMode::SingleShot,
             Duration::from_millis(40),
             move || {
@@ -149,32 +158,69 @@ fn accepts_drop(ui: &MainWindow, page: Page) -> bool {
     }
 }
 
-// Use the available pixels for a ten-foot view on a TV or a maximized desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayScaleKey {
+    tv_mode: bool,
+    fullscreen: bool,
+    maximized: bool,
+    native_scale_bits: u32,
+    physical_size: (u32, u32),
+}
+
+pub(crate) fn target_scale_factor(
+    tv_mode: bool,
+    fullscreen: bool,
+    _maximized: bool,
+    native_scale: f32,
+    physical_size: (u32, u32),
+) -> f32 {
+    if tv_mode || fullscreen {
+        (physical_size.0 as f32 / 1280.0).min(physical_size.1 as f32 / 800.0)
+    } else {
+        native_scale
+    }
+}
+
+// Use the available pixels for a ten-foot view in TV mode or fullscreen.
+// Desktop windows (restored or maximized) keep the OS native DPI scale factor.
 // Pointer coordinates, keyboard focus and the renderer all use Slint's window scale.
-fn scale_for_display(ui: &MainWindow) {
+fn scale_for_display(ui: &MainWindow, last_applied: &RefCell<Option<DisplayScaleKey>>) {
     if std::env::var_os("SLINT_SCALE_FACTOR").is_some() {
         return;
     }
+    let tv_mode = ui.get_tv_mode();
     let window = ui.window();
-    let Some((size, scale)) = window.with_winit_window(|native| {
+    let Some((key, scale)) = window.with_winit_window(|native| {
         let size = native.inner_size();
-        let scale = if native.fullscreen().is_some() || native.is_maximized() {
-            (size.width as f32 / 1280.0).min(size.height as f32 / 800.0)
-        } else {
-            native.scale_factor() as f32
+        let fullscreen = native.fullscreen().is_some();
+        let maximized = native.is_maximized();
+        let native_scale = native.scale_factor() as f32;
+        let physical_size = (size.width, size.height);
+        let key = DisplayScaleKey {
+            tv_mode,
+            fullscreen,
+            maximized,
+            native_scale_bits: native_scale.to_bits(),
+            physical_size,
         };
-        (size, scale)
+        let scale =
+            target_scale_factor(tv_mode, fullscreen, maximized, native_scale, physical_size);
+        (key, scale)
     }) else {
         return;
     };
-    if scale <= 0.0 || (window.scale_factor() - scale).abs() < 0.01 {
+    if *last_applied.borrow() == Some(key) {
+        return;
+    }
+    *last_applied.borrow_mut() = Some(key);
+    if !scale.is_finite() || scale <= 0.0 || (window.scale_factor() - scale).abs() < 0.01 {
         return;
     }
     use slint::platform::WindowEvent;
     let _ = window.dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
         scale_factor: scale,
     });
-    let size = slint::PhysicalSize::new(size.width, size.height).to_logical(scale);
+    let size = slint::PhysicalSize::new(key.physical_size.0, key.physical_size.1).to_logical(scale);
     let _ = window.dispatch_event_with_result(WindowEvent::Resized { size });
 }
 
@@ -206,5 +252,43 @@ mod tests {
             &mut last
         ));
         assert!(desktop_input(&WindowEvent::Focused(false), &mut last));
+    }
+
+    #[test]
+    fn desktop_restored_and_maximized_keep_native_dpi() {
+        for native_scale in [1.0_f32, 1.5, 2.0] {
+            for maximized in [false, true] {
+                let scale =
+                    target_scale_factor(false, false, maximized, native_scale, (2880, 1800));
+                assert!((scale - native_scale).abs() < f32::EPSILON);
+            }
+        }
+    }
+
+    #[test]
+    fn fullscreen_uses_ten_foot_scale() {
+        let scale = target_scale_factor(false, true, false, 2.0, (3840, 2160));
+        assert!((scale - 2.7).abs() < 1e-5);
+
+        let scale_1080p = target_scale_factor(false, true, true, 1.5, (1920, 1080));
+        assert!((scale_1080p - 1.35).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tv_mode_uses_ten_foot_scale_even_before_fullscreen() {
+        let scale = target_scale_factor(true, false, false, 1.0, (2560, 1600));
+        assert!((scale - 2.0).abs() < 1e-5);
+
+        let scale_narrow = target_scale_factor(true, true, false, 1.0, (1280, 800));
+        assert!((scale_narrow - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn zero_physical_size_edge_cases() {
+        assert_eq!(target_scale_factor(false, true, false, 2.0, (0, 0)), 0.0);
+        assert_eq!(target_scale_factor(true, false, false, 1.5, (1920, 0)), 0.0);
+        assert_eq!(target_scale_factor(true, true, false, 1.0, (0, 1080)), 0.0);
+        assert_eq!(target_scale_factor(false, false, true, 2.0, (0, 0)), 2.0);
+        assert_eq!(target_scale_factor(false, false, false, 1.5, (0, 0)), 1.5);
     }
 }

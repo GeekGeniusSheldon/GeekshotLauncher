@@ -153,23 +153,38 @@ fn header(path: &Path) -> Option<[u8; 16]> {
     Some(head)
 }
 
+// The store's formats (Longshot's gpu/vk/spirv_pack.h): each pair's names and the version in
+// its headers. Format 2 keeps its blobs compressed, under names of its own, so one folder can
+// hold both: builds from before it still read format 1's.
+const STORE_FORMATS: [(&str, &str, u32); 2] = [
+    ("spirv.pack", "spirv.idx", 1),
+    ("spirv.zpack", "spirv.zidx", 2),
+];
+
+// One format's pack and index, when their headers are Longshot's and of one generation.
+fn store_pair(folder: &Path, pack: &str, idx: &str, version: u32) -> Option<[PathBuf; 2]> {
+    let (pack, idx) = (folder.join(pack), folder.join(idx));
+    let (p, i) = (header(&pack)?, header(&idx)?);
+    (&p[..4] == b"LSPK"
+        && &i[..4] == b"LSPI"
+        && p[4..8] == version.to_le_bytes()
+        && p[8..12] != [0; 4]
+        && p[4..12] == i[4..12])
+        .then_some([pack, idx])
+}
+
 // LONGSHOT_SHADER_STORE can point anywhere. The embedded magic, version and
-// shared generation identify Longshot's pair even in a directory of unrelated files.
+// shared generation identify Longshot's pairs even in a directory of unrelated files.
 fn store_files(folder: &Path) -> Result<Vec<PathBuf>> {
-    let pack = folder.join("spirv.pack");
-    let idx = folder.join("spirv.idx");
-    let (Some(p), Some(i)) = (header(&pack), header(&idx)) else {
-        return Ok(vec![]);
-    };
-    if &p[..4] != b"LSPK"
-        || &i[..4] != b"LSPI"
-        || p[4..8] != 1u32.to_le_bytes()
-        || p[8..12] == [0; 4]
-        || p[4..12] != i[4..12]
-    {
-        return Ok(vec![]);
+    let mut files: Vec<PathBuf> = STORE_FORMATS
+        .iter()
+        .filter_map(|&(pack, idx, version)| store_pair(folder, pack, idx, version))
+        .flatten()
+        .collect();
+    if files.is_empty() {
+        return Ok(files);
     }
-    let mut files = vec![pack, idx];
+    // The prepared program caches beside a store keep format 1's names in both formats.
     for file in children(folder)? {
         let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -384,6 +399,50 @@ mod tests {
         fs::write(folder.join("spirv.pack"), b"private document")?;
         clear(t.path(), &work, Some(&folder), &folder)?;
         assert_eq!(fs::read(folder.join("spirv.pack"))?, b"private document");
+        Ok(())
+    }
+
+    #[test]
+    fn compressed_store_is_cleared_with_or_without_the_uncompressed_one() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let work = t.path().join("work");
+        let folder = work.join("longshot-builder/shader-store");
+        fs::create_dir_all(&folder)?;
+        let write = |name: &str, magic: &[u8], word: u32, rest: u64| {
+            let mut head = magic.to_vec();
+            head.extend(word.to_le_bytes());
+            head.extend(rest.to_le_bytes());
+            fs::write(folder.join(name), head)
+        };
+        let copy = "spirv.pack.programs-00000000000000a1";
+        let compressed = || -> std::io::Result<()> {
+            write("spirv.zpack", b"LSPK", 2, 17)?;
+            write("spirv.zidx", b"LSPI", 2, 17)?;
+            write(copy, b"HSP1", 17, 0xa1)
+        };
+        compressed()?;
+        let files = |folder: &Path| -> Result<Vec<String>> {
+            let mut names: Vec<_> = store_files(folder)?
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            Ok(names)
+        };
+        assert_eq!(files(&folder)?, [copy, "spirv.zidx", "spirv.zpack"]);
+        write("spirv.pack", b"LSPK", 1, 18)?;
+        write("spirv.idx", b"LSPI", 1, 18)?;
+        assert_eq!(
+            files(&folder)?,
+            ["spirv.idx", "spirv.pack", copy, "spirv.zidx", "spirv.zpack"]
+        );
+        clear(t.path(), &work, Some(&folder), &folder)?;
+        assert!(files(&folder)?.is_empty());
+        assert!(!folder.join("spirv.zpack").exists());
+        // A version that is not the name's own is not taken for Longshot's.
+        write("spirv.zpack", b"LSPK", 1, 17)?;
+        write("spirv.zidx", b"LSPI", 1, 17)?;
+        assert!(files(&folder)?.is_empty());
         Ok(())
     }
 

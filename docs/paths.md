@@ -66,7 +66,7 @@ These folders are relative to the builder cache root. The launcher names it to e
 | `builds/<instance-key>/` | Build cache for new work. Holds the build lock, generated `exefs/`, `image/`, `gen/`, `build/`, timing data, build log and game-folder reference |
 | `work/<instance-key>/` | Earlier build cache. A builder can reuse an existing instance here, including with older builder releases |
 | `store/compile/`, `store/lifts/` | Objects and translations shared across builds |
-| `shader-store/` | Shared shader packs. `LONGSHOT_SHADER_STORE` can override the location |
+| `shader-store/` | Shared shader packs: `spirv.zpack` and `spirv.zidx` (compressed), and `spirv.pack` and `spirv.idx` for builds from before them. Storage counts and clears both. `LONGSHOT_SHADER_STORE` can override the location |
 | `tools/`, `sources/`, `runtimes/` | Tools, unpacked sources and optional vendor upscaler files |
 | `mods/` | The builder's mod store. Where the launcher manages it, files live under the data root |
 

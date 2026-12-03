@@ -17,7 +17,14 @@ const OWNER: &str = ".longshot-launcher-owner";
 pub(crate) const FETCH_LOCK: &str = ".launcher-fetch.lock";
 
 pub(super) fn tool_file(name: &std::ffi::OsStr) -> bool {
-    name == super::process::executable()
+    let program = super::process::executable();
+    // The builder's self-update keeps the program it replaced as `.old`, written through `.old.part`.
+    let replaced = name
+        .to_str()
+        .and_then(|name| name.strip_prefix(program))
+        .is_some_and(|suffix| matches!(suffix, ".old" | ".old.part"));
+    replaced
+        || name == program
         || name == super::upscaler::LIBRARY
         || matches!(
             name.to_str(),
@@ -27,6 +34,7 @@ pub(super) fn tool_file(name: &std::ffi::OsStr) -> bool {
                     | ".longshot-builder.lock"
                     | "launcher-instance.json"
                     | "longshot_release.json"
+                    | "longshot_self_update.json"
                     | "source.json"
                     | "builder-linux-x64.json"
                     | "builder-windows-x64.json"
@@ -518,6 +526,15 @@ mod tests {
         assert!(removable(home.path(), &folder).is_err());
         assert!(folder.join("my-notes.txt").is_file());
         fs::remove_file(folder.join("my-notes.txt"))?;
+        assert!(removable(home.path(), &folder).is_ok());
+        // What the builder's self-update leaves is the version's own.
+        for left in [
+            "longshot_self_update.json".to_owned(),
+            format!("{}.old", executable()),
+            format!("{}.old.part", executable()),
+        ] {
+            fs::write(folder.join(left), [])?;
+        }
         assert!(removable(home.path(), &folder).is_ok());
         fs::write(newer.join(executable()), [])?;
         assert!(

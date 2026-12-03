@@ -184,6 +184,7 @@ def main():
         check_desktop_names()
         check_interface_glyphs()
         subprocess.run([sys.executable, "-I", "scripts/translations.py"], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-I", "scripts/build_tools.py", "check"], cwd=ROOT, check=True)
         subprocess.run(["cargo", "test", "--locked"], cwd=ROOT, check=True)
 
 

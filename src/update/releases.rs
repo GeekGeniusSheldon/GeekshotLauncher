@@ -132,6 +132,12 @@ fn body(url: &str) -> Result<ureq::Body> {
     Ok(get(url)?.into_body())
 }
 
+/// A file's body to be read as a stream (HTTPS only; the forge's through its edge first). The caller checks what it
+/// reads: this one says nothing of its size or digest.
+pub fn open(url: &str) -> Result<ureq::Body> {
+    body(url)
+}
+
 fn bytes(url: &str, max: u64) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     body(url)?

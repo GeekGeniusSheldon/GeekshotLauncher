@@ -159,8 +159,9 @@ pub(super) fn ready(
             &request.profile,
         ),
         Operation::Review => {
-            ui.global::<Game>()
-                .set_status("All mod permissions are up to date.".into());
+            let g = ui.global::<Game>();
+            g.set_status(crate::i18n::key("All mod permissions are up to date.").into());
+            g.set_status_error(false);
             Ok(())
         }
         Operation::Build => wizard::build(ui, home, work),

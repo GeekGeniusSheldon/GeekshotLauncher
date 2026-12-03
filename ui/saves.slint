@@ -3,7 +3,8 @@ import { EditableTitle } from "editable-title.slint";
 import { ScrollView, PageList } from "scroll-view.slint";
 import { Players, SlotRow } from "player-model.slint";
 import { Game } from "game-model.slint";
-import { Action, Ink, Locale, PageActionHeader } from "widgets.slint";
+import { Shell } from "shell-model.slint";
+import { Action, Ink, Locale, PageActionHeader, Page } from "widgets.slint";
 import {
     FooterAction,
     EmptyStateCard,
@@ -17,6 +18,7 @@ import {
     Label,
     Rule,
     ListCard,
+    EmptyKind,
 } from "game-controls.slint";
 
 import { QuestStrip, QuestChart } from "save-marks.slint";
@@ -139,6 +141,7 @@ export component SavePage inherits HorizontalLayout {
             GameAction {
                 icon: @image-url("icons/plus.svg");
                 text: Locale.t("New save");
+                primary: true;
                 compact: root.width < 1120px;
                 enabled: !Players.busy;
                 clicked => { Players.action("new-save",""); }
@@ -174,7 +177,18 @@ export component SavePage inherits HorizontalLayout {
                     inspected: i == root.index;
                     picked => { root.selected-id = s.id; }
                 }
-                if !root.has-save: EmptyStateCard {
+                if !root.has-save && Game.version-rows.length == 0: EmptyStateCard {
+                    kind: EmptyKind.warning;
+                    title: Locale.t("No version installed");
+                    detail: Locale.t("Saves come from a game version. Add a version, play it, and its saves show up here.");
+
+                    GameAction {
+                        text: Locale.t("Add version");
+                        primary: true;
+                        clicked => { Shell.navigate(Page.versions); }
+                    }
+                }
+                if !root.has-save && Game.version-rows.length > 0: EmptyStateCard {
                     title: Locale.t("No saves yet");
                     detail: Locale.t("Start a game or import a save for this profile.");
                 }

@@ -1,4 +1,5 @@
 import { Pressable, ProgressBar } from "widgets.slint";
+import { ErrorCard, ProblemTitle } from "error-card.slint";
 import { Preferences } from "settings-model.slint";
 import { ModuleCards } from "build-modules.slint";
 import { SourcePicker } from "source-chooser.slint";
@@ -17,6 +18,8 @@ import {
     Kicker,
     Rule,
     SidePanel,
+    PullCard,
+    WarningLine,
 } from "game-controls.slint";
 import { Ink, Locale } from "widgets.slint";
 import { Game, GameStep } from "game-model.slint";
@@ -273,7 +276,7 @@ component VersionChoice inherits VerticalLayout {
         current-value <=> Game.pull-choice;
         selected(tag) => { Game.number = tag; Game.warning = ""; Game.pending-tag = ""; Game.source-approved = false; }
     }
-    if !root.earlier && (!root.pull || Game.pending-tag != ""): BuildValue {
+    if !root.earlier && !root.pull: BuildValue {
         value: root.pinned ? (Game.install-tag != "" ? Game.install-tag : Game.update-target) : Game.pending-tag != "" ? Game.pending-tag : Game.tools-tag != "" ? Game.tools-tag
             : Game.track == "Main" ? Locale.t("Latest main commit") : Game.track == "Nightly" ? Locale.t("Latest nightly build") : Locale.t("Latest stable release");
     }
@@ -409,36 +412,21 @@ component SourceText inherits VerticalLayout {
         }
     }
 
-    if Game.warning != "": VerticalLayout {
-        padding-top: 10px;
-        padding-bottom: 8px;
-        spacing: 16px;
-
-        Note {
-            text: Game.warning;
-            color: Ink.mustard;
-        }
-
-        CheckBox {
-            text: Locale.t("I want to build and run this commit");
-            checked <=> Game.source-approved;
-        }
-
-        if Game.confirm-number != "": TextField {
-            placeholder-text: Locale.t("Confirm PR number");
-            text <=> Game.typed-number;
-        }
-    }
-    if !Game.busy && Game.status != "": Note {
+    if !Game.busy && Game.status != "" && Game.problem-kind == "" && !Game.status-error: Note {
         text: Game.status;
         color: Game.file-error ? #f4a487 : Ink.sand;
+    }
+    // (other errors; a pull request's builder that isn't published yet shows under its approval box)
+    if !Game.busy && Game.status != "" && Game.problem-kind == "" && Game.status-error: ErrorCard {
+        title: ProblemTitle.of(Game.problem-kind, Locale.t("Something went wrong"));
+        text: Game.status;
+        log-height: 60px;
     }
 }
 
 export component FilesStep inherits Rectangle {
     private property <bool> welcome:Game.step == GameStep.welcome;
     private property <bool> checked:Game.step == GameStep.settings;
-    private property <bool> show-file-progress: !root.checked && Game.source-path != "" && (Game.busy || Game.tools-busy);
     private property <{
         source: string,
         work: string,
@@ -571,10 +559,10 @@ export component FilesStep inherits Rectangle {
                                         private property <bool> preparing: Game.busy && !Game.checking-file && !Game.tools-ready;
                                         private property <bool> installed: Game.tools-ready || root.checked || (Game.busy && Game.checking-file);
                                         Note {
-                                            text: installed ? Locale.t("Installed on this PC") : preparing && Game.status != "" ? Game.status : Game.tools-note;
+                                            text: installed ? Locale.t("Installed on this PC") : preparing && Game.status != "" ? Locale.t(Game.status) : Game.tools-note;
                                             color: installed ? Ink.sage : Game.tools-failed ? Ink.russet : Ink.sand;
                                         }
-                                        if (Game.tools-busy || preparing) && !root.show-file-progress: ProgressBar {
+                                        if Game.tools-busy || preparing: ProgressBar {
                                             fraction: Game.tools-busy ? Game.tools-fraction : Game.check-fraction;
                                         }
                                         if Game.tools-failed: GameAction {
@@ -593,20 +581,17 @@ export component FilesStep inherits Rectangle {
                                         Note {
                                             text: root.checked ? Locale.t("Verified")
                                                 : verifying ? Locale.t("Checking game file…")
-                                                : Game.file-error && !root.show-file-progress ? Locale.t("Check failed")
+                                                : Game.file-error && !Game.busy ? Locale.t("Check failed")
                                                 : Game.source-path == "" ? Locale.t("Choose a file")
-                                                : Game.tools-failed ? Locale.t("Retry download")
-                                                : Game.tools-busy && Game.tools-note != "" ? Locale.t(Game.tools-note)
-                                                : Game.busy && Game.status != "" ? Locale.t(Game.status)
-                                                : root.show-file-progress ? Locale.t("Preparing to check…")
                                                 : Game.warning != "" && (!Game.source-approved || Game.typed-number != Game.confirm-number) ? Locale.t("Review this version")
                                                 : Game.install-tag == "" && Game.track == "Earlier release" && Game.release-choice == "" ? Locale.t("Choose version")
                                                 : Game.install-tag == "" && Game.track == "Pull request" && Game.number == "" ? Locale.t("Choose an open pull request")
                                                 : Locale.t("File selected");
                                             color: root.checked ? Ink.sage : Game.file-error ? Ink.russet : Ink.sand;
                                         }
-                                        if root.show-file-progress: ProgressBar {
-                                            fraction: Game.tools-busy && !verifying ? Game.tools-fraction : Game.check-fraction;
+                                        // (the download and a pull request's build are the Download row's)
+                                        if verifying: ProgressBar {
+                                            fraction: Game.check-fraction;
                                         }
                                     }
                                 }
@@ -621,6 +606,46 @@ export component FilesStep inherits Rectangle {
                                         preferred-height: 30px;
                                         enabled: Preferences.can-change-folders;
                                         clicked => { Game.folders-open = true; }
+                                    }
+                                }
+                                // (a pull request's details, its warning and the box that approves it come after the folder
+                                // choice, in the order they are read and tabbed to)
+                                if Game.warning != "": VerticalLayout {
+                                    padding-top: 14px;
+                                    spacing: 12px;
+
+                                    if Game.pr-number != "": PullCard {
+                                        number: Game.pr-number;
+                                        name: Game.pr-name;
+                                        by: Game.pr-by;
+                                        approved: Game.pr-approved;
+                                    }
+
+                                    if Game.pr-number != "": WarningLine {
+                                        text: Locale.t("Runs this pull request's code on your PC. Back up your saves.");
+                                    }
+
+                                    // (main's commit has no card: its sentence says which commit and where the builder comes from)
+                                    if Game.pr-number == "": Note {
+                                        text: Game.warning;
+                                        color: Ink.mustard;
+                                    }
+
+                                    CheckBox {
+                                        text: Locale.t("Build and run this commit");
+                                        checked <=> Game.source-approved;
+                                    }
+
+                                    if Game.confirm-number != "": TextField {
+                                        placeholder-text: Locale.t("Confirm PR number");
+                                        text <=> Game.typed-number;
+                                    }
+
+                                    // (why this version's builder can't be had yet, under the box that asked for it)
+                                    if !Game.busy && Game.status != "" && Game.problem-kind != "": ErrorCard {
+                                        title: ProblemTitle.of(Game.problem-kind, Locale.t("Something went wrong"));
+                                        text: Game.status;
+                                        log-height: 60px;
                                     }
                                 }
 
@@ -648,6 +673,11 @@ export component FilesStep inherits Rectangle {
                             sidebar-action: true;
                             enabled: !Game.busy && (root.checked || Game.file-error) && Game.license == "" && !Game.folders-open;
                             clicked => { if Game.file-error { Game.retry-check(); } else { Game.start(); } }
+                        }
+                        if !root.welcome && Game.file-error && Game.problem-link != "": GameAction {
+                            text: Locale.t("Open on the forge");
+                            quiet: true;
+                            clicked => { Game.open-note-link(Game.problem-link); }
                         }
                         if !root.welcome: GameAction {
                             text: Locale.t("Back");

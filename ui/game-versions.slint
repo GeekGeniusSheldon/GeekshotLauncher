@@ -4,6 +4,7 @@ import { ModuleCards } from "build-modules.slint";
 import { VersionEntry } from "version-entry.slint";
 import { ReleaseNotesPage } from "game-notes.slint";
 import { PageList } from "scroll-view.slint";
+import { ErrorCard, ProblemTitle } from "error-card.slint";
 import { Ink, Locale, PageActionHeader } from "widgets.slint";
 import { Game, GameStep, VersionRow } from "game-model.slint";
 import {
@@ -17,6 +18,7 @@ import {
     Rule,
     SidePanel,
     Fact,
+    PullCard,
 } from "game-controls.slint";
 
 export component TrackMenu inherits Rectangle {
@@ -179,6 +181,7 @@ export component VersionsPage inherits Rectangle {
                         text: Locale.t("Add version");
                         compact: root.width < 1120px;
                         enabled: !Game.busy;
+                        primary: true;
                         clicked => {
                             Shell.anchor-x = self.absolute-position.x + self.width;
                             Shell.anchor-y = self.absolute-position.y + self.height;
@@ -219,9 +222,14 @@ export component VersionsPage inherits Rectangle {
                     }
                 }
 
-                if Game.status != "": Note {
+                if Game.status != "" && !Game.status-error: Note {
                     text: Game.status;
                     font-size: 13px;
+                }
+                if Game.status != "" && Game.status-error: ErrorCard {
+                    title: ProblemTitle.of(Game.problem-kind, Locale.t("Something went wrong"));
+                    text: Game.status;
+                    log-height: 90px;
                 }
                 if Preferences.previous-files-available: Rectangle {
                     border-radius: 9px;
@@ -263,6 +271,12 @@ export component VersionsPage inherits Rectangle {
                     font-size: 28px;
                 }
 
+                // (a pull request's or a main build's commit, small, under "PR #2822" or "Main")
+                if root.inspected >= 0 && root.entry.subtitle != "": Note {
+                    text: root.entry.subtitle;
+                    font-size: 13px;
+                }
+
                 if root.inspected < 0: Note {
                     text: Locale.t("Add a version to play Longshot on this PC.");
                 }
@@ -286,6 +300,14 @@ export component VersionsPage inherits Rectangle {
                                 value: root.entry.size;
                             }
                         }
+                        // A pull request version says what it is, as the Add dialog did: its title, who and which commit,
+                        // who vouches.
+                        if root.inspected >= 0 && root.entry.pr-name != "": PullCard {
+                            number: root.entry.pr-number;
+                            name: root.entry.pr-name;
+                            by: root.entry.pr-by;
+                            approved: root.entry.pr-approved;
+                        }
                         if root.inspected >= 0: VerticalLayout {
                             padding-top: 24px;
                             padding-bottom: 16px;
@@ -300,7 +322,8 @@ export component VersionsPage inherits Rectangle {
                                 enabled: !Game.busy && !Game.playing;
                             }
                         }
-                        if root.inspected >= 0: GameAction {
+                        // (a pull request or a main build has no release notes: it is a commit, not a release)
+                        if root.inspected >= 0 && root.entry.track != "Pull request" && root.entry.track != "Main": GameAction {
                             text: Locale.t("Release notes") + "  ›";
                             align-left: true;
                             quiet: true;
@@ -321,7 +344,7 @@ export component VersionsPage inherits Rectangle {
                     padding-top: 8px;
                     spacing: 10px;
                     GameAction {
-                        text: root.has-update ? Locale.t("Update and play") : root.inspected >= 0 ? Locale.t("Play") + " " + root.entry.tag : Locale.t("Build Longshot");
+                        text: root.has-update ? Locale.t("Update and play") : root.inspected >= 0 ? Locale.t("Play") + " " + root.entry.title : Locale.t("Build Longshot");
                         primary: true;
                         sidebar-action: true;
                         enabled: !Game.busy && !Game.playing;

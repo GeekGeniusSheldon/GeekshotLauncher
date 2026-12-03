@@ -129,12 +129,16 @@ pub(super) fn worker(
                         return;
                     }
                     let g = ui.global::<Game>();
-                    if check.is_some()
-                        && let Some(value) = fraction
-                    {
-                        g.set_check_fraction(value);
+                    if check.is_some() {
+                        match fraction {
+                            Some(value) => g.set_check_fraction(value),
+                            // (a step that counts nothing does not keep the last one's full bar)
+                            None if !g.get_checking_file() => g.set_check_fraction(-1.),
+                            None => {}
+                        }
                     }
                     g.set_status(msg.into());
+                    g.set_status_error(false);
                 });
             })
         }))
@@ -195,6 +199,14 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
     let g = ui.global::<Game>();
     let report_ui = ui.global::<crate::BuildReport>();
     g.set_busy(false);
+    // A local build that stopped says which step did, and links its pull request or commit.
+    let local = result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<super::local_builder::LocalBuildError>());
+    let local_build = local.is_some();
+    g.set_problem_link(local.map(|u| u.link.as_str().into()).unwrap_or_default());
+    g.set_problem_kind(local.map(|u| u.problem_kind().into()).unwrap_or_default());
     match result {
         Ok(Progress::ModTrust(request, grant)) => {
             if let Err(error) = super::mod_review::ready(ui, home_dir, state, request, grant) {
@@ -209,9 +221,16 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
                     .unwrap_or_default()
                     .into(),
             );
+            let note = s.note.as_ref();
+            let (number, name) = note.map_or(("", ""), |n| n.number_and_name());
+            g.set_pr_number(number.into());
+            g.set_pr_name(name.into());
+            g.set_pr_by(note.map_or("", |n| n.by.as_str()).into());
+            g.set_pr_approved(note.is_some_and(|n| n.approved()));
             g.set_source_approved(false);
             g.set_typed_number("".into());
             g.set_status("".into());
+            g.set_status_error(false);
             g.set_pending_tag(s.tag.clone().into());
             state.guard().review = Some(Target::Source(s));
         }
@@ -233,6 +252,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             state.guard().prepared = Some(*p);
             g.set_step(crate::GameStep::Settings);
             g.set_status("".into());
+            g.set_status_error(false);
         }
         Ok(Progress::Removed(kept)) => {
             g.set_confirming_removal(false);
@@ -252,6 +272,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             }
             if !in_storage {
                 g.set_status(crate::i18n::lookup(&language, "Version removed.").into());
+                g.set_status_error(false);
                 g.invoke_show_home();
             }
             refresh(ui, home_dir);
@@ -262,6 +283,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
         Ok(Progress::Message(msg)) => {
             refresh(ui, home_dir);
             g.set_status(msg.into());
+            g.set_status_error(false);
         }
         Ok(Progress::Problem { why, report }) => {
             g.set_play_after_build(false);
@@ -273,6 +295,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             report_ui.set_reporting(false);
             report_ui.set_report_status("".into());
             g.set_status(why.into());
+            g.set_status_error(true);
             g.set_step(crate::GameStep::Problem);
         }
         Ok(Progress::Built(duration)) => {
@@ -297,6 +320,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
             super::info::invalidate();
             g.set_step(crate::GameStep::Ready);
             g.set_status("".into());
+            g.set_status_error(false);
             refresh(ui, home_dir);
             if play && ui.get_page() == crate::Page::Build && !g.get_playing() {
                 g.invoke_play_completed_build();
@@ -304,8 +328,10 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
         }
         Err(error) => {
             g.set_play_after_build(false);
+            // (a build of a pull request that stopped is the build's, not a failed file check)
             g.set_file_error(
                 g.get_step() == crate::GameStep::Files
+                    && !local_build
                     && error
                         .downcast_ref::<super::process::BuilderFailure>()
                         .is_none_or(|failure| failure.is_file_error()),
@@ -328,6 +354,7 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
                 refresh(ui, home_dir);
             }
             g.set_status(format!("{error:#}").into());
+            g.set_status_error(true);
         }
     }
 }
@@ -507,6 +534,7 @@ mod tests {
             warning: format!("#{number} {title}"),
             unapproved: None,
             label: format!("#{number} · {title}"),
+            note: None,
         };
         // The box changes and the worker starts a lookup of what it reads then.
         let type_in = |text: &str| {

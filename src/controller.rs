@@ -167,6 +167,11 @@ fn dispatch(ui: &MainWindow, input: Press) {
             return;
         }
         Press::Back => (Key::Escape, None),
+        // (on Mods, Y grabs the focused mod to move it: the row's key handler takes Menu, as it takes the keyboard's)
+        Press::Save if ui.get_page() == Page::Mods && shortcuts_available(ui) => {
+            key(ui, Key::Menu);
+            return;
+        }
         Press::Version | Press::Save => {
             if ui.get_page() == Page::Home && shortcuts_available(ui) {
                 ui.global::<Shell>().set_popup(if input == Press::Version {

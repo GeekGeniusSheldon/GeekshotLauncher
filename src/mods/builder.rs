@@ -38,6 +38,21 @@ impl std::fmt::Display for MissingTools {
 
 impl std::error::Error for MissingTools {}
 
+/// A failure the builder named: its code (`refused`, `not_found`, `no_game`, `needs_trust`...) and its own words.
+#[derive(Debug)]
+pub(super) struct Refused {
+    pub(super) code: String,
+    pub(super) text: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 fn answer(output: Output) -> Result<(Value, String)> {
     let raw = String::from_utf8_lossy(&output.stdout);
     for line in raw.lines().rev() {
@@ -57,13 +72,17 @@ fn answer(output: Output) -> Result<(Value, String)> {
             Some(true) if output.status.success() => {
                 return Ok((doc["result"].clone(), names(&doc["notes"]).join("\n")));
             }
-            Some(false) => bail!(
-                "{}",
-                doc["error"]["text"]
-                    .as_str()
-                    .or(doc["error"]["code"].as_str())
-                    .unwrap_or("The mod command failed.")
-            ),
+            Some(false) => {
+                return Err(Refused {
+                    code: field(&doc["error"], "code").to_owned(),
+                    text: doc["error"]["text"]
+                        .as_str()
+                        .or(doc["error"]["code"].as_str())
+                        .unwrap_or("The mod command failed.")
+                        .to_owned(),
+                }
+                .into());
+            }
             _ => (),
         }
     }
@@ -110,8 +129,15 @@ pub(super) fn run(
 pub(super) const ACTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 fn command_timeout(words: &[OsString]) -> std::time::Duration {
+    // (reads answer fast: a hung builder must not keep every button on the page disabled for the long action limit)
+    let second = words.get(1).and_then(|w| w.to_str());
     match words.first().and_then(|w| w.to_str()) {
-        Some("installed" | "sources" | "plan") => std::time::Duration::from_secs(60),
+        Some("installed" | "resolve" | "permissions" | "tags" | "settings") => {
+            std::time::Duration::from_secs(60)
+        }
+        Some("search" | "details") => std::time::Duration::from_secs(120),
+        Some("source") if second == Some("list") => std::time::Duration::from_secs(60),
+        Some("source") => std::time::Duration::from_secs(5 * 60),
         _ => ACTION_TIMEOUT,
     }
 }

@@ -4,6 +4,7 @@ import { GaugeArc } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ReleaseBody } from "game-notes.slint";
 import { ScrollView } from "scroll-view.slint";
+import { ErrorCard, ProblemTitle } from "error-card.slint";
 import { BuildReport, Game, GameStep } from "game-model.slint";
 import { Ink, Locale } from "widgets.slint";
 import {
@@ -122,8 +123,8 @@ export component BuildProgress inherits Rectangle {
                     }
                 }
 
-                Note {
-                    text: root.problem ? Game.status : root.done ? Locale.t("Built and installed. Your game is ready to play.") : Locale.t("You can keep using your PC while Longshot builds your game.");
+                if !root.problem: Note {
+                    text: root.done ? Locale.t("Built and installed. Your game is ready to play.") : Locale.t("You can keep using your PC while Longshot builds your game.");
                     font-size: 17px;
                     color: Ink.text;
                 }
@@ -143,11 +144,23 @@ export component BuildProgress inherits Rectangle {
                         clicked => { Game.start(); }
                     }
 
+                    if Game.problem-link != "": GameAction {
+                        text: Locale.t("Open on the forge");
+                        enabled: !BuildReport.reporting;
+                        clicked => { Game.open-note-link(Game.problem-link); }
+                    }
+
                     GameAction {
                         text: Locale.t("Review build settings");
                         enabled: !BuildReport.reporting;
                         clicked => { Game.step = GameStep.settings; Game.status = ""; }
                     }
+                }
+                // (what went wrong sits here, below the actions, and not in the side panel)
+                if root.problem && Game.status != "": ErrorCard {
+                    title: ProblemTitle.of(Game.problem-kind, Locale.t("Build stopped"));
+                    text: Game.status;
+                    log-height: root.height < 720px ? 80px : 150px;
                 }
                 if !root.problem: VerticalLayout {
                     padding-top: root.done ? 0px : 12px;
@@ -218,12 +231,6 @@ export component BuildProgress inherits Rectangle {
                             if Game.stage-rows.length == 0 && !Game.finalizing: Note {
                                 text: root.done ? Locale.t("Build finished.") : Game.status;
                             }
-                        }
-                        if root.problem: Note {
-                            text: Game.status;
-                            color: Ink.sand;
-                            font-family: "monospace";
-                            font-size: 13px;
                         }
                         VerticalLayout {
                             padding-top: 10px;

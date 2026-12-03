@@ -16,7 +16,7 @@ import { ModalLayer, DialogCard, DialogBody, DialogTitle } from "modal-layer.sli
 import { Palette } from "std-widgets.slint";
 import { ScrollView as NativeScrollView } from "std-widgets.slint";
 
-import { Page, Ink, Locale, Action, Kicker, ColourStripe, ProgressBar } from "widgets.slint";
+import { Page, Ink, Locale, Action, Kicker, ColourStripe, ProgressBar, ReorderMath } from "widgets.slint";
 import {
     Game,
     GamePage,
@@ -53,7 +53,7 @@ export { BuildReport, BuildStageRow, ReleaseNote } from "game-model.slint";
 export { ImportSource } from "player-model.slint";
 import { MenuValues } from "menu.slint";
 export { MenuValues }
-import { Mods, ModRow, ModsPage, ModReviewDialog } from "mods.slint";
+import { Mods, ModRow, ModSetting, ChipLine, ReviewPart, ModsPage, ModReviewDialog, ModsReviewDialog, RepositorySheet } from "mods.slint";
 import { LogEntry, LogSession } from "log-viewer.slint";
 import { Logbook, LogsPage } from "logs.slint";
 export {
@@ -72,6 +72,7 @@ export {
     GraphicsDriver,
     DriverStep,
     Locale,
+    ReorderMath,
     PlayerRow,
     SlotRow,
     TagRow,
@@ -87,6 +88,9 @@ export {
     LogSession,
     Mods,
     ModRow,
+    ModSetting,
+    ChipLine,
+    ReviewPart,
 }
 export { ShortcutTrustWindow } from "shortcut-trust.slint";
 export { SetupWindow } from "setup.slint";
@@ -219,6 +223,7 @@ export component MainWindow inherits Window {
         || Preferences.changing-folder || Preferences.romfs-open || Preferences.dlss5-replace != "" || Updates.applying || root.asking-to-stop;
     private property <bool> shortcuts-available: !root.header-disabled && Shell.popup == Popup.closed && !Game.show-notes && !Updates.show-notes;
     private property <Page> home-destination: Game.playing ? Page.launch : Page.home;
+    private property <bool> mods-grabbed: root.page == Page.mods && Mods.grabbing;
     private property <bool> home-shortcuts: root.shortcuts-available && root.page == Page.home;
     private property <length> content-bottom: hints.y;
     changed content-bottom => { MenuValues.content-bottom = root.content-bottom; }
@@ -533,15 +538,8 @@ export component MainWindow inherits Window {
         if Game.folders-open && !Preferences.changing-folder: BuildFolders { }
         if Game.license != "": ModuleDialog { }
         if Game.confirming-removal: RemoveVersionDialog { }
-        if Mods.review != "": ModReviewDialog {
-            title: Mods.reviewing-permissions ? Locale.t("Allow mod permissions?") : Mods.selected-name == "" ? Locale.t("Confirm changes") : Mods.selected-name;
-            details: Mods.review;
-            status: Mods.status;
-            busy: Mods.busy;
-            confirm-label: Mods.reviewing-permissions ? Locale.t("Allow") : Locale.t("Confirm");
-            cancel-review => { Mods.action("cancel"); }
-            confirm-review => { Mods.action("confirm"); }
-        }
+        if Mods.sheet-open: RepositorySheet { }
+        if Mods.review != "": ModsReviewDialog { }
         if Game.mod-trust-review != "": ModReviewDialog {
             title: Locale.t("Allow mod permissions?");
             details: Game.mod-trust-review;
@@ -611,7 +609,18 @@ export component MainWindow inherits Window {
 
             HintKey {
                 key-label: "A";
-                label: root.home-shortcuts && Game.playable ? Locale.t("Play") : Locale.t("Select");
+                label: root.home-shortcuts && Game.playable ? Locale.t("Play")
+                    : root.mods-grabbed ? Locale.t("Drop") : Locale.t("Select");
+            }
+
+            // (a mod held for moving: its keys are the hints)
+            if root.mods-grabbed: HintKey {
+                key-label: "↑↓";
+                label: Locale.t("Move");
+            }
+            if root.page == Page.mods && root.shortcuts-available && !Mods.grabbing && Mods.section == "installed" && !Mods.basic && Mods.own-count > 1: HintKey {
+                key-label: "Y";
+                label: Locale.t("Reorder");
             }
 
             if root.home-shortcuts: HintKey {
@@ -624,7 +633,7 @@ export component MainWindow inherits Window {
             }
             if !root.home-shortcuts: HintKey {
                 key-label: "B";
-                label: Locale.t("Back");
+                label: root.mods-grabbed ? Locale.t("Cancel") : Locale.t("Back");
             }
             if root.home-shortcuts && (!root.narrow || Shell.news-open): HintKey {
                 key-label: "R";

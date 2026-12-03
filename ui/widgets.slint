@@ -10,6 +10,8 @@ export global Typography {
         Locale.language == "ja" ? "Longshot Display JP" :
         Locale.language == "ko" ? "Longshot Display KR" : brand-family;
     out property <int> display-weight: 900;
+    // A monospace family this PC has, by its name (Slint does not resolve "monospace"): keys, hashes, logs, code.
+    in property <string> mono-family: "monospace";
     out property <float> display-tracking: -0.015;
 }
 
@@ -57,6 +59,9 @@ export global Locale {
     in property <string> language;
     pure callback fill(string, string, string) -> string;
     pure callback lookup(string, string) -> string;
+    // An error's summary (its first line) and the rest of it (a log tail), for the error card.
+    pure callback first-line(string) -> string;
+    pure callback after-first-line(string) -> string;
     public pure function t(source: string) -> string {
         return language == "" || language == "en" ? source : lookup(language, source);
     }
@@ -71,8 +76,13 @@ export component Pressable inherits FocusScope {
     out property <bool> hovered: hit.has-hover;
     callback activate();
     callback pointer-activate();
+    // A row's own keys, asked first: true when it took the key (Return and Space then do not activate).
+    callback key-hook(KeyEvent) -> bool;
     pointer-activate => { root.activate(); }
     key-pressed(event) => {
+        if root.key-hook(event) {
+            return accept;
+        }
         if event.text == Key.Return || event.text == " " {
             root.activate();
             return accept;
@@ -88,6 +98,206 @@ export component Pressable inherits FocusScope {
             root.pointer-activate();
         }
     }
+}
+
+// The reorder list's index math, answered by the launcher's own tested code (src/mods/reorder.rs).
+export global ReorderMath {
+    // The place a row dragged to this top edge lands on: its top, the stride (row and gap), the rows in the list.
+    pure callback target(length, length, int) -> int;
+    // The place row `row` shows while row `from` is held over place `to`.
+    pure callback slot(int, int, int) -> int;
+}
+
+// A list whose rows are put in order by the player, by a drag or by the keys. The rows are its children, one for each
+// place `i`, each at `y: list.row-y(i)` and `animate y` (set `following` while `list.dragging(i)`, so the held row keeps
+// up with the pointer). The pointer calls `begin-pointer`, `pointer-move` and `pointer-release` (a release outside the
+// list or its scroll view cancels); the keys call `grab`, `nudge`, `drop` and `cancel`. The held row settles into its
+// place before `committed(from, to)` says the move is made; the list reorders its model then, not before.
+export component ReorderList inherits Rectangle {
+    in property <int> count;
+    in property <length> row-height: 74px;
+    in property <length> spacing: 10px;
+    in property <bool> enabled: true;
+    // The enclosing scroll view: its viewport's y (two-way), the height of its content, and its top and height in the
+    // window, so a drag near its edges scrolls it.
+    in-out property <length> scroll-y;
+    in property <length> content-height;
+    in property <length> view-top;
+    in property <length> view-height;
+    in property <duration> settle-time: 190ms;
+    out property <int> from: -1;
+    out property <bool> pointer;
+    out property <bool> settling;
+    out property <bool> active: root.from >= 0;
+    out property <int> to: root.pointer && !root.settling
+        ? ReorderMath.target(root.drag-top, root.stride, root.count) : root.held-to;
+    callback committed(int, int);
+    // A row was picked up or put down.
+    callback activity(bool);
+
+    private property <length> stride: root.row-height + root.spacing;
+    private property <int> held-to: -1;
+    private property <length> pointer-y;
+    private property <length> grab-dy;
+    private property <bool> cancelling;
+    private property <length> drag-top: Math.clamp(root.pointer-y - root.absolute-position.y - root.grab-dy, 0px, Math.max(0px, (root.count - 1) * root.stride));
+    height: root.count > 0 ? root.count * root.stride - root.spacing : 0px;
+
+    public pure function row-y(i: int) -> length {
+        if root.from < 0 {
+            return i * root.stride;
+        }
+        if i == root.from {
+            return root.pointer && !root.settling ? root.drag-top : root.to * root.stride;
+        }
+        return ReorderMath.slot(i, root.from, root.to) * root.stride;
+    }
+
+    public pure function lifted(i: int) -> bool {
+        return root.from == i;
+    }
+
+    public pure function dragging(i: int) -> bool {
+        return root.from == i && root.pointer && !root.settling;
+    }
+
+    // The pointer went down on row `i`'s handle at window height `y`; `row-top` is where that row's top edge is.
+    public function begin-pointer(i: int, y: length, row-top: length) {
+        if !root.enabled || root.from >= 0 {
+            return;
+        }
+        root.from = i;
+        root.held-to = i;
+        root.pointer = true;
+        root.settling = false;
+        root.cancelling = false;
+        root.pointer-y = y;
+        root.grab-dy = y - row-top;
+        root.activity(true);
+    }
+
+    public function pointer-move(y: length) {
+        if root.pointer && !root.settling {
+            root.pointer-y = y;
+        }
+    }
+
+    public function pointer-release(x: length, y: length) {
+        if !root.pointer || root.settling {
+            return;
+        }
+        if y < root.view-top - 24px || y > root.view-top + root.view-height + 24px
+            || x < root.absolute-position.x - 48px || x > root.absolute-position.x + root.width + 48px {
+            root.cancel();
+        } else {
+            root.begin-settle(false);
+        }
+    }
+
+    // Take a row with the keys.
+    public function grab(i: int) {
+        if !root.enabled || root.from >= 0 {
+            return;
+        }
+        root.from = i;
+        root.held-to = i;
+        root.pointer = false;
+        root.settling = false;
+        root.cancelling = false;
+        root.activity(true);
+    }
+
+    public function nudge(by: int) {
+        if root.from < 0 || root.pointer || root.settling {
+            return;
+        }
+        root.held-to = Math.clamp(root.held-to + by, 0, root.count - 1);
+        root.reveal();
+    }
+
+    // Put the row down where it is.
+    public function drop() {
+        if root.from < 0 || root.pointer || root.settling {
+            return;
+        }
+        if root.held-to != root.from {
+            root.committed(root.from, root.held-to);
+        }
+        root.reset();
+    }
+
+    // Put it back where it was (animated), whether the pointer or the keys hold it.
+    public function cancel() {
+        if root.from < 0 || root.settling {
+            return;
+        }
+        root.begin-settle(true);
+    }
+
+    function begin-settle(abandon: bool) {
+        root.held-to = abandon ? root.from : root.to;
+        root.cancelling = abandon;
+        root.settling = true;
+    }
+
+    function reset() {
+        if root.from < 0 {
+            return;
+        }
+        root.from = -1;
+        root.held-to = -1;
+        root.pointer = false;
+        root.settling = false;
+        root.cancelling = false;
+        root.activity(false);
+    }
+
+    // Scroll the held place into view.
+    function reveal() {
+        let top = root.absolute-position.y + root.held-to * root.stride - root.view-top;
+        let limit = Math.min(0px, root.view-height - root.content-height);
+        if top < 0px {
+            root.scroll-y = Math.min(0px, root.scroll-y - top + 8px);
+        } else if top + root.row-height > root.view-height {
+            root.scroll-y = Math.max(limit, root.scroll-y - (top + root.row-height - root.view-height) - 8px);
+        }
+    }
+
+    changed count => { root.reset(); }
+
+    // The held row has settled: the move is made, or given up.
+    Timer {
+        interval: root.settle-time;
+        running: root.settling;
+        triggered => {
+            let made = !root.cancelling && root.held-to != root.from;
+            let picked = root.from;
+            let placed = root.held-to;
+            root.settling = false;
+            if made {
+                root.committed(picked, placed);
+            }
+            root.reset();
+        }
+    }
+
+    // A row held near the top or bottom of the scroll view scrolls it, faster the nearer the edge.
+    Timer {
+        interval: 16ms;
+        running: root.pointer && !root.settling;
+        triggered => {
+            let zone = 64px;
+            let pos = root.pointer-y - root.view-top;
+            let limit = Math.min(0px, root.view-height - root.content-height);
+            if pos < zone {
+                root.scroll-y = Math.min(0px, root.scroll-y + Math.min(1.0, (zone - pos) / zone) * 18px);
+            } else if pos > root.view-height - zone {
+                root.scroll-y = Math.max(limit, root.scroll-y - Math.min(1.0, (pos - (root.view-height - zone)) / zone) * 18px);
+            }
+        }
+    }
+
+    @children
 }
 
 export enum ButtonSize { standard, game }
@@ -174,6 +384,26 @@ export component Button inherits Rectangle {
 }
 
 export component Action inherits Button {}
+
+// A switch drawn on a row or a card; the row's own Pressable does the toggling.
+export component ToggleSwitch inherits Rectangle {
+    in property <bool> on;
+    width: 37px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? Ink.sage : Ink.well;
+    border-width: 1px;
+    border-color: root.on ? Ink.sage : Ink.muted;
+
+    Rectangle {
+        x: root.on ? 19px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        background: root.on ? Ink.black : Ink.muted;
+        border-radius: 7px;
+    }
+}
 
 export component PageTitle inherits Rectangle {
     in property <length> page-width;

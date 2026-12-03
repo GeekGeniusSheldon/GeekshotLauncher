@@ -71,7 +71,9 @@ pub(super) fn start(ui: &MainWindow, home: &Path, work: &SharedWork) {
     if selected.is_none() && !matches!(track.as_str(), "Stable" | "Nightly") {
         global.set_tools_busy(false);
         global.set_tools_tag("".into());
-        global.set_tools_note("Review the selected version before downloading its tools.".into());
+        global.set_tools_note(
+            crate::i18n::now("Review the selected version before downloading its tools.").into(),
+        );
         return;
     }
     let dir = home.to_owned();
@@ -79,7 +81,7 @@ pub(super) fn start(ui: &MainWindow, home: &Path, work: &SharedWork) {
     let state = work.clone();
     global.set_tools_tag(selected.as_deref().unwrap_or(&track).into());
     global.set_tools_busy(true);
-    global.set_tools_note("Looking for this version’s builder…".into());
+    global.set_tools_note(crate::i18n::now("Looking for this version’s builder…").into());
     spawn(work, token, move |token| {
         let work = state;
         let result = (|| {
@@ -124,7 +126,7 @@ pub(super) fn start(ui: &MainWindow, home: &Path, work: &SharedWork) {
                 Ok(tag) => {
                     g.set_tools_tag(tag.into());
                     g.set_tools_ready(true);
-                    g.set_tools_note("Installed on this PC".into());
+                    g.set_tools_note(crate::i18n::now("Installed on this PC").into());
                     g.set_tools_fraction(1.);
                 }
                 Err(e) => {

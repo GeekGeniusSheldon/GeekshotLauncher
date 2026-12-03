@@ -17,6 +17,8 @@ pub(super) const PLATFORM: &str = if cfg!(windows) {
     "linux-x64"
 };
 pub(super) const RELEASE_RECORD: &str = "longshot_release.json";
+/// Longshot's pages on the forge: a pull request's, a commit's.
+const LONGSHOT_PAGE: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot";
 const PULLS: &str = "https://beanstalk.magicbean.dev/api/v1/public/pulls";
 const FORGE_PULLS: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/pulls";
 
@@ -28,6 +30,74 @@ pub(super) struct Source {
     pub unapproved: Option<u64>,
     /// What the pull request list shows for it ("#12 · Title"); empty for main.
     pub label: String,
+    /// What the pull request is, kept with the version once built (the Versions sidebar shows it); none for main.
+    pub note: Option<PullNote>,
+}
+
+/// A pull request version's title, who wrote it and the commit, and who vouches for it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PullNote {
+    /// "#2822 the title"
+    pub title: String,
+    /// "author · commit"
+    pub by: String,
+    /// Whether a BigBean wrote or approved it.
+    pub trust: String,
+    /// The pull request's description (Markdown), shown as the version's release notes; empty when the forge didn't say.
+    #[serde(default)]
+    pub body: String,
+}
+
+/// What a note says of a pull request a BigBean wrote or approved (the sidebar's badge reads it back).
+const VOUCHED: &str = "A BigBean wrote or approved this commit.";
+
+impl PullNote {
+    /// The title split for the card: "#2822" and the pull request's own title.
+    pub(crate) fn number_and_name(&self) -> (&str, &str) {
+        match self.title.split_once(' ') {
+            Some((number, name)) if number.starts_with('#') => (number, name),
+            _ => ("", self.title.as_str()),
+        }
+    }
+
+    /// Whether a BigBean wrote or approved the commit.
+    pub(crate) fn approved(&self) -> bool {
+        self.trust == VOUCHED
+    }
+}
+
+const PULL_NOTES: &str = "pull-request-notes.json";
+
+/// Remember a pull request's note under its version's tag. A failure to write it costs only the sidebar's lines.
+pub(super) fn remember_pull(home: &Path, source: &Source) {
+    let Some(note) = &source.note else { return };
+    let path = home.join(PULL_NOTES);
+    // (a file that cannot be read is left as it is: the notes already in it are not replaced by one)
+    let mut all = match fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(all) => all,
+            Err(_) => return,
+        },
+        Err(_) => std::collections::BTreeMap::new(),
+    };
+    if all.get(&source.tag) == Some(note) {
+        return;
+    }
+    all.insert(source.tag.clone(), note.clone());
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let temp = path.with_extension("json.new");
+        if fs::write(&temp, text).is_ok() && fs::rename(&temp, &path).is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+    }
+}
+
+/// The notes kept for pull request versions, by tag.
+pub(crate) fn pull_notes(home: &Path) -> std::collections::BTreeMap<String, PullNote> {
+    fs::read_to_string(home.join(PULL_NOTES))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// The list's row for an open pull request.
@@ -88,6 +158,25 @@ fn not_open_why(forge: Option<&Value>) -> NotOpenWhy {
         Some(pr) if pr["state"] == "open" => NotOpenWhy::Unlisted,
         Some(_) => NotOpenWhy::Unknown,
     }
+}
+
+/// A pull request's description from the forge (Beanstalk's list has none). Best effort: empty when it can't say.
+fn pull_body(number: u64) -> String {
+    let Ok(mut response) = ureq::get(&format!("{FORGE_PULLS}/{number}"))
+        .header("Accept", "application/json")
+        .call()
+    else {
+        return String::new();
+    };
+    response
+        .body_mut()
+        .with_config()
+        .limit(4 << 20)
+        .read_to_vec()
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|pr| pr["body"].as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// Ask the forge why a number Beanstalk does not list is not open. Best effort: Unknown when it can't say.
@@ -225,20 +314,26 @@ pub(super) fn pull_row(row: &Value, number: u64) -> Result<Source> {
     let approved = row["approved"] == true || row["author_bigbean"] == true;
     let title = row["title"].as_str().unwrap_or_default();
     let who = row["author"].as_str().unwrap_or("unknown");
-    let trust = if approved {
-        "A BigBean wrote or approved this commit."
-    } else {
-        "No BigBean has approved this commit. Type its PR number to confirm."
+    let note = PullNote {
+        title: format!("#{number} {title}"),
+        by: format!("{who} · {}", &head[..8]),
+        // (the sidebar says who vouches for it; "type its number" is the Add dialog's question, not the version's)
+        trust: if approved {
+            VOUCHED
+        } else {
+            "No BigBean has approved this commit."
+        }
+        .to_owned(),
+        body: pull_body(number),
     };
     Ok(Source {
         label: pull_label(number, title),
         tag: format!("pr-{number}-{}", &head[..8]),
-        warning: format!(
-            "#{number} {title}\n{who} · {}\n{trust}\nThis runs code from this pull request on your PC. It has access to your files. Back up your saves before testing.",
-            &head[..8]
-        ),
+        // (the Add dialog shows the note as a card and its own short warning; this only says there is one)
+        warning: "Runs this pull request's code on your PC. Back up your saves.".to_owned(),
         sha: head,
         unapproved: (!approved).then_some(number),
+        note: Some(note),
     })
 }
 
@@ -266,12 +361,13 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
             Ok(Target::Source(Source {
                 tag: format!("main-{}", &commit[..8]),
                 warning: format!(
-                    "Build commit {} from Longshot’s main branch on your PC. This installs a compiler and builds the tools from source.",
+                    "Build commit {} from Longshot’s main branch on your PC. The launcher downloads Rust and the build tools this commit pins, compiles its own builder and builds the game with it.",
                     &commit[..8]
                 ),
                 sha: commit,
                 unapproved: None,
                 label: String::new(),
+                note: None,
             }))
         }
         _ => bail!("Select a version track."),
@@ -461,7 +557,7 @@ pub(super) fn download_folder(ctx: &Context, tag: &str) -> Result<PathBuf> {
 
 /// A release downloaded for a file check or future build is disposable. An
 /// installed instance takes its own verified executable when its build starts.
-fn release(
+pub(super) fn release(
     ctx: &Context,
     tag: &str,
     cancel: &Cancel,
@@ -743,6 +839,7 @@ fn install_builder(
     match target {
         Target::Release(tag) => release_into(ctx, tag, folder, cancel, notify),
         Target::Source(s) => {
+            remember_pull(&ctx.home, s);
             let exe = folder.join(executable());
             ensure!(
                 !super::versions::linked(&exe),
@@ -758,25 +855,22 @@ fn install_builder(
                     "This pull request or its approval has changed. Pick it again to review the new commit."
                 );
             }
-            let nightly = latest("nightly")?;
-            let builder = release(ctx, &nightly, cancel, notify)?;
-            let cmd = super::builder_cli::invoke(
+            // The commit's own builder, compiled here with the toolchain it pins; that builder builds the version.
+            let pr = super::channel::tag_pr(&s.tag);
+            let link = match pr {
+                Some(number) => format!("{LONGSHOT_PAGE}/pulls/{number}"),
+                None => format!("{LONGSHOT_PAGE}/commit/{}", s.sha),
+            };
+            super::local_builder::install(
                 ctx,
-                &builder,
-                super::builder_cli::Invoke::FromSource {
-                    commit: &s.sha,
-                    out: &folder,
-                    name: &s.tag,
-                },
-            )?;
-            let _stay_awake = super::awake::BuildInhibitor::acquire();
-            let done = run(cmd, "from_source", cancel, notify)?
-                .require("Building the tools from source")?;
-            ensure!(
-                done["commit"] == s.sha && exe.is_file(),
-                "The source build did not produce the selected version."
-            );
-            Ok(exe)
+                &super::local_builder::Input::Commit(&s.sha),
+                &s.tag,
+                pr,
+                &link,
+                &folder,
+                cancel,
+                notify,
+            )
         }
     }
 }
@@ -1137,5 +1231,74 @@ mod tests {
             why: NotOpenWhy::Merged,
         };
         assert!(merged.to_string().contains("#2611 is merged"));
+    }
+}
+
+#[cfg(test)]
+mod pull_note_tests {
+    use super::*;
+
+    fn source(number: u64, trust: &str) -> Source {
+        Source {
+            sha: "ab".repeat(20),
+            tag: format!("pr-{number}-abababab"),
+            warning: String::new(),
+            unapproved: None,
+            label: String::new(),
+            note: Some(PullNote {
+                title: format!("#{number} Title"),
+                by: "Author · abababab".into(),
+                trust: trust.into(),
+                body: format!("Pull request {number}'s description."),
+            }),
+        }
+    }
+
+    #[test]
+    fn notes_are_kept_per_tag_and_a_damaged_file_is_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        remember_pull(home.path(), &source(1, "A"));
+        remember_pull(home.path(), &source(2, "B"));
+        let all = pull_notes(home.path());
+        assert_eq!(all.len(), 2);
+        assert_eq!(all["pr-2-abababab"].trust, "B");
+        // (the description is kept with it: the version's release notes)
+        assert_eq!(all["pr-2-abababab"].body, "Pull request 2's description.");
+        fs::write(home.path().join(PULL_NOTES), "{ not json").unwrap();
+        remember_pull(home.path(), &source(3, "C"));
+        assert_eq!(
+            fs::read_to_string(home.path().join(PULL_NOTES)).unwrap(),
+            "{ not json"
+        );
+        assert!(pull_notes(home.path()).is_empty());
+    }
+
+    #[test]
+    fn a_note_written_before_descriptions_were_kept_still_reads() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(PULL_NOTES),
+            r##"{"pr-1-abababab": {"title": "#1 T", "by": "A · abababab", "trust": "x"}}"##,
+        )
+        .unwrap();
+        assert_eq!(pull_notes(home.path())["pr-1-abababab"].body, "");
+    }
+
+    #[test]
+    fn a_note_splits_its_number_from_its_title_and_reads_its_trust() {
+        let note = source(2822, VOUCHED).note.unwrap();
+        assert_eq!(note.number_and_name(), ("#2822", "Title"));
+        assert!(note.approved());
+        let odd = PullNote {
+            title: "No number".into(),
+            ..note
+        };
+        assert_eq!(odd.number_and_name(), ("", "No number"));
+        assert!(
+            !source(1, "No BigBean has approved this commit.")
+                .note
+                .unwrap()
+                .approved()
+        );
     }
 }

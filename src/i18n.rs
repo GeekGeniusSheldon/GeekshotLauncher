@@ -94,8 +94,24 @@ pub fn language(settings: &serde_json::Value) -> &'static str {
         .unwrap_or_else(system)
 }
 
+/// The language the launcher shows, as `bind` or Preferences last set it (for [`now`]).
+static CURRENT: Mutex<&'static str> = Mutex::new("en-US");
+
+/// Sets the language [`now`] translates into.
+pub fn set_current(language: &'static str) {
+    *CURRENT.lock().unwrap_or_else(|error| error.into_inner()) = language;
+}
+
+/// `text` in the language the launcher shows now: for a line Rust sets on a property Slint draws as it is (a status,
+/// a note). Each is a literal in a `now(...)` call, where scripts/translations.py finds it.
+pub fn now(text: &str) -> String {
+    let language = *CURRENT.lock().unwrap_or_else(|error| error.into_inner());
+    lookup(language, text)
+}
+
 pub(crate) fn bind(locale: &crate::Locale<'_>, settings: &serde_json::Value) -> &'static str {
     let language = language(settings);
+    set_current(language);
     locale.set_language(language.into());
     bind_messages(locale);
     language
@@ -108,6 +124,13 @@ pub const fn key(text: &'static str) -> &'static str {
 
 pub fn bind_messages(locale: &crate::Locale<'_>) {
     locale.on_lookup(|language, key| lookup(&language, &key).into());
+    locale.on_first_line(|text| text.trim().lines().next().unwrap_or_default().into());
+    locale.on_after_first_line(|text| {
+        let text = text.trim();
+        text.split_once('\n')
+            .map_or("", |(_, rest)| rest.trim())
+            .into()
+    });
     locale.on_fill(|pattern, first, second| {
         let mut rendered = String::new();
         let mut rest = pattern.as_str();
@@ -148,6 +171,53 @@ pub fn lookup(code: &str, key: &str) -> String {
         }
     }
     key.to_owned()
+}
+
+/// The CLDR plural category of `n` in a language, as the catalogs' plural forms are keyed.
+pub fn plural_category(code: &str, n: u64) -> &'static str {
+    let (m10, m100) = (n % 10, n % 100);
+    match code.split('-').next().unwrap_or("") {
+        "ja" | "ko" | "zh" => "other",
+        "fr" | "pt" if n <= 1 => "one",
+        "fr" | "pt" | "es" | "it" if n != 0 && n.is_multiple_of(1_000_000) => "many",
+        "es" | "it" if n == 1 => "one",
+        "ru" if m10 == 1 && m100 != 11 => "one",
+        "pl" if n == 1 => "one",
+        "ru" | "pl" if (2..=4).contains(&m10) && !(12..=14).contains(&m100) => "few",
+        "ru" | "pl" => "many",
+        "fr" | "pt" | "es" | "it" => "other",
+        _ if n == 1 => "one",
+        _ => "other",
+    }
+}
+
+/// A counted text: the catalog's plural form for `n` (keyed by the English `other` form), else the English `one` or
+/// `other`. `{0}` is the count.
+pub fn plural(code: &str, n: u64, one: &str, other: &str) -> String {
+    let category = plural_category(code, n);
+    let mut loaded = LOADED.lock().unwrap_or_else(|error| error.into_inner());
+    let parent = match code {
+        "es-419" => "es",
+        "fr-CA" => "fr",
+        _ => "en-US",
+    };
+    for language in [code, parent] {
+        let Some(source) = catalog(language) else {
+            continue;
+        };
+        let texts = loaded.entry(language.to_owned()).or_insert_with(|| {
+            serde_json::from_str(source).expect("valid bundled translation catalog")
+        });
+        if let Some(forms) = texts.get(other).and_then(|v| v.as_object())
+            && let Some(text) = forms
+                .get(category)
+                .or_else(|| forms.get("other"))
+                .and_then(|v| v.as_str())
+        {
+            return text.replace("{0}", &n.to_string());
+        }
+    }
+    if n == 1 { one } else { other }.replace("{0}", &n.to_string())
 }
 
 #[cfg(test)]

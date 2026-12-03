@@ -1,0 +1,124 @@
+import { Ink, Locale, Typography } from "widgets.slint";
+import { GameAction, Label, Note } from "game-controls.slint";
+import { ScrollView } from "scroll-view.slint";
+
+// The title of a local build's error card, by Game.problem-kind (empty: `otherwise`): the step that stopped, worded for a
+// pull request, or for "this version" (`version-<kind>`) when it is main's (local_builder, LocalBuildError::problem_kind).
+export global ProblemTitle {
+    public pure function of(kind: string, otherwise: string) -> string {
+        if kind == "source" { return Locale.t("This pull request's source could not be got"); }
+        if kind == "tools" { return Locale.t("The toolchain this pull request pins could not be got"); }
+        if kind == "builder" { return Locale.t("This pull request's builder did not compile"); }
+        if kind == "old" { return Locale.t("This pull request is too old to build"); }
+        if kind == "new" { return Locale.t("This launcher can't build this pull request"); }
+        if kind == "version-source" { return Locale.t("This version's source could not be got"); }
+        if kind == "version-tools" { return Locale.t("The toolchain this version pins could not be got"); }
+        if kind == "version-builder" { return Locale.t("This version's builder did not compile"); }
+        if kind == "version-old" { return Locale.t("This version is too old to build"); }
+        if kind == "version-new" { return Locale.t("This launcher can't build this version"); }
+        return otherwise;
+    }
+}
+
+// What went wrong, as a card at the foot of the page's main area (never in a side panel): an icon and a title, the
+// summary sentence, the builder's log tail in a monospace well that scrolls and can be selected, and a Copy button for
+// the whole text. `text` is the message as the launcher has it: its first line is the summary, the rest the log tail.
+export component ErrorCard inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <length> log-height: 150px;
+    private property <string> summary: Locale.first-line(root.text);
+    private property <string> log: Locale.after-first-line(root.text);
+    private property <bool> copied;
+    background: Ink.raised;
+    border-width: 1px;
+    border-color: Ink.russet;
+    border-radius: 12px;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    height: body.preferred-height;
+
+    // The whole message, for Copy: selected and copied from a TextInput, the one way Slint reaches the clipboard.
+    everything := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        single-line: false;
+        read-only: true;
+        text: root.text;
+    }
+
+    Timer {
+        interval: 1600ms;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    body := VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+
+            Image {
+                width: 20px;
+                height: 20px;
+                source: @image-url("icons/error.svg");
+                colorize: Ink.russet;
+            }
+            Label {
+                text: root.title;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+            GameAction {
+                text: root.copied ? Locale.t("Copied") : Locale.t("Copy");
+                icon: @image-url("icons/copy.svg");
+                quiet: true;
+                preferred-height: 30px;
+                clicked => {
+                    everything.select-all();
+                    everything.copy();
+                    root.copied = true;
+                }
+            }
+        }
+
+        Note {
+            text: root.summary;
+            color: Ink.text;
+            font-size: 15px;
+        }
+
+        if root.log != "": Rectangle {
+            height: root.log-height;
+            background: Ink.well;
+            border-width: report.has-focus ? 2px : 1px;
+            border-color: report.has-focus ? Ink.mustard : Ink.line;
+            border-radius: 8px;
+            forward-focus: report;
+
+            ScrollView {
+                x: 10px;
+                y: 8px;
+                width: parent.width - 20px;
+                height: parent.height - 16px;
+                report := TextInput {
+                    text: root.log;
+                    single-line: false;
+                    read-only: true;
+                    wrap: word-wrap;
+                    color: Ink.sand;
+                    font-family: Typography.mono-family;
+                    font-size: 13px;
+                    selection-background-color: Ink.mustard;
+                    selection-foreground-color: Ink.black;
+                    accessible-label: Locale.t("Details");
+                }
+            }
+        }
+    }
+}

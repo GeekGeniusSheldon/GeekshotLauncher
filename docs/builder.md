@@ -21,11 +21,16 @@ Each version folder holds a Longshot builder (`Longshot.exe` or `Longshot.x86_64
 | Play | `play --profile <dir> [--send-build-statistics]`, `--output json` from the window, `--output user` from a shortcut | Every **Play**: Home, Versions, desktop and Steam shortcuts |
 | Info | `info --profile <dir>` | The version's protocol and capabilities, its game folder for the profile and whether play finds it current |
 | Fetch | `fetch <tag> --out <folder> [--from <folder> ...]` | Installing or updating a version's builder |
-| From source | `from-source --commit <sha> --out <folder> --name <version>` | Pull request builds |
+| From source | `from-source --self --archive <file> --commit <sha> --out <folder> --name <version>` | A pull request's or main's version, by the builder compiled from that commit |
 | Verify | `verify --out <folder>` | Reusing an existing build for a new version |
 | Extract RomFS | `extract-romfs --game <file> --out <folder>` | Settings' RomFS export |
 | Perf report | `perf-report <game folder> --send` | Sending the previous session's statistics before a play |
 | Mod | `mod --profile <dir> <command> ...` | The Mods tab. `LONGSHOT_CACHE` names the mod store's cache |
+
+A pull request's or main's version gets its builder by `from-source`: the launcher compiles that commit's own builder
+first ([pull request builds](pull-requests.md#what-happens-step-by-step)), asks its `info` for protocol 2, and calls
+`from-source --self` on it, which makes the version folder of that builder (the one command `invoke` makes for a builder it
+built itself). A commit too old for that is refused, saying so. The finished version folder is called with the commands above like any other.
 
 ## Old builders
 

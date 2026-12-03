@@ -24,7 +24,13 @@ pub(super) fn profile_color(hex: &str) -> Color {
 }
 
 /// `built`: the language the game of the profile's version is in now (its build's language.txt), when it is known.
-pub(super) fn profile_row(profile: &Profile, locale: &str, built: Option<&str>) -> PlayerRow {
+/// `form`: how that game keeps the profile's settings.
+pub(super) fn profile_row(
+    profile: &Profile,
+    locale: &str,
+    built: Option<&str>,
+    form: super::SettingsForm,
+) -> PlayerRow {
     let tr = |key| i18n::lookup(locale, key);
     let data = &profile.file;
     let colour = profile_color(data["color"].as_str().unwrap_or_default());
@@ -37,10 +43,10 @@ pub(super) fn profile_row(profile: &Profile, locale: &str, built: Option<&str>) 
         .filter(|entry| entry["id"].is_string());
     let installed_mod_count = mods.clone().count() as i32;
     let mod_count = mods.filter(|entry| entry["on"] != false).count() as i32;
-    let has_options = super::disk::is_file(&profile.dir.join("settings.ini"));
+    let has_options = super::settings_file::has_any(&profile.dir, form);
     // (the player's choice, else the language its version's game is in now, else the language its builds are asked for,
     // else the game's default)
-    let game_language = super::language::chosen(&profile.dir)
+    let game_language = super::language::chosen(&profile.dir, form)
         .or_else(|| built.and_then(super::language::code))
         .or_else(|| data["language"].as_str().and_then(super::language::code))
         .unwrap_or_else(|| "en-US".to_owned());

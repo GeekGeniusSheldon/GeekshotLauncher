@@ -133,7 +133,7 @@ pub(super) fn open(
             ensure!(
                 matches!(channel.as_str(), "Main" | "Pull request")
                     || crate::cpu::this_pc().runs_prebuilt(),
-                "Your processor has no {}, which the prebuilt versions need. Build from source instead: the main branch or a pull request.",
+                "Your processor has no {}, which the stable and nightly versions need. Choose the main branch or a pull request instead: their builds compile the game for your processor.",
                 crate::cpu::this_pc().missing().join(", ")
             );
             track = channel;
@@ -226,19 +226,22 @@ pub(super) fn open(
     // The profile's language (the player's choice, which the game reads over the build's), else the one the version's
     // game is in now, so a rebuild or update keeps it. A mod's language is the profile's alone: a build is asked for the
     // game's language it is built on, and the profile keeps the mod's (`language_follows_build`).
-    let built_language = players::game_language(&ctx.profile)
-        .and_then(|code| {
-            if super::languages::stock(&code) {
-                Some(code)
-            } else {
-                super::languages::base_of(&code)
-            }
-        })
-        .or_else(|| {
-            intent
-                .instance()
-                .and_then(|version| super::builder_cli::built_language(&version.folder))
-        });
+    let built_language = players::game_language(
+        &ctx.profile,
+        super::profile_settings_form(&ctx.home, &ctx.profile),
+    )
+    .and_then(|code| {
+        if super::languages::stock(&code) {
+            Some(code)
+        } else {
+            super::languages::base_of(&code)
+        }
+    })
+    .or_else(|| {
+        intent
+            .instance()
+            .and_then(|version| super::builder_cli::built_language(&version.folder))
+    });
     g.set_language(
         built_language
             .as_deref()
@@ -261,6 +264,7 @@ pub(super) fn open(
     ));
     g.set_pending_tag("".into());
     g.set_status("".into());
+    g.set_status_error(false);
     g.set_step(crate::GameStep::Files);
     g.set_license("".into());
     g.set_folders_open(false);
@@ -276,7 +280,7 @@ pub(super) fn open(
             ..Work::default()
         };
     }
-    g.set_requirements("Checking this PC…".into());
+    g.set_requirements(crate::i18n::now("Checking this PC…").into());
     g.set_requirements_detail("".into());
     let weak = ui.as_weak();
     thread::spawn(move || {
@@ -362,6 +366,7 @@ pub(super) fn check(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
         .clone()
         .filter(|t| t.tag() == g.get_pending_tag().as_str() && approved);
     g.set_status("".into());
+    g.set_status_error(false);
     g.set_checking_file(false);
     g.set_check_fraction(-1.);
     let check_window = ui.as_weak();
@@ -539,7 +544,8 @@ pub(super) fn build(ui: &MainWindow, home_dir: &Path, work: &SharedWork) -> Resu
     g.set_stage_rows(slint::ModelRc::default());
     let weak = ui.as_weak();
     g.set_step(crate::GameStep::Building);
-    g.set_status("Starting the build…".into());
+    g.set_status(crate::i18n::key("Starting the build…").into());
+    g.set_status_error(false);
     worker(ui, home_dir, work, move |cancel, progress| {
         let mut monitor = super::forecast::Monitor::new(
             Some(weak),
@@ -744,7 +750,9 @@ fn remember_build_options(
         profile["game"] = json!(p.game);
         home::write_json(&p.ctx.profile.join("profile.json"), &profile)?;
         // (the profile's own version only, as above: its game language follows the wizard's, unless its game is playing)
-        players::language_follows_build(&p.ctx.profile, &options.language, || {
+        // (the form of the version the profile now plays, whose game reads the choice)
+        let form = super::profile_settings_form(&p.ctx.home, &p.ctx.profile);
+        players::language_follows_build(&p.ctx.profile, form, &options.language, || {
             players::profile_idle(&[p.ctx.profile.as_path()])
         })?;
 
@@ -981,7 +989,10 @@ mod tests {
         };
         remember_build_options(&prepared, &options, &other)?;
         assert_eq!(home::read_json(&profile_file)?, profile_data);
-        assert_eq!(players::game_language(&profile).as_deref(), Some("zh-Hans"));
+        assert_eq!(
+            players::game_language(&profile, players::SettingsForm::Ini).as_deref(),
+            Some("zh-Hans")
+        );
         assert_eq!(home::settings(root)?, settings);
 
         fs::remove_file(other_source)?;

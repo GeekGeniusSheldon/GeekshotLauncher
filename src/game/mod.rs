@@ -12,6 +12,7 @@ mod licenses;
 mod preload;
 mod prune;
 pub(crate) use requirements::disk as available_bytes;
+mod local_builder;
 mod process;
 mod recovery;
 pub(crate) use recovery::reconnect as reconnect_library;
@@ -68,11 +69,23 @@ mod windowed;
 mod wizard;
 pub use actions::bind;
 
-fn version_title(tag: &str, nightly: &str) -> String {
-    if let Some((build, revision)) = tag.strip_prefix("nightly-").and_then(|s| s.split_once('-')) {
-        format!("{nightly} {build} · {revision}")
-    } else {
-        tag.to_owned()
+/// A version's title and the small line under it: a nightly's number and commit; a pull request's "PR #2822" and a
+/// main build's "Main", each with its commit underneath; a stable release's tag. `t` translates.
+fn version_title(tag: &str, t: impl Fn(&str) -> String) -> (String, String) {
+    let commit = || tag.rsplit('-').next().unwrap_or_default().to_owned();
+    match channel::Channel::of(tag) {
+        channel::Channel::PullRequest => match channel::tag_pr(tag) {
+            Some(number) => (t("PR #{0}").replace("{0}", &number.to_string()), commit()),
+            None => (tag.to_owned(), String::new()),
+        },
+        channel::Channel::Main => (t("Main"), commit()),
+        _ => match tag.strip_prefix("nightly-").and_then(|s| s.split_once('-')) {
+            Some((build, revision)) => (
+                format!("{} {build} · {revision}", t("Nightly")),
+                String::new(),
+            ),
+            None => (tag.to_owned(), String::new()),
+        },
     }
 }
 
@@ -111,6 +124,7 @@ pub fn drop_file(ui: &MainWindow, home: &Path, path: &Path) -> Result<()> {
     game.set_step(crate::GameStep::Files);
     game.set_file_error(false);
     game.set_status("".into());
+    game.set_status_error(false);
     Ok(())
 }
 pub(crate) use launch::wait_shortcut;
@@ -213,10 +227,34 @@ pub(crate) fn language_name(code: &str) -> String {
 
 /// The language the game of a profile's version is in now (its build's language.txt), when the profile has a version and
 /// it has one: what the game shows while the profile has no game_language of its own.
-pub(crate) fn profile_built_language(home_dir: &Path, profile: &Path) -> Option<String> {
-    versions::for_profile(home_dir, profile)
-        .ok()
-        .and_then(|version| builder_cli::built_language(&version.folder))
+/// With it, the form its game keeps the profile's settings in ([`profile_settings_form`]).
+pub(crate) fn profile_built_language(
+    home_dir: &Path,
+    profile: &Path,
+) -> (Option<String>, players::SettingsForm) {
+    match versions::for_profile(home_dir, profile) {
+        Ok(version) => (
+            builder_cli::built_language(&version.folder),
+            settings_form(&version.folder),
+        ),
+        Err(_) => (None, players::SettingsForm::Ini),
+    }
+}
+
+/// The form the game of a profile's version keeps the profile's settings in: its build record's capability; the older
+/// games' `settings.ini` for a version without it (none chosen yet, or a game from before the settings folder).
+pub(crate) fn profile_settings_form(home_dir: &Path, profile: &Path) -> players::SettingsForm {
+    versions::for_profile(home_dir, profile).map_or(players::SettingsForm::Ini, |version| {
+        settings_form(&version.folder)
+    })
+}
+
+/// The form of a version folder's game, by its default build's record (the same game in every build of it).
+fn settings_form(folder: &Path) -> players::SettingsForm {
+    home::read_json(&folder.join("builds/default/longshot_build.json"))
+        .map_or(players::SettingsForm::Ini, |record| {
+            players::SettingsForm::of_record(&record)
+        })
 }
 
 pub fn refresh(ui: &MainWindow, home_dir: &Path) {
@@ -251,14 +289,19 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
         }));
         let catalog = CATALOG.read().unwrap();
         let sizes = SIZES.read().unwrap();
-        let nightly = crate::i18n::lookup(
-            ui.global::<crate::Locale>().get_language().as_str(),
-            "Nightly",
-        );
+        let language = ui.global::<crate::Locale>().get_language().to_string();
+        let t = |key: &str| {
+            if language.is_empty() || language == "en" {
+                key.to_owned()
+            } else {
+                crate::i18n::lookup(&language, key)
+            }
+        };
         let inspected_modules = details
             .map(versions::Version::modules)
             .transpose()?
             .unwrap_or_default();
+        let pull_notes = releases::pull_notes(home_dir);
         let rows = versions
             .iter()
             .map(|version| {
@@ -284,7 +327,13 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
                     SharedString::default()
                 };
                 let inspected = details.is_some_and(|v| v.folder == version.folder);
+                let pull = channel::tag_pr(&version.tag).and_then(|_| pull_notes.get(&version.tag));
+                let (title, subtitle) = version_title(&version.tag, t);
                 crate::VersionRow {
+                    pr_number: pull.map_or("", |n| n.number_and_name().0).into(),
+                    pr_name: pull.map_or("", |n| n.number_and_name().1).into(),
+                    pr_by: pull.map_or("", |n| n.by.as_str()).into(),
+                    pr_approved: pull.is_some_and(|n| n.approved()),
                     id: version.id.as_str().into(),
                     dlss: inspected && inspected_modules.contains(&"dlss"),
                     fsr: inspected && inspected_modules.contains(&"fsr4"),
@@ -298,7 +347,8 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
                         )
                         .is_ok_and(|record| info::streamline_placed(&record)),
                     copy_suffix,
-                    title: version_title(&version.tag, &nightly).into(),
+                    title: title.into(),
+                    subtitle: subtitle.into(),
                     tag: version.tag.as_str().into(),
                     track: channel(&version.tag).into(),
                     status: status.into(),
@@ -333,6 +383,7 @@ pub fn refresh(ui: &MainWindow, home_dir: &Path) {
     })();
     if let Err(e) = result {
         ui.global::<Game>().set_status(format!("{e:#}").into());
+        ui.global::<Game>().set_status_error(true);
     }
 }
 
@@ -352,6 +403,7 @@ fn check_updates(ui: &MainWindow, home_dir: &Path, work: &jobs::SharedWork, manu
     }
     if manual {
         g.set_status("".into());
+        g.set_status_error(false);
     }
     let installed: Vec<_> = g
         .get_version_rows()
@@ -405,7 +457,8 @@ fn check_updates(ui: &MainWindow, home_dir: &Path, work: &jobs::SharedWork, manu
                     refresh(&ui, &dir);
                 }
                 Err(e) if manual => {
-                    g.set_status(format!("Could not check for versions: {e:#}").into())
+                    g.set_status(format!("Could not check for versions: {e:#}").into());
+                    g.set_status_error(true);
                 }
                 Err(_) => (),
             }
@@ -531,6 +584,35 @@ mod channel_tests {
 mod tag_tests {
     use super::channel;
     use crate::update::channel_order;
+
+    #[test]
+    fn a_pull_request_and_a_main_build_are_titled_by_what_they_are_with_the_commit_under() {
+        let t = |key: &str| key.to_owned();
+        let title = |tag: &str| super::version_title(tag, t);
+        assert_eq!(
+            title("pr-2822-7d5f9718"),
+            ("PR #2822".into(), "7d5f9718".into())
+        );
+        assert_eq!(title("main-7d5f9718"), ("Main".into(), "7d5f9718".into()));
+        assert_eq!(
+            title("nightly-70-1a2b3c4d"),
+            ("Nightly 70 · 1a2b3c4d".into(), String::new())
+        );
+        assert_eq!(title("v3.1.0"), ("v3.1.0".into(), String::new()));
+        // (a tag that only looks like one: as it is)
+        assert_eq!(title("pr-222"), ("pr-222".into(), String::new()));
+        let german = |key: &str| {
+            if key == "Main" {
+                "Hauptzweig".to_owned()
+            } else {
+                key.to_owned()
+            }
+        };
+        assert_eq!(
+            super::version_title("main-7d5f9718", german).0,
+            "Hauptzweig"
+        );
+    }
 
     #[test]
     fn game_tags_classify_and_order_by_track() {

@@ -318,11 +318,12 @@ mod tests {
         // (a saved mod's language reads as none until the builder's answer is published: the rows are filled again then)
         let dir = tempfile::tempdir()?;
         let profile = dir.path();
+        let ini = crate::players::SettingsForm::Ini;
         std::fs::write(
             profile.join("settings.ini"),
             "game_language=en-US-x-retold\n",
         )?;
-        assert_eq!(crate::players::game_language(profile), None);
+        assert_eq!(crate::players::game_language(profile, ini), None);
         let key = key_of(PathBuf::from("builder"), profile.to_owned());
         let (old, _) = ask(&key);
         let (new, _) = ask(&key);
@@ -330,18 +331,20 @@ mod tests {
         assert!(!publish(old, key.clone(), Vec::new()));
         assert!(publish(new, key.clone(), from_document(&doc)?));
         assert_eq!(
-            crate::players::game_language(profile).as_deref(),
+            crate::players::game_language(profile, ini).as_deref(),
             Some("en-US-x-retold")
         );
         // (a build in the language it is built on keeps it; one in another language replaces it)
         let idle = || Ok(());
         assert!(!crate::players::language_follows_build(
-            profile, "en-US", idle
+            profile, ini, "en-US", idle
         )?);
         assert_eq!(base_of("en-US-x-retold").as_deref(), Some("en-US"));
-        assert!(crate::players::language_follows_build(profile, "fr", idle)?);
+        assert!(crate::players::language_follows_build(
+            profile, ini, "fr", idle
+        )?);
         assert_eq!(
-            crate::players::game_language(profile).as_deref(),
+            crate::players::game_language(profile, ini).as_deref(),
             Some("fr")
         );
         // (another profile's question drops this one's languages at once)

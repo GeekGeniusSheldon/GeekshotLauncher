@@ -53,7 +53,36 @@ const CACHES: &[CachePart] = &[
         label: "Compiled code and translations",
         group: "Faster updates",
     },
+    // (a pull request's or main's build from source: the source, its pinned tools, the crates and the compiled builders,
+    // kept to 8 GB; cleared only while no build holds it)
+    CachePart {
+        subdir: FROM_SOURCE,
+        label: "Builds from source",
+        group: "Build tools",
+    },
 ];
+
+/// Where a build from source (a pull request, main) keeps its source, tools and compiled builders.
+pub(crate) const FROM_SOURCE: &str = "longshot-builder/from-source";
+
+/// The locks of the folder a build from source keeps, held while it is cleared: the launcher's (held for the whole
+/// build) and the builder's (held while either changes the folder). Busy: a build is using it.
+pub(crate) fn from_source_locks(folder: &Path) -> Result<Vec<home::FileLease>> {
+    let mut locks = Vec::new();
+    for name in ["launcher.lock", build_tools::cache::LOCK] {
+        let lock = folder.join(name);
+        if lock.try_exists()? {
+            locks.push(
+                home::FileLease::try_acquire(
+                    fs::OpenOptions::new().read(true).write(true).open(lock)?,
+                    crate::fsx::LockMode::Exclusive,
+                )
+                .context("A build from source is using this cache. Wait for it to finish.")?,
+            );
+        }
+    }
+    Ok(locks)
+}
 
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -915,7 +944,7 @@ fn clear_part(work: &Path, part: &str, protected: &Protected) -> Result<()> {
 }
 
 fn hold_locks(work: &Path) -> Result<Vec<home::FileLease>> {
-    let mut locks = Vec::new();
+    let mut locks = from_source_locks(&work.join(FROM_SOURCE))?;
     let builds = dirs(&work.join("longshot-builder/builds"))?;
     let previous = dirs(&work.join("longshot-builder/work"))?;
     for folder in builds.into_iter().chain(previous) {
@@ -1138,6 +1167,43 @@ mod tests {
             removable,
             BTreeSet::from([active.as_path(), discovered.as_path()])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn builds_from_source_are_listed_and_cleared_only_while_no_build_holds_them() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = &tmp.path().join("control");
+        let work = tmp.path().join("work");
+        fs::create_dir_all(root.join("profiles"))?;
+        home::patch_settings(root, &json!({"work": work}))?;
+        let folder = work.join(FROM_SOURCE);
+        fs::create_dir_all(folder.join("target"))?;
+        fs::write(folder.join("target/obj"), vec![0u8; 4096])?;
+        let snapshot = measure(root)?;
+        let row = snapshot
+            .rows
+            .iter()
+            .find(|r| r.path == folder)
+            .expect("a Storage row for it");
+        assert_eq!(
+            (row.label.as_str(), row.group, row.cache),
+            ("Builds from source", "Build tools", Some(FROM_SOURCE))
+        );
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(folder.join("launcher.lock"))?;
+        lock.lock()?;
+        assert!(
+            clear(root, FROM_SOURCE, &folder).is_err(),
+            "a build holds it"
+        );
+        assert!(folder.join("target/obj").is_file());
+        lock.unlock()?;
+        clear(root, FROM_SOURCE, &folder)?;
+        assert!(!folder.exists());
         Ok(())
     }
 

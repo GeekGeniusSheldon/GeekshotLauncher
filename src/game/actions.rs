@@ -45,9 +45,9 @@ impl Bindings {
             return;
         };
         if let Err(error) = action(&window, &self.home, &self.work) {
-            window
-                .global::<Game>()
-                .set_status(format!("{error:#}").into());
+            let g = window.global::<Game>();
+            g.set_status(format!("{error:#}").into());
+            g.set_status_error(true);
         }
     }
 
@@ -139,12 +139,20 @@ pub fn bind(ui: &MainWindow, home_dir: PathBuf) -> super::preload::Downloads {
                 index as i32
             })
     });
-    g.on_notes_for(|tag, _generation| {
-        super::CATALOG
+    let notes_home = session.home.clone();
+    g.on_notes_for(move |tag, _generation| {
+        let released = super::CATALOG
             .read()
             .unwrap()
             .as_ref()
-            .map_or_else(SharedString::default, |c| c.notes(&tag).into())
+            .map_or_else(SharedString::default, |c| c.notes(&tag).into());
+        if !released.is_empty() || !tag.starts_with("pr-") {
+            return released;
+        }
+        // (a pull request's version: its description, kept with its note when it was chosen)
+        super::releases::pull_notes(&notes_home)
+            .remove(tag.as_str())
+            .map_or_else(SharedString::default, |note| note.body.into())
     });
     g.set_stable_available(super::STABLE_BUILDS_AVAILABLE);
     let cpu = crate::cpu::this_pc();
@@ -254,7 +262,10 @@ fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
     game.on_cancel(session.action(|window, _, work| {
         work.guard().cancel.request();
         window.global::<Game>().set_play_after_build(false);
-        window.global::<Game>().set_status("Stopping…".into());
+        window
+            .global::<Game>()
+            .set_status(crate::i18n::key("Stopping…").into());
+        window.global::<Game>().set_status_error(false);
         Ok(())
     }));
     game.on_find_files(session.action(|window, _, _| {
@@ -298,9 +309,12 @@ fn bind_builder(game: &Game<'_>, session: &Rc<Bindings>) {
 fn module_page(window: &MainWindow) -> Result<crate::Page> {
     let game = window.global::<Game>();
     let page = window.get_page();
+    // (the Build page's choices are read when the build starts: they may be made while the builder downloads and
+    // the game file is checked, though not once the build runs)
+    let preparing = page == crate::Page::Build && game.get_step() == crate::GameStep::Files;
     ensure!(
         matches!(page, crate::Page::Build | crate::Page::Versions)
-            && !game.get_busy()
+            && (!game.get_busy() || preparing)
             && !game.get_playing()
             && !window.global::<crate::Preferences>().get_changing_folder(),
         "Wait until the game, build or folder change finishes before changing modules."
@@ -519,7 +533,7 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
             "Open the FSR module first."
         );
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("Choose your Vulkan FSR 4 library")
+            .set_title(crate::i18n::now("Choose your Vulkan FSR 4 library"))
             .add_filter("Vulkan FSR 4 library", &["so"])
             .pick_file()
         {
@@ -671,6 +685,7 @@ fn activate_version(window: &MainWindow, home: &Path, index: i32) -> Result<()> 
     versions::remember(home, &v, false)?;
     window.global::<Game>().set_inspected_version(v.id.into());
     window.global::<Game>().set_status("".into());
+    window.global::<Game>().set_status_error(false);
     refresh(window, home);
     Ok(())
 }
@@ -784,6 +799,7 @@ fn request_removal(
     g.set_removal_delete_own_profile(false);
     work.guard().pending_removal = Some(version);
     g.set_status("".into());
+    g.set_status_error(false);
     g.set_confirming_removal(true);
 }
 
@@ -801,14 +817,14 @@ fn bind_reports(game: &crate::BuildReport<'_>, session: &Rc<Bindings>) {
     }));
     game.on_save_diagnostic(session.action(|window, _, _| {
         if let Some(file) = rfd::FileDialog::new()
-            .set_title("Save local launcher diagnostics")
+            .set_title(crate::i18n::now("Save local launcher diagnostics"))
             .set_file_name("longshot-launcher-diagnostics.txt")
             .save_file()
         {
             crate::diagnostics::save(&file)?;
             window
                 .global::<crate::BuildReport>()
-                .set_report_status("Diagnostics saved.".into());
+                .set_report_status(crate::i18n::now("Diagnostics saved.").into());
         }
         Ok(())
     }));
@@ -830,7 +846,7 @@ fn bind_reports(game: &crate::BuildReport<'_>, session: &Rc<Bindings>) {
             "Preview the report before sending."
         );
         g.set_reporting(true);
-        g.set_report_status("Sending…".into());
+        g.set_report_status(crate::i18n::now("Sending…").into());
         let weak = window.as_weak();
         thread::spawn(move || {
             let result = super::report::send(&report);
@@ -843,7 +859,7 @@ fn bind_reports(game: &crate::BuildReport<'_>, session: &Rc<Bindings>) {
                 match result {
                     Ok(()) => {
                         g.set_report_sent(true);
-                        g.set_report_status("Sent to the Longshot team.".into());
+                        g.set_report_status(crate::i18n::now("Sent to the Longshot team.").into());
                     }
                     Err(e) => g.set_report_status(format!("Could not send the report: {e}").into()),
                 }
@@ -1089,6 +1105,29 @@ mod module_tests {
             instance
         );
         assert_eq!(versions::selected(home, None)?.tag, other_tag);
+
+        // While the Build page prepares (the builder downloading, the files checked), its modules can be chosen;
+        // once the build runs, not.
+        ui.set_page(crate::Page::Build);
+        game.set_busy(true);
+        for (step, opens) in [
+            (crate::GameStep::Files, true),
+            (crate::GameStep::Building, false),
+        ] {
+            game.set_step(step);
+            game.set_license("".into());
+            game.invoke_ask_license("dlss".into());
+            assert_eq!(
+                !game.get_license().is_empty(),
+                opens,
+                "{}",
+                game.get_status()
+            );
+        }
+        game.set_license("".into());
+        game.set_busy(false);
+        game.set_step(crate::GameStep::Files);
+        ui.set_page(crate::Page::Versions);
 
         // The Build page: its DLSS card carries the choice, and turning DLSS off clears it.
         game.set_dlss(true);

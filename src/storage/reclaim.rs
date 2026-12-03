@@ -307,12 +307,12 @@ fn remove_legacy(handle: &fs::File) -> std::io::Result<()> {
         Storage::FileSystem::{
             FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_BASIC_INFO, FILE_DISPOSITION_INFO,
             FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo, GetFileInformationByHandleEx,
-            ReOpenFile, SetFileInformationByHandle,
+            FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo,
+            GetFileInformationByHandleEx, ReOpenFile, SetFileInformationByHandle,
         },
     };
-    let set = |handle: &fs::File, class, info: *const std::ffi::c_void, size: usize| {
-        unsafe { SetFileInformationByHandle(handle.as_raw_handle(), class, info, size as u32) != 0 }
+    let set = |handle: &fs::File, class, info: *const std::ffi::c_void, size: usize| unsafe {
+        SetFileInformationByHandle(handle.as_raw_handle(), class, info, size as u32) != 0
     };
     let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
     if unsafe {

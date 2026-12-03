@@ -71,12 +71,14 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         let Some(ui) = weak.upgrade() else { return };
         let prefs = ui.global::<Preferences>();
         if crate::busy(&ui) || ui.global::<Game>().get_playing() {
-            prefs.set_status("Finish running builds and close Longshot first.".into());
+            prefs.set_status(
+                crate::i18n::now("Finish running builds and close Longshot first.").into(),
+            );
             return;
         }
         prefs.set_cleaning(true);
         prefs.set_gc_review("".into());
-        prefs.set_status("Checking the mod store…".into());
+        prefs.set_status(crate::i18n::now("Checking the mod store…").into());
         let weak = ui.as_weak();
         let root = root.clone();
         let preview = preview.clone();
@@ -90,7 +92,9 @@ pub fn bind(ui: &MainWindow, root: &Path) {
                         prefs.set_gc_review(summary.into());
                         prefs.set_status("".into());
                     }
-                    Ok(Outcome::Empty) => prefs.set_status("No unused mod files to remove.".into()),
+                    Ok(Outcome::Empty) => {
+                        prefs.set_status(crate::i18n::now("No unused mod files to remove.").into())
+                    }
                     Ok(Outcome::Removed(summary)) => {
                         prefs.invoke_measure();
                         prefs.set_status(summary.into());

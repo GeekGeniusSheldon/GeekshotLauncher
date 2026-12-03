@@ -178,7 +178,7 @@ pub(super) fn check() -> Report {
     } else if let Some(reason) = unknown.first() {
         (reason.clone(), Some(0xffa2a9b3))
     } else {
-        ("Meets requirements".to_owned(), None)
+        (crate::i18n::now("Meets requirements"), None)
     };
     facts.extend(failures);
     facts.extend(warnings);

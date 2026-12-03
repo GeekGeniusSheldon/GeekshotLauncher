@@ -67,6 +67,7 @@ These folders are relative to the builder cache root. The launcher names it to e
 | `work/<instance-key>/` | Earlier build cache. A builder can reuse an existing instance here, including with older builder releases |
 | `store/compile/`, `store/lifts/` | Objects and translations shared across builds |
 | `shader-store/` | Shared shader packs: `spirv.zpack` and `spirv.zidx` (compressed), and `spirv.pack` and `spirv.idx` for builds from before them. Storage counts and clears both. `LONGSHOT_SHADER_STORE` can override the location |
+| `from-source/` | What builds a pull request's or main's version: the commit's source, its tools, the crates, the compiled builders. 8 GB at most, the least recently used going first, checked before the compile and again after the build. Storage lists it as "Builds from source" with a Remove, and the launcher's data cleanup takes it; neither while a build holds its lock |
 | `tools/`, `sources/`, `runtimes/` | Tools, unpacked sources and optional vendor upscaler files |
 | `mods/` | The builder's mod store. Where the launcher manages it, files live under the data root |
 

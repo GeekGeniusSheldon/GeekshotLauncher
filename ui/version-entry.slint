@@ -35,7 +35,7 @@ export component VersionEntry inherits ListCard {
     select-key := Pressable {
         visible: !root.header;
         accessible-role: button;
-        accessible-label: root.entry.tag + root.entry.copy-suffix;
+        accessible-label: root.entry.title + root.entry.copy-suffix + (root.entry.subtitle != "" ? ", " + root.entry.subtitle : "");
         accessible-action-default => { Game.inspect-version(root.index); }
         enabled: !root.header && !Game.busy;
         activate => { Game.inspect-version(root.index); }
@@ -66,7 +66,7 @@ export component VersionEntry inherits ListCard {
                     cross-axis-alignment: center;
 
                     Text {
-                        text: root.entry.tag + root.entry.copy-suffix;
+                        text: root.entry.title + root.entry.copy-suffix;
                         horizontal-stretch: 1;
                         min-width: 0px;
                         color: Ink.text;
@@ -77,6 +77,13 @@ export component VersionEntry inherits ListCard {
                         overflow: elide;
                     }
                     if root.active: ActiveStar {}
+                }
+
+                if root.entry.subtitle != "": Text {
+                    text: root.entry.subtitle;
+                    color: Ink.muted;
+                    font-size: 12px;
+                    overflow: elide;
                 }
 
                 if root.compact: Text {

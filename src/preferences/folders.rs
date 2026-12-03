@@ -38,7 +38,10 @@ pub(crate) fn bind(
             || ui.global::<crate::Updates>().get_applying()
         {
             ui.set_notice(
-                "Wait for the current operation to finish before changing folders.".into(),
+                crate::i18n::now(
+                    "Wait for the current operation to finish before changing folders.",
+                )
+                .into(),
             );
             return;
         }

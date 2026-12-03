@@ -49,8 +49,15 @@ fn current_profile_store_and_save_transfers_preserve_data() -> Result<()> {
     })?;
     let moved = profiles::list(&moved_control)?.remove(0);
     assert_eq!(moved.game_path(), Some(profile.join("original.nup")));
-    let row = rows::profile_row(&moved, "en", None);
+    let row = rows::profile_row(&moved, "en", None, SettingsForm::Ini);
     assert_eq!((row.save_count, row.mod_count), (1, 1));
+    assert!(!row.has_options);
+    // (a settings-folder game's settings, which the older file does not show)
+    fs::create_dir_all(profile.join("settings"))?;
+    fs::write(profile.join("settings/settings.toml"), "[lines]\na = 1\n")?;
+    assert!(!rows::profile_row(&moved, "en", None, SettingsForm::Ini).has_options);
+    assert!(rows::profile_row(&moved, "en", None, SettingsForm::Toml).has_options);
+    fs::remove_dir_all(profile.join("settings"))?;
     assert!(!moved_control.join("profiles").exists());
     let detached = scratch.join("unmanaged/game/user/save").join(saves::UID);
     save(&detached, "slot_00", "unmanaged")?;

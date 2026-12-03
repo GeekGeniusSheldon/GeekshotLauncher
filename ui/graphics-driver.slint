@@ -1,6 +1,6 @@
 import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { ScrollView } from "scroll-view.slint";
-import { Action, Ink, Kicker, Locale } from "widgets.slint";
+import { Action, Ink, Kicker, Locale, Typography } from "widgets.slint";
 import { Note, Rule } from "game-controls.slint";
 
 export struct DriverStep {
@@ -15,8 +15,6 @@ export global GraphicsDriver {
     // What the player sees, "Mesa 25.0", and what a dismissal remembers.
     in property <string> name;
     in property <string> key;
-    // A monospace family installed on this PC (a font name; Slint does not resolve "monospace").
-    in property <string> mono-family;
     in property <string> system;
     in property <[DriverStep]> steps;
     in property <bool> offered;
@@ -50,7 +48,7 @@ component CommandBox inherits Rectangle {
             read-only: true;
             wrap: word-wrap;
             vertical-alignment: center;
-            font-family: GraphicsDriver.mono-family;
+            font-family: Typography.mono-family;
             font-size: 13px;
             color: Ink.text;
             horizontal-stretch: 1;

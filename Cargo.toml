@@ -1,5 +1,7 @@
 [workspace]
 members = ["ui"]
+# (Longshot's, a copy: checked there)
+exclude = ["vendor"]
 
 [workspace.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "unstable-winit-030", "unstable-fontique-012", "renderer-femtovg", "renderer-software"] }
@@ -36,6 +38,7 @@ sha2 = "0.10"
 shlex = "2"
 slint = { workspace = true }
 launcher-ui = { path = "ui" }
+build-tools = { path = "vendor/build-tools", default-features = false, features = ["install"] }
 tempfile = "3"
 ureq = "3.5"
 zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
@@ -43,6 +46,10 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"
+
+[dev-dependencies]
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 
 [profile.dev]
 debug = 0

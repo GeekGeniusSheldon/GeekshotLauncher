@@ -1,4 +1,5 @@
-import { Pressable } from "widgets.slint";
+import { Pressable, ToggleSwitch, ReorderList } from "widgets.slint";
+import { ErrorCard } from "error-card.slint";
 import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Dropdown } from "menu.slint";
 import { TextField } from "text-field.slint";
@@ -13,10 +14,13 @@ import {
     Kicker,
     CopyText,
     SideCard,
+    Page,
+    Typography,
 } from "widgets.slint";
 import { Players } from "player-model.slint";
+import { PanelTitle, Note, Label, Rule, GameAction, HeaderStatus, ListCard, Fact, EmptyStateCard, EmptyKind } from "game-controls.slint";
 import { Game } from "game-model.slint";
-import { HeaderStatus, ListCard } from "game-controls.slint";
+import { Shell } from "shell-model.slint";
 
 export struct ModRow {
     name: string,
@@ -27,8 +31,48 @@ export struct ModRow {
     kind: string,
     problem: string,
     tone: int,
-    update: string
+    update: string,
+    system: bool,
+    switchable: bool,
+    safety: string,
+    meta: string,
+    installed: bool
 }
+// The repository selected in the repositories dialog, from the builder's own fields (key-short is the key's first 14
+// and last 6 characters; mods is "6 mods").
+export struct RepoCard {
+    name: string,
+    host: string,
+    url: string,
+    mods: string,
+    key: string,
+    key-short: string,
+    added: bool
+}
+export struct ModSetting {
+    label: string,
+    help: string,
+    note: string,
+    kind: string,
+    value: string,
+    pad: string,
+    shown: string,
+    placeholder: string,
+    options: [string],
+    editable: bool,
+    is-default: bool
+}
+export struct ChipLine {
+    items: [string]
+}
+
+export struct ReviewPart {
+    label: string,
+    style: string,
+    lines: [string],
+    chip-lines: [ChipLine]
+}
+
 export global Mods {
     in property <[ModRow]> rows;
     in property <string> section: "installed";
@@ -41,11 +85,11 @@ export global Mods {
     callback filter-category(int);
     in property <bool> basic;
     in property <bool> needs-import;
+    pure callback review-paragraphs(string) -> [string];
     in property <bool> busy;
     in property <string> status;
+    in property <bool> status-error;
     in property <string> review;
-    in property <bool> reviewing-permissions;
-    pure callback review-paragraphs(string) -> [string];
     in property <bool> showing-details;
     in property <string> full-detail;
     in property <string> selected-name;
@@ -56,36 +100,63 @@ export global Mods {
     in property <string> dependency-action;
     in property <string> update-version;
     in property <bool> can-allow;
+    in property <bool> selected-system;
+    in property <bool> selected-pinned;
+    in property <[string]> selected-tags;
+    in property <string> selected-safety;
+    in property <bool> selected-on;
+    in property <bool> selected-installed;
+    in property <bool> selected-switchable;
+    in property <int> own-count;
+    in property <bool> sheet-open;
+    in property <[ModRow]> sheet-rows;
+    in property <int> sheet-index: -1;
+    in property <RepoCard> sheet-card;
+    in property <bool> has-sources;
+    in property <bool> can-load-more;
+    callback add-source(string);
+    in property <[ModRow]> own-rows;
+    in property <[ModRow]> system-rows;
+    in property <int> own-place;
+    in-out property <bool> show-system;
+    in property <string> settings-label;
+    in property <bool> showing-settings;
+    in property <[ModSetting]> settings;
+    in property <string> notes;
+    in property <string> review-title;
+    in property <string> review-subtitle;
+    in property <string> review-initials;
+    in property <[ReviewPart]> review-parts;
+    in property <[ReviewPart]> selected-parts;
+    in property <[ReviewPart]> detail-parts;
+    in property <string> review-keep;
+    in property <string> review-go;
+    callback set-setting(int, string, string);
+    callback reset-setting(int);
     in-out property <string> entry;
     callback action(string);
     callback select(int);
+    // A mod moved from one place to another among the player's own (the rows have moved already).
+    callback reorder(int, int);
+    // An https:// address opened in the browser (a mod's source).
+    callback open-link(string);
+    // A repository moved in the dialog's list, from one place to another.
+    callback reorder-sources(int, int);
+    // A mod is held for moving (the controller's hints say what the buttons do).
+    in-out property <bool> grabbing;
 }
 
 component ModButton inherits Action {
     in property <string> command;
+    max-height: 44px;
+    vertical-stretch: 0;
     enabled: !Mods.busy && (Mods.review == "" || command == "cancel" || command == "confirm");
     clicked => { Mods.action(root.command); }
 }
 
-component ReorderButtons inherits HorizontalLayout {
-    spacing: 7px;
-
-    ModButton {
-        label: Locale.t("↑  Earlier");
-        command: "up";
-        enabled: !Mods.busy && Mods.index > 0;
-    }
-
-    ModButton {
-        label: Locale.t("↓  Later");
-        command: "down";
-        enabled: !Mods.busy && Mods.index + 1 < Mods.rows.length;
-    }
-}
-
 component ModMark inherits Rectangle {
     in property <ModRow> item;
-    border-radius: 6px;
+    border-radius: min(12px, root.height * 0.16);
     background: [Ink.sand, Ink.sage, Ink.mustard, Ink.olive, Ink.russet][item.tone];
 
     Text {
@@ -93,33 +164,1162 @@ component ModMark inherits Rectangle {
         color: Ink.black;
         horizontal-alignment: center;
         vertical-alignment: center;
+        font-size: max(14px, root.height * 0.34);
         font-weight: 850;
+    }
+}
+
+component ModTag inherits Rectangle {
+    in property <string> text;
+    in property <bool> warn;
+    height: 24px;
+    // (a long tag shrinks and is cut with "…" instead of leaving the side card)
+    preferred-width: tag-text.preferred-width + 18px;
+    min-width: 28px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    background: root.warn ? Ink.russet.with-alpha(0.3) : Ink.well;
+    border-width: 1px;
+    border-color: root.warn ? Ink.russet : Ink.line;
+
+    tag-text := Text {
+        text: root.text;
+        color: root.warn ? Ink.gold : Ink.sand;
+        font-size: 12px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A row's drag handle (six dots) and the keys that move it, the same for the mods and the repositories: dragging the
+// handle lifts the row; with the row focused, Ctrl+Space or the controller's Y (sent as Menu) grabs it, then Up and Down
+// move it, Return, Space or Y put it down and Escape (the controller's B) puts it back.
+component ReorderHandle inherits Rectangle {
+    // The row is held (by the pointer or the keys), and the pointer is holding it.
+    in property <bool> lifted;
+    in property <bool> following;
+    in property <bool> enabled: true;
+    // The pointer, in the window: pressed on the handle, moved, released.
+    callback down(length);
+    callback move(length);
+    callback up(length, length);
+    callback grab();
+    callback nudge(int);
+    callback drop();
+    callback cancel();
+    width: 34px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 4px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 44px;
+        border-radius: 6px;
+        background: root.lifted || area.has-hover ? Ink.selected : transparent;
+        opacity: root.enabled ? 1 : 0.35;
+
+        Path {
+            width: 10px;
+            height: 14px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 10;
+            viewbox-height: 14;
+            fill: root.lifted || area.has-hover ? Ink.gold : Ink.muted;
+            commands: "M2 1 h2 v2 h-2 z M6 1 h2 v2 h-2 z M2 6 h2 v2 h-2 z M6 6 h2 v2 h-2 z M2 11 h2 v2 h-2 z M6 11 h2 v2 h-2 z";
+        }
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.lifted ? MouseCursor.grabbing : MouseCursor.grab;
+
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.down(self.absolute-position.y + self.mouse-y);
+            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.up(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if event.kind == PointerEventKind.cancel {
+                root.cancel();
+            }
+        }
+
+        moved => {
+            root.move(self.absolute-position.y + self.mouse-y);
+        }
+    }
+
+    // The row's keys, asked first by its Pressable: true when the handle took the key.
+    public function key(event: KeyEvent) -> bool {
+        if !root.enabled {
+            return false;
+        }
+        if root.lifted {
+            if root.following {
+                if event.text == Key.Escape { root.cancel(); return true; }
+                return false;
+            }
+            if event.text == Key.UpArrow { root.nudge(-1); return true; }
+            if event.text == Key.DownArrow { root.nudge(1); return true; }
+            if event.text == Key.Return || event.text == " " || event.text == Key.Menu { root.drop(); return true; }
+            if event.text == Key.Escape { root.cancel(); return true; }
+            return false;
+        }
+        if event.text == Key.Menu || (event.modifiers.control && event.text == " ") {
+            root.grab();
+            return true;
+        }
+        return false;
+    }
+}
+
+component ModListRow inherits ListCard {
+    in property <ModRow> entry;
+    in property <int> i;
+    // Its handle shows and the keys can grab it: the list can be put in order.
+    in property <bool> reorderable;
+    // The handle and the keys work (not while the page is busy).
+    in property <bool> reorder-enabled: true;
+    // This row is the one held (by the pointer or the keys), and the pointer is holding it.
+    in property <bool> lifted;
+    in property <bool> following;
+    // (taken with the keys or the controller, not the pointer: only then is it "Grabbed")
+    in property <bool> keyed;
+    callback grip-down(length, length);
+    callback grip-move(length);
+    callback grip-up(length, length);
+    callback grab();
+    callback nudge(int);
+    callback drop();
+    callback cancel();
+    height: 74px;
+    inspected: root.i == Mods.index || root.lifted;
+    hovered: row-key.hovered;
+    keyboard-focused: Ink.focus-visible && row-key.has-focus;
+    // The held row stands above the others: larger, with a shadow (and in front: its slot's z).
+    drop-shadow-blur: root.lifted ? 10px : 0px;
+    drop-shadow-offset-y: root.lifted ? 5px : 0px;
+    drop-shadow-color: #000000a0;
+    animate drop-shadow-blur { duration: 140ms; easing: ease-out; }
+    animate drop-shadow-offset-y { duration: 140ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.reorderable
+        ? root.entry.name + ", " + (root.keyed ? Locale.t("Grabbed") + ", " : "")
+            + Locale.fill(Locale.t("Load order {0} of {1}"), "" + (root.i + 1), "" + Mods.own-count)
+        : root.entry.name;
+    accessible-description: root.reorderable ? Locale.t("Drag to reorder") : "";
+    accessible-action-default => { Mods.select(root.i); }
+    forward-focus: row-key;
+    // (the keys' grab ends when focus moves on)
+    private property <bool> row-focused: row-key.has-focus;
+    changed row-focused => {
+        if !root.row-focused && root.lifted && !root.following {
+            root.cancel();
+        }
+    }
+
+    HorizontalLayout {
+        padding: 9px;
+        padding-left: root.reorderable ? 0px : 9px;
+        padding-right: 16px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+
+        // (the handle's place: the handle itself is drawn over the row, above its Pressable; narrower than the handle,
+        // whose own right side is empty)
+        if root.reorderable: Rectangle { width: 26px; }
+
+        ModMark {
+            width: 56px;
+            height: 56px;
+            item: root.entry;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+
+            if root.entry.meta != "": Note {
+                text: root.entry.meta;
+                font-size: 13px;
+                max-lines: 1;
+                overflow: elide;
+            }
+
+            PanelTitle {
+                text: root.entry.name;
+                font-size: 20px;
+                max-lines: 1;
+                overflow: elide;
+            }
+
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                if root.keyed: ModTag {
+                    text: Locale.t("Grabbed");
+                }
+                if root.entry.update != "": Kicker {
+                    text: "↑ " + root.entry.update;
+                    color: Ink.gold;
+                }
+                if root.entry.safety != "" && !root.entry.system: ModTag {
+                    text: root.entry.safety;
+                    warn: true;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                // (the switch is shorter than the row: centred, as its label is)
+                cross-axis-alignment: center;
+                spacing: 10px;
+
+                // (where Discover's Install button sits: it is drawn over the row, so it takes its own focus)
+                install-slot := Rectangle {
+                    width: Mods.section == "discover" && !root.entry.installed ? max(92px, install-label.preferred-width + 44px) : 0px;
+                    height: 30px;
+                    // (measures the label, so a long translation widens the button instead of clipping it)
+                    install-label := Text {
+                        visible: false;
+                        text: Mods.busy && root.i == Mods.index ? Locale.t("Working…") : Locale.t("Install");
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                }
+                if root.entry.badge != "": Kicker {
+                    text: root.entry.badge;
+                    color: root.entry.installed ? Ink.muted : root.entry.active ? Ink.sage : Ink.sand;
+                    vertical-alignment: center;
+                }
+
+                if Mods.section == "installed" && root.entry.switchable: ToggleSwitch {
+                    on: root.entry.active;
+                }
+            }
+        }
+    }
+
+    row-key := Pressable {
+        enabled: !Mods.busy;
+        // Enter and the controller's A choose the card; its side card has the switch (a keyboard user must be able to
+        // reach Settings, Details and Uninstall without flipping the mod).
+        activate => { Mods.select(root.i); }
+        // Ctrl+Space, or the controller's Y (sent as Menu), grabs the mod; then Up and Down move it, Return, Space or Y
+        // put it down and Escape (the controller's B) puts it back.
+        key-hook(event) => {
+            if !root.reorderable {
+                return false;
+            }
+            return handle.key(event);
+        }
+    }
+
+    // Install from the list: the same command as the side card's Install button, on this row's mod. The row's own
+    // click and Enter still only select it; Tab (or the controller's focus keys) reaches this button next.
+    if Mods.section == "discover" && !root.entry.installed: Action {
+        x: install-slot.absolute-position.x - root.absolute-position.x;
+        y: (root.height - self.height) / 2;
+        width: install-slot.width;
+        height: 30px;
+        size: 13px;
+        horizontal-padding: 10px;
+        icon: @image-url("icons/download.svg");
+        primary: true;
+        label: Mods.busy && root.i == Mods.index ? Locale.t("Working…") : Locale.t("Install");
+        accessible-label: Locale.t("Install") + " " + root.entry.name;
+        enabled: !Mods.busy && Mods.review == "";
+        clicked => { Mods.select(root.i); Mods.action("install"); }
+    }
+
+    if Mods.section == "installed" && root.entry.switchable: TouchArea {
+        x: parent.width - 70px;
+        width: 70px;
+        enabled: !Mods.busy && !root.lifted;
+        mouse-cursor: pointer;
+        clicked => { Mods.select(root.i); Mods.action("toggle"); }
+    }
+
+    // The handle: dragging it lifts the row. (The row's own key handler takes Escape while it is held.)
+    handle := ReorderHandle {
+        x: 0px;
+        height: root.height;
+        visible: root.reorderable;
+        lifted: root.lifted;
+        following: root.following;
+        enabled: root.reorderable && root.reorder-enabled;
+        down(pointer-y) => {
+            Ink.focus-visible = false;
+            row-key.focus();
+            root.grip-down(pointer-y, root.absolute-position.y);
+        }
+        move(pointer-y) => { root.grip-move(pointer-y); }
+        up(pointer-x, pointer-y) => { root.grip-up(pointer-x, pointer-y); }
+        grab => { root.grab(); }
+        nudge(by) => { root.nudge(by); }
+        drop => { root.drop(); }
+        cancel => { root.cancel(); }
+    }
+}
+
+component PartsView inherits VerticalLayout {
+    in property <[ReviewPart]> parts;
+    alignment: start;
+    spacing: 20px;
+
+    for part in root.parts: VerticalLayout {
+        spacing: 8px;
+
+        if part.label != "": Kicker {
+            text: part.label;
+        }
+
+        if part.style == "text": VerticalLayout {
+            spacing: 8px;
+
+            for line in part.lines: CopyText {
+                text: line;
+                font-size: 15px;
+            }
+        }
+
+        if part.style == "note": VerticalLayout {
+            spacing: 6px;
+
+            for line in part.lines: CopyText {
+                text: line;
+                font-size: 13px;
+                color: Ink.muted;
+            }
+        }
+
+        if part.style == "list": VerticalLayout {
+            spacing: 6px;
+
+            for line in part.lines: HorizontalLayout {
+                spacing: 10px;
+
+                Rectangle {
+                    width: 6px;
+                    VerticalLayout {
+                        padding-top: 8px;
+                        alignment: start;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Ink.gold;
+                        }
+                    }
+                }
+
+                CopyText {
+                    horizontal-stretch: 1;
+                    text: line;
+                    font-size: 15px;
+                }
+            }
+        }
+
+        if part.style == "chips": VerticalLayout {
+            spacing: 6px;
+
+            for line in part.chip-lines: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                for name in line.items: Rectangle {
+                    width: chip.preferred-width + 20px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: Ink.well;
+                    border-width: 1px;
+                    border-color: Ink.line;
+
+                    chip := Text {
+                        text: name;
+                        color: Ink.text;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Where the mod's source is: styled as the licence's chip, the address shown without its https://; it opens in the
+        // browser (the launcher checks it is https:// first).
+        // (its lines: the address, then the address as shown)
+        if part.style == "link": HorizontalLayout {
+            alignment: start;
+
+            Rectangle {
+                min-width: 0px;
+                preferred-width: link-row.preferred-width;
+                height: 26px;
+                border-radius: 13px;
+                background: link-key.hovered ? Ink.selected : Ink.well;
+                border-width: Ink.focus-visible && link-key.has-focus ? 2px : 1px;
+                border-color: Ink.focus-visible && link-key.has-focus ? Ink.mustard : Ink.line;
+
+                link-row := HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        min-width: 0px;
+                        text: part.lines[1];
+                        color: Ink.gold;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("icons/open.svg");
+                        colorize: Ink.gold;
+                        accessible-role: none;
+                    }
+                }
+
+                link-key := Pressable {
+                    accessible-role: button;
+                    accessible-label: Locale.fill(Locale.t("Open {0} in the browser"), part.lines[0], "");
+                    activate => { Mods.open-link(part.lines[0]); }
+                }
+            }
+        }
+
+        // A key or a hash: inline code, as the repository card's key (never a box that looks like a field to type in).
+        if part.style == "mono": VerticalLayout {
+            spacing: 6px;
+
+            for line in part.lines: HorizontalLayout {
+                alignment: start;
+
+                Rectangle {
+                    min-width: 0px;
+                    background: Ink.raised;
+                    border-radius: 6px;
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+
+                        Text {
+                            text: line;
+                            font-family: Typography.mono-family;
+                            font-size: 14px;
+                            color: Ink.text;
+                            wrap: char-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A repository in the dialog's list, in the player's order: the first one that offers a mod is the one used.
+component SheetRow inherits ListCard {
+    in property <ModRow> entry;
+    in property <int> i;
+    in property <int> count;
+    // Its handle shows and the keys can grab it (more than one repository).
+    in property <bool> reorderable;
+    in property <bool> reorder-enabled: true;
+    in property <bool> lifted;
+    in property <bool> following;
+    in property <bool> keyed;
+    callback grip-down(length, length);
+    callback grip-move(length);
+    callback grip-up(length, length);
+    callback grab();
+    callback nudge(int);
+    callback drop();
+    callback cancel();
+    height: 64px;
+    inspected: root.i == Mods.sheet-index || root.lifted;
+    hovered: area.hovered;
+    keyboard-focused: Ink.focus-visible && area.has-focus;
+    drop-shadow-blur: root.lifted ? 10px : 0px;
+    drop-shadow-offset-y: root.lifted ? 5px : 0px;
+    drop-shadow-color: #000000a0;
+    animate drop-shadow-blur { duration: 140ms; easing: ease-out; }
+    animate drop-shadow-offset-y { duration: 140ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.reorderable
+        ? root.entry.name + ", " + (root.keyed ? Locale.t("Grabbed") + ", " : "")
+            + Locale.fill(Locale.t("Place {0} of {1}"), "" + (root.i + 1), "" + root.count)
+        : root.entry.name;
+    accessible-description: root.reorderable ? Locale.t("Drag to reorder") : "";
+    accessible-action-default => { Mods.select(root.i); }
+    forward-focus: area;
+    private property <bool> row-focused: area.has-focus;
+    changed row-focused => {
+        if !root.row-focused && root.lifted && !root.following {
+            root.cancel();
+        }
+    }
+
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: root.reorderable ? 0px : 14px;
+        spacing: 12px;
+        cross-axis-alignment: center;
+
+        if root.reorderable: Rectangle { width: 26px; }
+
+        ModMark {
+            width: 44px;
+            height: 44px;
+            item: root.entry;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            if root.entry.meta != "": Note {
+                text: root.entry.meta;
+                font-size: 12px;
+                max-lines: 1;
+                overflow: elide;
+            }
+
+            PanelTitle {
+                text: root.entry.name;
+                font-size: 18px;
+                max-lines: 1;
+                overflow: elide;
+            }
+        }
+
+        if root.keyed: ModTag {
+            text: Locale.t("Grabbed");
+        }
+    }
+
+    area := Pressable {
+        enabled: !Mods.busy;
+        activate => { Mods.select(root.i); }
+        key-hook(event) => {
+            if !root.reorderable {
+                return false;
+            }
+            return handle.key(event);
+        }
+    }
+
+    handle := ReorderHandle {
+        x: 0px;
+        height: root.height;
+        visible: root.reorderable;
+        lifted: root.lifted;
+        following: root.following;
+        enabled: root.reorderable && root.reorder-enabled;
+        down(pointer-y) => {
+            Ink.focus-visible = false;
+            area.focus();
+            root.grip-down(pointer-y, root.absolute-position.y);
+        }
+        move(pointer-y) => { root.grip-move(pointer-y); }
+        up(pointer-x, pointer-y) => { root.grip-up(pointer-x, pointer-y); }
+        grab => { root.grab(); }
+        nudge(by) => { root.nudge(by); }
+        drop => { root.drop(); }
+        cancel => { root.cancel(); }
+    }
+}
+
+// The repository selected in the dialog: its name, where it lives and how many mods, its signing key (shortened, with
+// Copy for the whole key) and, right after it was added, an "Added" badge.
+component RepositoryCard inherits Rectangle {
+    in property <RepoCard> card;
+    private property <bool> copied;
+    background: Ink.well;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Ink.line;
+    height: layout.preferred-height + 24px;
+    accessible-role: groupbox;
+    accessible-label: root.card.name + ", " + root.card.host + ", " + root.card.mods;
+
+    // The whole key, for Copy: selected and copied from a TextInput, the one way Slint reaches the clipboard.
+    everything := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        read-only: true;
+        text: root.card.key;
+    }
+
+    Timer {
+        interval: 1600ms;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
+    layout := VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: root.width - 24px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            PanelTitle {
+                text: root.card.name;
+                font-size: 17px;
+                max-lines: 1;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+
+            if root.card.added: Rectangle {
+                height: 24px;
+                width: badge.preferred-width + 24px;
+                border-radius: 12px;
+                background: Ink.sage.with-alpha(0.22);
+                border-width: 1px;
+                border-color: Ink.sage;
+                badge := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 5px;
+                    alignment: center;
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("icons/check.svg");
+                        colorize: Ink.sage;
+                    }
+                    Text {
+                        text: Locale.t("Added");
+                        color: Ink.sage;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Note {
+            text: root.card.host + (root.card.mods != "" ? " · " + root.card.mods : "");
+            font-size: 13px;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+
+        // (the full address, selectable)
+        TextInput {
+            text: root.card.url;
+            read-only: true;
+            single-line: true;
+            color: Ink.muted;
+            font-size: 12px;
+            selection-background-color: Ink.mustard;
+            selection-foreground-color: Ink.black;
+            accessible-label: Locale.t("Address");
+        }
+
+        if root.card.key != "": VerticalLayout {
+            spacing: 6px;
+
+            Rule { }
+
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Label { text: Locale.t("Signing key"); }
+                Rectangle {
+                    width: key-text.preferred-width + 20px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Ink.raised;
+                    key-text := Text {
+                        text: root.card.key-short;
+                        color: Ink.text;
+                        font-family: Typography.mono-family;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                GameAction {
+                    text: root.copied ? Locale.t("Copied") : Locale.t("Copy");
+                    icon: @image-url("icons/copy.svg");
+                    quiet: true;
+                    preferred-height: 30px;
+                    clicked => {
+                        everything.select-all();
+                        everything.copy();
+                        root.copied = true;
+                    }
+                }
+            }
+
+            Note {
+                text: Locale.t("Check this key with the repository's owner.");
+                font-size: 12px;
+            }
+        }
+    }
+}
+
+export component RepositorySheet inherits ModalLayer {
+    wrap-focus(backwards) => { if backwards { done.focus(); } else { url.focus(); } }
+    dismiss-on-backdrop: true;
+    dismissed => { if !Mods.busy { Mods.action("close-sheet"); } }
+
+    DialogCard {
+        viewport-width: root.width;
+        viewport-height: root.height;
+        dialog-max-width: 640px;
+        content-height: 720px;
+
+        DialogBody {
+            DialogTitle { text: Locale.t("Repositories"); }
+
+            Note {
+                text: Locale.t("A repository is a signed list of mods, or a single mod's git address. The builder checks its key and every download.");
+                font-size: 13px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                url := TextField {
+                    horizontal-stretch: 1;
+                    placeholder-text: "https://";
+                    enabled: !Mods.busy;
+                    accepted => { Mods.add-source(self.text); }
+                }
+
+                GameAction {
+                    text: Locale.t("Add");
+                    enabled: !Mods.busy;
+                    clicked => { Mods.add-source(url.text); }
+                }
+            }
+
+            Rule { }
+
+            if Mods.sheet-rows.length > 1: Note {
+                text: Locale.t("When two repositories offer the same mod, the one higher in this list is used. Drag to reorder.");
+                font-size: 12px;
+            }
+
+            sheet-list := PageList {
+                vertical-stretch: 1;
+                min-height: 0px;
+                end-padding: 0px;
+
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+
+                    if Mods.sheet-rows.length == 0 && !Mods.busy: Note {
+                        text: Locale.t("No repositories yet. Add one above and its mods show up in Discover.");
+                        font-size: 14px;
+                    }
+
+                    // (in the player's order, which decides a clash: the same list widget as the mods', with its handle,
+                    // keys and controller)
+                    if Mods.sheet-rows.length > 0: repos := ReorderList {
+                        count: Mods.sheet-rows.length;
+                        row-height: 64px;
+                        spacing: 8px;
+                        enabled: Mods.sheet-rows.length > 1 && !Mods.busy && Mods.review == "";
+                        scroll-y <=> sheet-list.viewport-y;
+                        content-height: sheet-list.content-height;
+                        view-top: sheet-list.absolute-position.y;
+                        view-height: sheet-list.height;
+                        committed(from, to) => { Mods.reorder-sources(from, to); }
+                        activity(held) => { Mods.grabbing = held; }
+
+                        for row[i] in Mods.sheet-rows: Rectangle {
+                            x: 0px;
+                            width: repos.width;
+                            height: repos.row-height;
+                            y: repos.row-y(i);
+                            z: repos.lifted(i) ? 10 : 0;
+                            animate y { duration: repos.dragging(i) ? 0ms : repos.settle-time; easing: ease-out; }
+
+                            SheetRow {
+                                entry: row;
+                                i: i;
+                                count: Mods.sheet-rows.length;
+                                reorderable: Mods.sheet-rows.length > 1;
+                                reorder-enabled: repos.enabled;
+                                lifted: repos.lifted(i);
+                                following: repos.dragging(i);
+                                keyed: repos.lifted(i) && !repos.pointer;
+                                grip-down(pointer-y, row-top) => { repos.begin-pointer(i, pointer-y, row-top); }
+                                grip-move(pointer-y) => { repos.pointer-move(pointer-y); }
+                                grip-up(pointer-x, pointer-y) => { repos.pointer-release(pointer-x, pointer-y); }
+                                grab => { repos.grab(i); }
+                                nudge(by) => { repos.nudge(by); }
+                                drop => { repos.drop(); }
+                                cancel => { repos.cancel(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if Mods.sheet-card.name != "": RepositoryCard { card: Mods.sheet-card; }
+
+            if Mods.busy || (Mods.status != "" && !Mods.status-error): Note {
+                text: Mods.busy ? Locale.t("Working…") : Mods.status;
+                color: Ink.gold;
+                font-size: 13px;
+            }
+            if !Mods.busy && Mods.status != "" && Mods.status-error: ErrorCard {
+                title: Locale.t("That did not work");
+                text: Mods.status;
+                log-height: 90px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                if Mods.sheet-index >= 0: HorizontalLayout {
+                    spacing: 4px;
+                    DialogAction {
+                        label: "↑";
+                        accessible-label: Locale.t("Move up");
+                        horizontal-padding: 12px;
+                        enabled: !Mods.busy && Mods.sheet-index > 0;
+                        clicked => { Mods.action("up"); }
+                    }
+                    DialogAction {
+                        label: "↓";
+                        accessible-label: Locale.t("Move down");
+                        horizontal-padding: 12px;
+                        enabled: !Mods.busy && Mods.sheet-index + 1 < Mods.sheet-rows.length;
+                        clicked => { Mods.action("down"); }
+                    }
+                }
+
+                if Mods.sheet-index >= 0: DialogAction {
+                    label: Locale.t("Refresh");
+                    icon: @image-url("icons/refresh.svg");
+                    enabled: !Mods.busy;
+                    clicked => { Mods.action("refresh-source"); }
+                }
+
+                DialogActions {
+                    horizontal-stretch: 1;
+
+                    if Mods.sheet-index >= 0: DialogAction {
+                        label: Locale.t("Remove");
+                        icon: @image-url("icons/trash.svg");
+                        danger: true;
+                        enabled: !Mods.busy;
+                        clicked => { Mods.action("remove-source"); }
+                    }
+                    done := DialogAction {
+                        label: Locale.t("Done");
+                        primary: true;
+                        enabled: !Mods.busy;
+                        clicked => { Mods.action("close-sheet"); }
+                    }
+                }
+            }
+        }
+    }
+    init => { done.focus(); }
+}
+
+/// One mod's actions, the same on Installed, Discover's panel and the Details page: an installed mod's switch, then
+/// Settings · Details · Uninstall, its fixes and its place; a mod not installed, Install and Details.
+component ModActions inherits VerticalLayout {
+    spacing: 8px;
+
+    if !Mods.selected-installed: ModButton {
+        label: Locale.t("Install");
+        command: "install";
+        primary: true;
+        sidebar-action: true;
+    }
+    if !Mods.selected-installed && !Mods.showing-details: ModButton {
+        label: Locale.t("Details");
+        command: "details";
+    }
+
+    if Mods.selected-installed && Mods.dependency-action != "": ModButton {
+        label: Mods.dependency-action;
+        command: "fix-dependency";
+    }
+    if Mods.selected-installed && Mods.can-allow: ModButton {
+        label: Locale.t("Review…");
+        command: "allow";
+    }
+    if Mods.selected-installed && Mods.update-version != "": ModButton {
+        label: Locale.t("Update to") + " " + Mods.update-version;
+        command: "update";
+    }
+    if Mods.selected-installed && Mods.selected-pinned: ModButton {
+        label: Locale.t("Unpin");
+        command: "unpin";
+    }
+    if Mods.basic && Mods.needs-import: ModButton {
+        label: Locale.t("Import");
+        command: "import";
+        primary: true;
+        sidebar-action: true;
+    }
+    if Mods.selected-installed && Mods.selected-switchable && !Mods.needs-import: ModButton {
+        label: Mods.selected-on ? Locale.t("Disable") : Locale.t("Enable");
+        command: "toggle";
+        primary: true;
+        sidebar-action: true;
+    }
+    if Mods.selected-installed: HorizontalLayout {
+        spacing: 7px;
+
+        if Mods.settings-label != "": ModButton {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: Mods.showing-settings ? Locale.t("Hide settings") : Locale.t("Settings");
+            command: "settings";
+        }
+        if !Mods.showing-details: ModButton {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: Locale.t("Details");
+            command: "details";
+        }
+        if !Mods.selected-system && !Mods.basic: ModButton {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: Locale.t("Uninstall");
+            command: "remove";
+            danger: true;
+        }
+    }
+    if Mods.selected-installed && Mods.section == "installed" && !Mods.selected-system && !Mods.basic: HorizontalLayout {
+        spacing: 7px;
+
+        ModButton {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: Locale.t("↑  Earlier");
+            command: "up";
+            enabled: !Mods.busy && Mods.own-place > 1;
+        }
+
+        ModButton {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            label: Locale.t("↓  Later");
+            command: "down";
+            enabled: !Mods.busy && Mods.own-place < Mods.own-count;
+        }
     }
 }
 
 export component ModsPage inherits Rectangle {
     background: Ink.page;
+    // (a page left while a mod was held starts with none held)
+    init => { Mods.grabbing = false; }
 
     HorizontalLayout {
         Rectangle {
             width: root.width - Ink.detail-width(root.width);
-            if Mods.showing-details: VerticalLayout {
+            if Mods.showing-settings: VerticalLayout {
                 padding: 28px;
                 spacing: 15px;
 
                 HorizontalLayout {
-                    alignment: start;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
 
-                    ModButton {
-                        label: Locale.t("‹  Back to mods");
-                        command: "back-to-list";
+                    Action {
+                        init => { self.focus(); }
+                        icon: @image-url("icons/back.svg");
+                        accessible-label: Locale.t("Back") + " · " + Locale.t("Mods");
                         quiet: true;
+                        width: 40px;
+                        enabled: !Mods.busy;
+                        clicked => { Mods.action("back-to-list"); }
+                    }
+
+                    StateTitle {
+                        horizontal-stretch: 1;
+                        text: Mods.selected-name;
+                        font-size: 43px;
                     }
                 }
 
-                StateTitle {
-                    text: Mods.selected-name;
-                    font-size: 43px;
+                Kicker {
+                    text: Locale.t("Settings");
+                }
+
+                CopyText {
+                    text: Locale.t("Global settings are kept once on this PC; profile settings with this profile. Settings kept with each save are changed in the game.");
+                    color: Ink.muted;
+                    font-size: 13px;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 14px;
+
+                        for setting[i] in Mods.settings: VerticalLayout {
+                            spacing: 5px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: setting.label;
+                                    color: Ink.text;
+                                    font-weight: 700;
+                                    font-size: 16px;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+
+                                if setting.kind == "toggle": Action {
+                                    label: setting.value == "true" ? Locale.t("On") : Locale.t("Off");
+                                    selected: setting.value == "true";
+                                    enabled: !Mods.busy && setting.editable;
+                                    clicked => { Mods.set-setting(i, setting.value == "true" ? "false" : "true", ""); }
+                                }
+                                if setting.kind == "choice": Dropdown {
+                                    enabled: !Mods.busy && setting.editable;
+                                    model: setting.options;
+                                    current-index: setting.value.to-float();
+                                    selected => { Mods.set-setting(i, self.current-index, ""); }
+                                }
+                                if !setting.editable && setting.shown != "": Text {
+                                    text: setting.shown;
+                                    color: Ink.sand;
+                                }
+                            }
+
+                            if setting.help != "": CopyText {
+                                text: setting.help;
+                                font-size: 13px;
+                            }
+
+                            if setting.editable && (setting.kind == "field" || setting.kind == "keybind"): HorizontalLayout {
+                                spacing: 8px;
+
+                                field := TextField {
+                                    text: setting.value;
+                                    placeholder-text: setting.placeholder;
+                                    enabled: !Mods.busy;
+                                    accepted => { Mods.set-setting(i, self.text, setting.kind == "keybind" ? pad.text : ""); }
+                                }
+
+                                pad := TextField {
+                                    visible: setting.kind == "keybind";
+                                    width: setting.kind == "keybind" ? self.preferred-width : 0px;
+                                    text: setting.pad;
+                                    placeholder-text: Locale.t("Controller");
+                                    enabled: !Mods.busy;
+                                }
+
+                                Action {
+                                    label: Locale.t("Save");
+                                    enabled: !Mods.busy;
+                                    clicked => { Mods.set-setting(i, field.text, setting.kind == "keybind" ? pad.text : ""); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                CopyText {
+                                    text: setting.note;
+                                    color: Ink.muted;
+                                    font-size: 12px;
+                                    horizontal-stretch: 1;
+                                }
+
+                                if setting.editable && !setting.is-default: Action {
+                                    label: Locale.t("Default");
+                                    quiet: true;
+                                    enabled: !Mods.busy;
+                                    clicked => { Mods.reset-setting(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Mods.status != "" && !Mods.status-error: CopyText {
+                    text: Mods.status;
+                    color: Ink.gold;
+                }
+                if Mods.status != "" && Mods.status-error: ErrorCard {
+                    title: Locale.t("That did not work");
+                    text: Mods.status;
+                }
+            }
+            if Mods.showing-details && !Mods.showing-settings: VerticalLayout {
+                padding: 28px;
+                spacing: 15px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+
+                    Action {
+                        init => { self.focus(); }
+                        icon: @image-url("icons/back.svg");
+                        accessible-label: Locale.t("Back") + " · " + Locale.t("Mods");
+                        quiet: true;
+                        width: 40px;
+                        enabled: !Mods.busy;
+                        clicked => { Mods.action("back-to-list"); }
+                    }
+
+                    StateTitle {
+                        horizontal-stretch: 1;
+                        text: Mods.selected-name;
+                        font-size: 43px;
+                    }
+
                 }
 
                 CopyText {
@@ -137,18 +1337,25 @@ export component ModsPage inherits Rectangle {
                     VerticalLayout {
                         alignment: start;
 
-                        CopyText {
+                        if Mods.detail-parts.length == 0: CopyText {
                             text: Mods.full-detail;
+                        }
+                        if Mods.detail-parts.length > 0: PartsView {
+                            parts: Mods.detail-parts;
                         }
                     }
                 }
 
-                if Mods.status != "": CopyText {
+                if Mods.status != "" && !Mods.status-error: CopyText {
                     text: Mods.status;
                     color: Ink.gold;
                 }
+                if Mods.status != "" && Mods.status-error: ErrorCard {
+                    title: Locale.t("That did not work");
+                    text: Mods.status;
+                }
             }
-            if !Mods.showing-details: VerticalLayout {
+            if !Mods.showing-details && !Mods.showing-settings: VerticalLayout {
                 padding-left: Ink.page-inset(root.width);
                 padding-right: Ink.page-inset(root.width);
                 padding-top: Ink.page-top(root.width);
@@ -172,6 +1379,7 @@ export component ModsPage inherits Rectangle {
                         horizontal-stretch: 1;
                         min-width: Mods.section == "installed" ? self.preferred-width : 0px;
                         text: Mods.section == "installed" ? Locale.t("Mods") : Locale.t("Add mods");
+                        value: Mods.section == "installed" && Mods.own-count > 0 ? Mods.own-count : "";
                     }
 
                     if Mods.section == "installed" && Game.playing && Mods.playing-profile == Mods.active-profile && Mods.changed-switches.length > 0: HeaderStatus {
@@ -181,243 +1389,232 @@ export component ModsPage inherits Rectangle {
                     if Mods.section == "installed": ModButton {
                         icon: @image-url("icons/plus.svg");
                         label: Locale.t("Add mods");
-                        command: "discover";
+                        command: Mods.basic ? "directory" : "discover";
+                        primary: true;
                     }
                     if Mods.section == "installed": ModButton {
                         icon: @image-url("icons/folder.svg");
                         label: Locale.t("Open mods folder");
                         command: "folder";
                     }
-                    if !Mods.basic && Mods.section != "installed": HorizontalLayout {
-                        spacing: root.width < 1050px ? 3px : 6px;
-                        for tab in [
-                            { title:Locale.t("Discover"), command:"discover" },
-                            { title:Locale.t("Manual"), command:"manual" },
-                            { title:Locale.t("Repositories"), command:"sources" }
-                        ]: ModButton {
-                            label: tab.title;
-                            command: tab.command;
-                            size: root.width < 1050px ? 12px : 14px;
-                            selected: Mods.section == tab.command || (Mods.section == "emulators" && tab.command == "manual");
-                        }
+                    if Mods.section != "installed": ModButton {
+                        label: Locale.t("Add a file");
+                        command: "file";
+                    }
+                    if Mods.section != "installed": ModButton {
+                        label: Locale.t("Add a folder");
+                        command: "directory";
+                    }
+                    if !Mods.basic && Mods.section != "installed": ModButton {
+                        label: Locale.t("Manage repositories");
+                        command: "sources";
                     }
                 }
 
-                if Mods.section == "sources" || Mods.section == "discover": HorizontalLayout {
+                if Mods.section == "discover": HorizontalLayout {
                     spacing: 8px;
 
                     TextField {
                         horizontal-stretch: 1;
-                        placeholder-text: Mods.section == "sources" ? Locale.t("Repository URL") : Locale.t("Search mods");
+                        placeholder-text: Locale.t("Search mods");
                         text <=> Mods.entry;
-                        accepted => { Mods.action(Mods.section == "sources" ? "add-source" : "search"); }
+                        accepted => { Mods.action("search"); }
                     }
 
-                    if Mods.section == "discover" && Mods.categories.length > 1: Dropdown {
+                    if Mods.categories.length > 1: Dropdown {
                         enabled: !Mods.busy;
                         model: Mods.categories;
                         current-index: Mods.category-index;
                         selected => { Mods.filter-category(self.current-index); }
                     }
                     ModButton {
-                        label: Mods.section == "sources" ? Locale.t("Add") : Locale.t("Search");
-                        command: Mods.section == "sources" ? "add-source" : "search";
+                        label: Locale.t("Search");
+                        command: "search";
                     }
                 }
-                if Mods.section == "manual": Rectangle {
-                    background: Ink.well;
-                    border-color: Ink.line;
-                    border-width: 1px;
-                    border-radius: 10px;
-                    vertical-stretch: 1;
 
-                    VerticalLayout {
-                        alignment: center;
-                        padding: 28px;
-                        spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
 
-                        StateTitle {
-                            text: Mods.basic ? Locale.t("Choose a mod folder") : Locale.t("Drop a mod file or folder here");
-                            font-size: 32px;
-                        }
+                    padding-top: Mods.section == "discover" ? 14px : 0px;
 
-                        CopyText {
-                            text: Mods.basic ? Locale.t("Choose an extracted mod containing romfs or exefs.") : Locale.t(".zip, .lsmod, or a folder with a mod.json");
-                            color: Ink.muted;
-                        }
-
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-
-                            if !Mods.basic: ModButton {
-                                label: Locale.t("Choose file");
-                                command: "file";
-                                primary: true;
-                            }
-
-                            ModButton {
-                                label: Locale.t("Choose folder");
-                                command: "directory";
-                            }
-                        }
-
-                        if !Mods.basic: Kicker {
-                            text: Locale.t("IMPORT FROM ANOTHER APP");
-                        }
-
-                        if !Mods.basic: ModButton {
-                            label: Locale.t("An emulator");
-                            command: "emulators";
-                        }
-
-                        if !Mods.basic: ModButton {
-                            label: Locale.t("Another Longshot installation");
-                            command: "other-install";
-                        }
+                    Kicker {
+                        horizontal-stretch: 1;
+                        text: Mods.section == "installed" ? Locale.t("YOUR MODS") : Mods.entry == "" ? Locale.t("DISCOVER MODS") : Locale.t("SEARCH RESULTS");
                     }
                 }
-                if Mods.section != "manual": PageList {
+                if Mods.section == "installed" && !Mods.basic && Mods.own-count > 1: CopyText {
+                    text: Locale.t("Drag a mod's handle to change the order it loads in. With a keyboard or controller, press Ctrl+Space or Y to grab a mod, then Up and Down to move it.");
+                    color: Ink.muted;
+                    font-size: 13px;
+                }
+                if Mods.section == "installed" && Mods.notes != "": CopyText {
+                    text: Mods.notes;
+                    color: Ink.sand;
+                    font-size: 13px;
+                }
+                page-list := PageList {
                     vertical-stretch: 1;
 
                     VerticalLayout {
                         spacing: 10px;
                         alignment: start;
-                        if Mods.rows.length == 0 && !Mods.busy: Rectangle {
-                            background: Ink.well;
-                            border-radius: 9px;
-                            min-height: 118px;
 
-                            VerticalLayout {
-                                padding: 16px;
-                                spacing: 5px;
-                                alignment: center;
+                        if Game.version-rows.length == 0 && !Mods.busy: EmptyStateCard {
+                            kind: EmptyKind.warning;
+                            title: Locale.t("No version installed");
+                            detail: Locale.t("Mods belong to a game version. Add a version first, then you can install and manage mods here.");
 
-                                CopyText {
-                                    text: Mods.status != "" ? Mods.status : Mods.section == "installed" ? Locale.t("No mods yet") : Mods.section == "sources" ? Locale.t("Add a repository to discover mods.") : Locale.t("No mods found.");
-                                    font-size: 20px;
+                            GameAction {
+                                text: Locale.t("Add version");
+                                primary: true;
+                                clicked => { Shell.navigate(Page.versions); }
+                            }
+                        }
+                        if Game.version-rows.length > 0 && (Mods.section == "installed" ? Mods.own-count == 0 : Mods.rows.length == 0) && !Mods.busy: EmptyStateCard {
+                            title: Mods.status != "" && !Mods.status-error && Mods.section != "installed" ? Mods.status
+                                : Mods.section == "installed" ? Locale.t("No mods yet")
+                                : !Mods.has-sources ? Locale.t("No repositories yet")
+                                : Locale.t("No mods found");
+                            detail: Mods.section == "installed" ? Locale.t("Mods change how the game looks, plays and sounds. Each has its own switch.")
+                                : !Mods.has-sources ? Locale.t("Add a repository in Manage repositories and its mods show up here.")
+                                : Locale.t("Try other words, another category, or add a repository that lists more mods.");
+
+                            HorizontalLayout {
+                                padding-top: 10px;
+                                alignment: start;
+                                spacing: 8px;
+
+                                if Mods.section == "installed": ModButton {
+                                    label: Mods.basic ? Locale.t("Choose folder") : Locale.t("Discover mods");
+                                    command: Mods.basic ? "directory" : "discover";
+                                    primary: true;
                                 }
-
-                                if Mods.section == "installed": HorizontalLayout {
-                                    alignment: start;
-                                    spacing: 8px;
-
-                                    ModButton {
-                                        label: Mods.basic ? Locale.t("Choose folder") : Locale.t("Browse mods");
-                                        command: Mods.basic ? "directory" : "discover";
-                                        primary: true;
-                                    }
-
-                                    if !Mods.basic: ModButton {
-                                        label: Locale.t("Add a file");
-                                        command: "file";
-                                    }
+                                if Mods.section == "installed": ModButton {
+                                    label: Locale.t("Add a file");
+                                    command: "file";
+                                }
+                                if !Mods.basic && Mods.section == "installed": ModButton {
+                                    label: Locale.t("Add a folder");
+                                    command: "directory";
+                                }
+                                if Mods.section == "discover": ModButton {
+                                    label: Locale.t("Manage repositories");
+                                    command: "sources";
+                                    primary: true;
                                 }
                             }
                         }
-                        for row[i] in Mods.rows: ListCard {
-                            height: 72px;
-                            inspected: i == Mods.index;
-                            hovered: row-key.hovered;
-                            keyboard-focused: Ink.focus-visible && row-key.has-focus;
+
+                        // (the player's own mods: on Installed, the list can be put in order)
+                        if Mods.own-count > 0: list := ReorderList {
+                            count: Mods.own-count;
+                            row-height: 74px;
+                            spacing: 10px;
+                            enabled: Mods.section == "installed" && !Mods.basic && Mods.own-count > 1 && !Mods.busy && Mods.review == "";
+                            scroll-y <=> page-list.viewport-y;
+                            content-height: page-list.content-height;
+                            view-top: page-list.absolute-position.y;
+                            view-height: page-list.height;
+                            committed(from, to) => { Mods.reorder(from, to); }
+                            activity(held) => { Mods.grabbing = held; }
+
+                            // (each row sits in a slot that slides: the other rows move out of the way, the held one settles
+                            // into its place, and while the pointer holds it, it follows the pointer)
+                            for row[i] in Mods.own-rows: Rectangle {
+                                x: 0px;
+                                width: list.width;
+                                height: list.row-height;
+                                y: list.row-y(i);
+                                z: list.lifted(i) ? 10 : 0;
+                                animate y { duration: list.dragging(i) ? 0ms : list.settle-time; easing: ease-out; }
+
+                                ModListRow {
+                                    entry: row;
+                                    i: i;
+                                    reorderable: Mods.section == "installed" && !Mods.basic && Mods.own-count > 1;
+                                    reorder-enabled: list.enabled;
+                                    lifted: list.lifted(i);
+                                    following: list.dragging(i);
+                                    keyed: list.lifted(i) && !list.pointer;
+                                    grip-down(pointer-y, row-top) => { list.begin-pointer(i, pointer-y, row-top); }
+                                    grip-move(pointer-y) => { list.pointer-move(pointer-y); }
+                                    grip-up(pointer-x, pointer-y) => { list.pointer-release(pointer-x, pointer-y); }
+                                    grab => { list.grab(i); }
+                                    nudge(by) => { list.nudge(by); }
+                                    drop => { list.drop(); }
+                                    cancel => { list.cancel(); }
+                                }
+                            }
+                        }
+                        if Mods.section == "installed" && Mods.own-count == 0 && Mods.rows.length > 0: Rectangle { height: 18px; }
+                        if Mods.section == "installed" && Mods.rows.length > Mods.own-count: Rectangle {
+                            height: 48px;
+                            border-radius: 12px;
+                            background: group.hovered ? Ink.selected : transparent;
+                            border-width: Ink.focus-visible && group.has-focus ? 2px : 0px;
+                            border-color: Ink.mustard;
 
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
-                                spacing: 12px;
+                                spacing: 10px;
                                 cross-axis-alignment: center;
-                                if Mods.section == "installed": Kicker {
-                                    text: i + 1;
-                                }
-                                ModMark {
-                                    width: 42px;
-                                    height: 42px;
-                                    item: row;
+
+                                Image {
+                                    width: 16px;
+                                    height: 16px;
+                                    source: Mods.show-system ? @image-url("icons/chevron.svg") : @image-url("icons/chevron-right.svg");
+                                    colorize: Ink.sand;
                                 }
 
-                                VerticalLayout {
-                                    alignment: center;
+                                Kicker {
+                                    text: Locale.t("BUILT IN") + "   ·   " + (Mods.rows.length - Mods.own-count);
                                     horizontal-stretch: 1;
-
-                                    Text {
-                                        text: row.name;
-                                        color: Ink.text;
-                                        overflow: elide;
-                                        font-weight: 700;
-                                        font-size: 16px;
-                                    }
-
-                                    Text {
-                                        text: row.detail;
-                                        color: Ink.muted;
-                                        overflow: elide;
-                                        font-size: 13px;
-                                    }
                                 }
 
-                                if row.update != "": Text {
-                                    text: "↑ " + row.update;
-                                    color: Ink.gold;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                }
-                                if row.problem != "": Text {
-                                    text: Locale.t(row.problem);
-                                    color: Ink.gold;
+                                CopyText {
+                                    text: Locale.t("Longshot's own mods");
+                                    color: Ink.muted;
                                     font-size: 13px;
                                 }
-                                if row.kind != "": Text {
-                                    text: Locale.t(row.kind);
-                                    color: Ink.sand;
-                                    font-size: 12px;
-                                }
-                                Text {
-                                    text: Locale.t(row.badge);
-                                    color: row.active ? Ink.sage : Ink.sand;
-                                    font-weight: 700;
-                                }
-
-                                if Mods.section == "installed": Rectangle {
-                                    width: 37px;
-                                    height: 20px;
-                                    border-radius: 10px;
-                                    background: row.active ? Ink.sage : Ink.well;
-                                    border-width: 1px;
-                                    border-color: row.active ? Ink.sage : Ink.muted;
-
-                                    Rectangle {
-                                        x: row.active ? 19px : 3px;
-                                        y: 3px;
-                                        width: 14px;
-                                        height: 14px;
-                                        background: row.active ? Ink.black : Ink.muted;
-                                        border-radius: 7px;
-                                    }
-                                }
                             }
 
-                            row-key := Pressable {
-                                pointer-enabled: !Mods.busy;
-                                pointer-activate => { Mods.select(i); }
-                                activate => { Mods.select(i); if Mods.section == "installed" { Mods.action(Mods.can-allow && !row.active ? "allow" : "toggle"); } }
+                            group := Pressable {
+                                activate => { Mods.show-system = !Mods.show-system; }
                             }
-
-                            if Mods.section == "installed": TouchArea {
-                                x: parent.width - 54px;
-                                width: 54px;
-                                enabled: !Mods.busy;
-                                mouse-cursor: pointer;
-                                clicked => { Mods.select(i); Mods.action(Mods.can-allow && !row.active ? "allow" : "toggle"); }
-                            }
+                            forward-focus: group;
                             accessible-role: button;
-                            accessible-label: row.name;
-                            accessible-action-default => { Mods.select(i); }
+                            accessible-label: Locale.t("Built in");
+                            accessible-action-default => { Mods.show-system = !Mods.show-system; }
+                        }
+                        if Mods.section == "installed" && Mods.show-system: VerticalLayout {
+                            spacing: 10px;
+
+                            for row[j] in Mods.system-rows: ModListRow {
+                                entry: row;
+                                i: Mods.own-count + j;
+                            }
+                        }
+                        if Mods.section == "discover" && Mods.can-load-more: HorizontalLayout {
+                            alignment: center;
+                            padding-top: 6px;
+
+                            ModButton {
+                                label: Locale.t("Show more mods");
+                                command: "more";
+                            }
                         }
                     }
                 }
-                if Mods.busy || (Mods.status != "" && (Mods.rows.length > 0 || Mods.section == "manual")): CopyText {
+                if Mods.busy || (Mods.status != "" && !Mods.status-error && (Mods.rows.length > 0 || Mods.section == "installed")): CopyText {
                     text: Mods.busy ? Locale.t("Working…") : Mods.status;
                     color: Ink.sand;
+                }
+                // (a failure sits at the foot of the page, as a card, and never in the side card)
+                if !Mods.busy && Mods.status != "" && Mods.status-error: ErrorCard {
+                    title: Locale.t("That did not work");
+                    text: Mods.status;
                 }
             }
         }
@@ -425,9 +1622,11 @@ export component ModsPage inherits Rectangle {
         SideCard {
             width: Ink.detail-width(root.width);
 
-            if Mods.index < 0: Kicker {
-                text: Mods.section == "installed" ? "GETTING STARTED" : Mods.section == "sources" ? "REPOSITORIES" : "ADDING BY HAND";
+            Kicker {
+                text: Mods.index < 0 ? Locale.t("GETTING STARTED")
+                    : Mods.section == "installed" && Mods.selected-system ? Locale.t("BUILT-IN MOD") : Locale.t("SELECTED MOD");
             }
+
             HorizontalLayout {
                 spacing: 12px;
                 cross-axis-alignment: center;
@@ -438,10 +1637,11 @@ export component ModsPage inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center;
+                    spacing: 2px;
 
                     Text {
-                        text: Mods.selected-name != "" ? Mods.selected-name : Mods.basic ? Locale.t("Local mods") : Mods.section == "installed" ? Locale.t("Where mods come from") : Mods.section == "manual" ? Locale.t("What you can add") : Locale.t("Mods");
-                        font-size: 27px;
+                        text: Mods.selected-name == "" ? (Mods.basic ? Locale.t("Local mods") : Mods.section == "installed" ? Locale.t("Where mods come from") : Locale.t("Mods")) : Mods.selected-name;
+                        font-size: 26px;
                         color: Ink.text;
                         font-weight: 800;
                         wrap: word-wrap;
@@ -455,103 +1655,58 @@ export component ModsPage inherits Rectangle {
                 }
             }
 
+            if Mods.selected-tags.length > 0 || Mods.selected-safety != "": HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+
+                if Mods.selected-safety != "": ModTag {
+                    text: Mods.selected-safety;
+                    warn: !Mods.selected-system;
+                }
+                for tag in Mods.selected-tags: ModTag {
+                    text: tag;
+                }
+            }
+
+            Rectangle { height: 1px; background: Ink.line; }
+
             ScrollView {
                 vertical-stretch: 1;
 
                 VerticalLayout {
                     alignment: start;
+                    spacing: 10px;
 
-                    CopyText {
+                    if Mods.selected-parts.length == 0: CopyText {
                         text: Mods.selected-detail;
                         font-size: 15px;
                     }
-                }
-            }
-
-            if Mods.review == "" && Mods.index >= 0 && Mods.section == "installed": VerticalLayout {
-                spacing: 7px;
-
-                if !Mods.basic: CopyText {
-                    text: Locale.fill(Locale.t("Load order {0} of {1}"), (Mods.index + 1) + "", Mods.rows.length + "");
-                    color: Ink.sand;
-                    font-size: 14px;
-                }
-
-                if !Mods.basic: ReorderButtons {}
-
-                if Mods.selected-needs != "": CopyText {
-                    text: Locale.t("Needs") + "     " + Mods.selected-needs;
-                    color: Ink.sand;
-                    font-size: 14px;
-                }
-
-                if Mods.showing-details && Mods.dependency-action != "": ModButton {
-                    label: Mods.dependency-action;
-                    command: "fix-dependency";
-                    primary: true;
-                    sidebar-action: true;
-                }
-                if Mods.can-allow: ModButton {
-                    label: Locale.t("Review code permissions");
-                    command: "allow";
-                }
-                if Mods.update-version != "": ModButton {
-                    label: Locale.fill(Locale.t("Update to {0}"), Mods.update-version, "");
-                    command: "update";
-                    primary: true;
-                    sidebar-action: true;
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    if !Mods.showing-details: ModButton {
-                        label: Locale.t("Details");
-                        command: "details";
+                    if Mods.selected-parts.length > 0: PartsView {
+                        parts: Mods.selected-parts;
                     }
-                    if Mods.basic && Mods.needs-import: ModButton { label: Locale.t("Import"); command: "import"; primary: true; sidebar-action: true; }
-                    if !Mods.basic: ModButton {
-                        label: Locale.t("Remove");
-                        command: "remove";
-                        danger: true;
+
+                    if Mods.index >= 0 && Mods.section == "installed" && Mods.selected-needs != "": Fact {
+                        label: Locale.t("Needs");
+                        value: Mods.selected-needs;
+                    }
+                    if !Mods.basic && Mods.index >= 0 && Mods.section == "installed" && !Mods.selected-system: Fact {
+                        label: Locale.t("Load order");
+                        value: Mods.own-place + " / " + Mods.own-count;
+                    }
+                    if Mods.index >= 0 && Mods.section == "installed": Fact {
+                        label: Locale.t("Profile");
+                        value: Players.profile-name;
                     }
                 }
             }
-            if Mods.review == "" && Mods.index >= 0 && Mods.section == "discover": VerticalLayout {
-                spacing: 7px;
 
-                ModButton {
-                    label: Mods.rows[Mods.index].badge == "Installed" ? Locale.t("Installed") : Locale.t("Add to") + " " + Players.profile-name;
-                    enabled: !Mods.busy && Mods.rows[Mods.index].badge != "Installed";
-                    primary: true;
-                    sidebar-action: true;
-                    command: "install";
-                }
+            if Mods.review == "" && Mods.index >= 0 && (Mods.section == "installed" || Mods.section == "discover"): VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 0;
 
-                if !Mods.showing-details: ModButton {
-                    label: Locale.t("Details");
-                    command: "details";
-                }
-            }
-            if Mods.review == "" && Mods.index >= 0 && Mods.section == "sources": VerticalLayout {
-                spacing: 7px;
+                Rectangle { height: 1px; background: Ink.line; }
 
-                if !Mods.basic: ReorderButtons {}
-
-                ModButton {
-                    label: Locale.t("Refresh");
-                    command: "refresh-source";
-                }
-
-                ModButton {
-                    label: Locale.t("Remove repository");
-                    command: "remove-source";
-                    danger: true;
-                }
-            }
-            if Mods.review == "" && Mods.index >= 0 && Mods.section == "emulators": ModButton {
-                label: Locale.t("Import mod");
-                command: "import";
-                primary: true;
-                sidebar-action: true;
+                ModActions { }
             }
         }
     }
@@ -563,6 +1718,7 @@ export component ModReviewDialog inherits ModalLayer {
     in property <string> details;
     in property <string> status;
     in property <string> confirm-label;
+    in property <string> cancel-label: Locale.t("Cancel");
     in property <bool> busy;
     callback cancel-review();
     callback confirm-review();
@@ -611,7 +1767,7 @@ export component ModReviewDialog inherits ModalLayer {
                 DialogActions {
                     cancel := DialogAction {
                         enabled: !root.busy;
-                        label: Locale.t("Cancel");
+                        label: root.cancel-label;
                         clicked => { root.cancel-review(); }
                         init => { self.focus(); }
                     }
@@ -620,6 +1776,104 @@ export component ModReviewDialog inherits ModalLayer {
                         label: root.confirm-label;
                         clicked => { root.confirm-review(); }
                         primary: true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ModsReviewDialog inherits ModalLayer {
+    wrap-focus(backwards) => { if Mods.busy { root.focus(); } else if backwards { confirm.focus(); } else { cancel.focus(); } }
+    dismissed => { if !Mods.busy { Mods.action("cancel"); } }
+
+    DialogCard {
+        viewport-width: root.width;
+        viewport-height: root.height;
+        dialog-max-width: 660px;
+        content-height: dialog.preferred-height;
+
+        dialog := DialogBody {
+
+            head := HorizontalLayout {
+                spacing: 14px;
+                cross-axis-alignment: center;
+
+                if Mods.review-initials != "": Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 10px;
+                    background: Ink.mustard;
+
+                    Text {
+                        text: Mods.review-initials;
+                        color: Ink.black;
+                        font-size: 20px;
+                        font-weight: 850;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: Mods.review-title != "" ? Mods.review-title : Locale.t("Confirm changes");
+                        color: Ink.text;
+                        font-size: 26px;
+                        font-weight: 800;
+                        wrap: word-wrap;
+                    }
+
+                    if Mods.review-subtitle != "": Text {
+                        text: Mods.review-subtitle;
+                        color: Ink.sand;
+                        font-size: 14px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                preferred-height: min(body.preferred-height, 480px);
+                vertical-stretch: 1;
+                min-height: 0px;
+
+                ScrollView {
+                    end-padding: 0px;
+                    body := PartsView {
+                        parts: Mods.review-parts;
+                    }
+                }
+            }
+
+            foot := VerticalLayout {
+                spacing: 10px;
+
+                if Mods.status != "" && !Mods.status-error: CopyText {
+                    text: Mods.status;
+                    color: Ink.gold;
+                }
+                if Mods.status != "" && Mods.status-error: ErrorCard {
+                    title: Locale.t("That did not work");
+                    text: Mods.status;
+                }
+
+                DialogActions {
+                    cancel := DialogAction {
+                        enabled: !Mods.busy;
+                        label: Mods.review-keep;
+                        clicked => { Mods.action("cancel"); }
+                        init => { self.focus(); }
+                    }
+
+                    confirm := DialogAction {
+                        enabled: !Mods.busy;
+                        label: Mods.review-go;
+                        primary: true;
+                        clicked => { Mods.action("confirm"); }
                     }
                 }
             }

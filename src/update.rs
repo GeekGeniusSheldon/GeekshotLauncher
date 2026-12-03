@@ -9,7 +9,9 @@ mod windows;
 
 use crate::{MainWindow, Updates};
 use anyhow::{Context, Result, bail, ensure};
-pub use releases::{Asset, channel_order, download, list_releases, signed_release, verified_bytes};
+pub use releases::{
+    Asset, channel_order, download, list_releases, open, signed_release, verified_bytes,
+};
 use slint::ComponentHandle;
 use std::{
     env,
@@ -510,12 +512,12 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
         return;
     }
     *next.guard() = None;
-    state.set_notes_status("Loading launcher release notes…".into());
+    state.set_notes_status(crate::i18n::now("Loading launcher release notes…").into());
     state.set_notes_error(false);
     state.set_offer("".into());
     state.set_busy(true);
     state.set_progress(0.);
-    state.set_status("Checking for launcher updates…".into());
+    state.set_status(crate::i18n::now("Checking for launcher updates…").into());
     let weak = ui.as_weak();
     thread::spawn(move || {
         let settings = crate::home::settings(&home);
@@ -530,7 +532,7 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
             let checked = settings.and_then(|_| {
                 if externally_managed() {
                     Ok(CheckResult {
-                        status: "Your package manager updates this launcher.".to_owned(),
+                        status: crate::i18n::now("Your package manager updates this launcher."),
                         tag: notes
                             .first()
                             .map(|(tag, _)| tag.clone())
@@ -563,7 +565,7 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
                         })
                         .collect::<Vec<_>>();
                     state.set_notes_status(if entries.is_empty() {
-                        "No launcher releases have been published.".into()
+                        crate::i18n::now("No launcher releases have been published.").into()
                     } else {
                         "".into()
                     });
@@ -616,7 +618,10 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
             return;
         }
         if state.get_blocked() || crate::busy(&ui) {
-            state.set_status("Finish the current task and close the game before updating.".into());
+            state.set_status(
+                crate::i18n::now("Finish the current task and close the game before updating.")
+                    .into(),
+            );
             return;
         }
         let Some(offered) = offer.guard().clone() else {
@@ -625,7 +630,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
         state.set_busy(true);
         state.set_progress(0.);
         state.set_applying(true);
-        state.set_status("Downloading and checking the new launcher…".into());
+        state.set_status(crate::i18n::now("Downloading and checking the new launcher…").into());
         let weak = weak.clone();
         thread::spawn(move || {
             let mut last = 0;

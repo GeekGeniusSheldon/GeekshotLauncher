@@ -16,11 +16,33 @@ pub(crate) struct Import {
     source: PathBuf,
     destination: PathBuf,
     name: String,
+    /// The name the player's choice gave it (a zip's, a wrapper folder's); none: its folder's.
+    given: Option<String>,
     id: String,
-    parts: Vec<&'static str>,
+    /// Its romfs and exefs, each with its folder's own spelling (any case) in the source.
+    parts: Vec<(&'static str, String)>,
 }
 
-pub(crate) fn review(profile: &Path, source: &Path) -> Result<Import> {
+/// The source's romfs and exefs folders, whatever their case.
+fn parts_of(source: &Path) -> Result<Vec<(&'static str, String)>> {
+    let mut parts = Vec::new();
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let part = match name.to_ascii_lowercase().as_str() {
+            "romfs" => "romfs",
+            "exefs" => "exefs",
+            _ => continue,
+        };
+        if players::is_dir(&entry.path()) && !parts.iter().any(|(p, _)| *p == part) {
+            parts.push((part, name));
+        }
+    }
+    parts.sort();
+    Ok(parts)
+}
+
+pub(crate) fn review(profile: &Path, source: &Path, given: Option<&str>) -> Result<Import> {
     players::require_dir(source)?;
     let mods = profile.join("mods");
     ensure!(
@@ -31,19 +53,19 @@ pub(crate) fn review(profile: &Path, source: &Path) -> Result<Import> {
         !source.join("mod.json").try_exists()?,
         "This folder already has a mod manifest."
     );
-    let parts: Vec<_> = ["romfs", "exefs"]
-        .into_iter()
-        .filter(|part| players::is_dir(&source.join(part)))
-        .collect();
+    let parts = parts_of(source)?;
     ensure!(
         !parts.is_empty(),
         "Choose a folder with romfs or exefs inside."
     );
-    let name = source
-        .file_name()
-        .and_then(|s| s.to_str())
-        .context("The mod needs a folder name.")?
-        .to_owned();
+    let name = match given {
+        Some(name) => name.to_owned(),
+        None => source
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("The mod needs a folder name.")?
+            .to_owned(),
+    };
     let slug = super::stable::slug(&name);
     let destination = if source.parent() == Some(&mods) {
         ensure!(
@@ -58,7 +80,7 @@ pub(crate) fn review(profile: &Path, source: &Path) -> Result<Import> {
         source.to_owned()
     } else {
         let target_parent = profile.canonicalize()?;
-        for part in &parts {
+        for (_, part) in &parts {
             ensure!(
                 !target_parent.starts_with(source.join(part).canonicalize()?),
                 "Choose a source outside the destination data folder."
@@ -76,19 +98,30 @@ pub(crate) fn review(profile: &Path, source: &Path) -> Result<Import> {
         source: source.into(),
         destination,
         name,
+        given: given.map(str::to_owned),
         id: format!("local/{slug}"),
         parts,
     })
 }
 
 impl Import {
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(crate) fn has_code(&self) -> bool {
-        self.parts.contains(&"exefs")
+        self.parts.iter().any(|(part, _)| *part == "exefs")
+    }
+
+    /// Its romfs and exefs, as a mod has them.
+    pub(super) fn parts(&self) -> Vec<&'static str> {
+        self.parts.iter().map(|(part, _)| *part).collect()
     }
 
     pub(crate) fn apply(&self, profile: &Path) -> Result<()> {
         ensure!(
-            self.profile == profile && review(profile, &self.source)? == *self,
+            self.profile == profile
+                && review(profile, &self.source, self.given.as_deref())? == *self,
             "The mod or profile changed. Review it again."
         );
         let mods = profile.join("mods");
@@ -97,8 +130,8 @@ impl Import {
         let manifest = self.manifest();
         let stage = if self.source != self.destination {
             let stage = tempfile::tempdir_in(&mods)?;
-            for part in &self.parts {
-                players::copy_tree(&self.source.join(part), &stage.path().join(part))?;
+            for (part, spelled) in &self.parts {
+                players::copy_tree(&self.source.join(spelled), &stage.path().join(part))?;
             }
             home::write_json(&stage.path().join("mod.json"), &manifest)?;
             Some(stage)
@@ -107,7 +140,7 @@ impl Import {
         };
         players::with_edit_lock(profile, || {
             ensure!(
-                review(profile, &self.source)? == *self,
+                review(profile, &self.source, self.given.as_deref())? == *self,
                 "The mod changed. Review it again."
             );
             let prior = players::read_profile(profile)?;
@@ -142,7 +175,7 @@ impl Import {
                     "A different mod uses this mod ID."
                 );
             }
-            if self.parts.contains(&"exefs") || !enabled {
+            if self.has_code() || !enabled {
                 let mut switches = Switches::load(profile)?;
                 switches.set(&relative, false, enabled)?;
                 switches.save(profile)?;
@@ -170,7 +203,7 @@ impl Import {
 
     fn manifest(&self) -> Value {
         let mut manifest = json!({"id":self.id,"name":self.name,"version":"1.0.0"});
-        if self.parts.contains(&"exefs") {
+        if self.has_code() {
             manifest["permissions"] = json!(["exefs"]);
         }
         manifest
@@ -353,7 +386,7 @@ impl Inventory {
             return Ok(());
         }
         if depth == 1
-            && let Ok(import) = review(profile, dir)
+            && let Ok(import) = review(profile, dir, None)
         {
             self.loose.push(import);
             return Ok(());
@@ -615,7 +648,7 @@ mod tests {
         let folder = temp.path().join("Demo");
         fs::create_dir_all(folder.join("romfs"))?;
         fs::write(folder.join("romfs/asset"), b"synthetic asset")?;
-        let review = review(&profile, &folder)?;
+        let review = review(&profile, &folder, None)?;
         let dest = profile.join("mods/local~demo");
         assert!(!dest.exists());
         review.apply(&profile)?;

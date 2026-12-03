@@ -62,8 +62,11 @@ pub(super) enum Invoke<'a> {
         out: &'a Path,
         from: &'a [PathBuf],
     },
-    /// `from-source --commit <sha> --out <folder> --name <version>`.
+    /// `from-source --self --archive <path> --commit <sha> --out <folder> --name <version>`: the version folder of a
+    /// commit's source, made of itself by the builder compiled from that very source. `archive`: the commit's archive
+    /// (the one downloaded, or a pull request stack's merge).
     FromSource {
+        archive: &'a Path,
         commit: &'a str,
         out: &'a Path,
         name: &'a str,
@@ -156,8 +159,16 @@ fn arguments(cmd: &mut Command, ctx: &Context, kind: &Invoke<'_>) {
                 cmd.arg("--from").arg(folder);
             }
         }
-        Invoke::FromSource { commit, out, name } => {
-            cmd.arg("--commit")
+        Invoke::FromSource {
+            archive,
+            commit,
+            out,
+            name,
+        } => {
+            cmd.arg("--self")
+                .arg("--archive")
+                .arg(archive)
+                .arg("--commit")
                 .arg(commit)
                 .arg("--out")
                 .arg(out)
@@ -570,6 +581,7 @@ mod tests {
                 from: &[],
             },
             Invoke::FromSource {
+                archive: out,
                 commit: "abc",
                 out,
                 name: "pr-1",
@@ -686,6 +698,35 @@ mod tests {
         ] {
             assert!(!builder_capabilities(&old).iter().any(|c| c == "streamline"));
         }
+    }
+
+    #[test]
+    fn a_commit_s_builder_makes_the_version_of_itself() {
+        let path = Path::new("/a.tar.gz");
+        let args = words(
+            Invoke::FromSource {
+                archive: path,
+                commit: "abc",
+                out: Path::new("/v"),
+                name: "pr-1",
+            },
+            false,
+        );
+        assert_eq!(
+            args[..10],
+            [
+                "from-source",
+                "--self",
+                "--archive",
+                "/a.tar.gz",
+                "--commit",
+                "abc",
+                "--out",
+                "/v",
+                "--name",
+                "pr-1"
+            ]
+        );
     }
 
     #[test]

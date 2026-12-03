@@ -11,10 +11,17 @@ export struct VersionRow {
     fsr: bool,
     xess: bool,
     title: string,
+    // (under the title: a pull request's or a main build's commit)
+    subtitle: string,
     track: string,
     status: string,
     size: string,
-    update: string
+    update: string,
+    // (a pull request version's card: "#2822", its title, "author · commit", whether a BigBean vouches for it)
+    pr-number: string,
+    pr-name: string,
+    pr-by: string,
+    pr-approved: bool
 }
 export struct SourceCandidate { path: string, folder: bool }
 export struct ReleaseNote { tag: string, body: string }
@@ -123,6 +130,13 @@ export global Game {
     in-out property <int> selected: -1;
     in-out property <bool> playable;
     in-out property <string> status;
+    // Whether `status` says what went wrong (shown as an ErrorCard, with Copy), not what is happening.
+    in-out property <bool> status-error;
+    // A page that explains the status (the pull request or the commit), opened from the error; empty for none.
+    in-out property <string> problem-link;
+    // Which step of a local build stopped (source, tools, builder, old; `version-` before it for main's), for the
+    // error card's title; empty for any other problem.
+    in-out property <string> problem-kind;
     in-out property <bool> busy;
     in-out property <bool> playing;
     in-out property <GameStep> step;
@@ -141,6 +155,11 @@ export global Game {
     in-out property <string> pending-tag;
     in-out property <string> warning;
     in-out property <string> confirm-number;
+    // The pull request under review, for the Add dialog's card (pr-number is empty for main).
+    in-out property <string> pr-number;
+    in-out property <string> pr-name;
+    in-out property <string> pr-by;
+    in-out property <bool> pr-approved;
     in-out property <string> typed-number;
     in-out property <bool> source-approved;
     in-out property <string> install-tag;

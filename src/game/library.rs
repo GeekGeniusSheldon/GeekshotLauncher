@@ -28,6 +28,8 @@ pub(super) fn tool_file(name: &std::ffi::OsStr) -> bool {
                     | "launcher-instance.json"
                     | "longshot_release.json"
                     | "source.json"
+                    | "builder-linux-x64.json"
+                    | "builder-windows-x64.json"
             )
         )
 }

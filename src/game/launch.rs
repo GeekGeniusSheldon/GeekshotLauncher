@@ -104,6 +104,7 @@ fn started_game(
 ) {
     let g = window.global::<Game>();
     g.set_status("".into());
+    g.set_status_error(false);
     window.global::<crate::Shell>().set_crash_message("".into());
     if let Some(elapsed) =
         work.guard()
@@ -198,6 +199,7 @@ fn finished(
     if !note.is_empty() {
         crate::diagnostics::event("Game ended with an error");
         g.set_status(note.into());
+        g.set_status_error(false);
     }
 }
 
@@ -552,7 +554,7 @@ fn wait(
                         state.observe(&event, now);
                         if event["type"] == "warning" && event["code"] == "mod_needs_import" {
                             let _ = window.upgrade_in_event_loop(|ui| {
-                                ui.set_notice("Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.".into());
+                                ui.set_notice(crate::i18n::now("Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.").into());
                             });
                         }
                     }

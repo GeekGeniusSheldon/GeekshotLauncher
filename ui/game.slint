@@ -1,3 +1,4 @@
+import { ErrorCard } from "error-card.slint";
 import { ProgressBar } from "widgets.slint";
 import { CheckBox } from "check-box.slint";
 import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
@@ -52,8 +53,13 @@ export component RemoveVersionDialog inherits ModalLayer {
             }
 
             if Game.busy: ProgressBar { fraction: -1; }
-            if !Game.busy && Game.status != "": Note {
+            if !Game.busy && Game.status != "" && !Game.status-error: Note {
                 text: Game.status;
+            }
+            if !Game.busy && Game.status != "" && Game.status-error: ErrorCard {
+                title: Locale.t("Something went wrong");
+                text: Game.status;
+                log-height: 80px;
             }
             DialogActions {
                 cancel := DialogAction {

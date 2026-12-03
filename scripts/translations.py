@@ -32,10 +32,28 @@ def source_keys():
     for path in (ROOT / "src").rglob("*.rs"):
         source = path.read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
         keys.update(json.loads(m) for m in re.findall(
-            r'(?:i18n::lookup\([^,]*,|i18n::key\(|\btr\()\s*("(?:[^"\\]|\\.)*")', source))
+            r'(?:i18n::lookup\([^,]*,|i18n::key\(|i18n::now\(|\btr\()\s*("(?:[^"\\]|\\.)*")', source))
     # Status labels in VersionRow and Channel are translated by the row component.
     keys.update({"Update available", "Needs an update", "Add Longshot Launcher to Steam", "Up to date", "Installed", "Stable", "Nightly", "Main", "Pull request"})
     return keys
+
+
+# A Slint property or dialog Rust sets to a bare literal is drawn as it is: English in every language. Each such literal
+# goes through i18n::now() (or i18n::key() for a property Slint itself passes to Locale.t); these setters take a word
+# that is not shown to the player.
+NOT_SHOWN = {"file_name", "launch_phase", "value", "comment"}
+BARE = re.compile(r'\.set_([a-z_]+)\(\s*(?:SharedString::from\()?"((?:[^"\\]|\\.)*[A-Za-z]{2}(?:[^"\\]|\\.)*)"')
+
+
+def bare_literals():
+    found = []
+    for path in sorted((ROOT / "src").rglob("*.rs")):
+        source = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for m in BARE.finditer(source):
+            if m.group(1) not in NOT_SHOWN and m.group(2) != "Longshot Launcher":
+                line = source.count("\n", 0, m.start()) + 1
+                found.append(f"{path.relative_to(ROOT)}:{line}: set_{m.group(1)}({m.group(2)!r})")
+    return found
 
 
 def main():
@@ -56,6 +74,8 @@ def main():
         print(json.dumps({k: "" for k in sorted(missing(args.missing))}, indent=2, ensure_ascii=False))
         return
 
+    if bare := bare_literals():
+        raise ValueError("bare English shown to the player (wrap it in i18n::now or i18n::key):\n" + "\n".join(bare))
     for lang, catalog in catalogs.items():
         if absent := missing(lang):
             raise ValueError(f"{lang}: missing {len(absent)} messages, including {min(absent)!r}")

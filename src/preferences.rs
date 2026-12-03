@@ -64,6 +64,7 @@ pub fn refresh(ui: &MainWindow, root: &Path) -> Result<()> {
     let p = ui.global::<Preferences>();
     let system = i18n::system();
     let locale = data["uiLanguage"].as_str().and_then(i18n::pick);
+    i18n::set_current(locale.unwrap_or(system));
     ui.global::<Locale>()
         .set_language(locale.unwrap_or(system).into());
     let mut languages = vec![SharedString::from(i18n::lookup(
@@ -399,7 +400,7 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
         }
         let prefs = ui.global::<Preferences>();
         prefs.set_measuring_storage(true);
-        prefs.set_status("Measuring folders…".into());
+        prefs.set_status(crate::i18n::now("Measuring folders…").into());
         let (weak, path, measuring) = (weak.clone(), path.clone(), measuring.clone());
         let snapshot = snapshot.clone();
         std::thread::spawn(move || {
@@ -427,7 +428,7 @@ pub fn bind(ui: &MainWindow, root: &Path) -> Result<()> {
         }
         let prefs = ui.global::<Preferences>();
         prefs.set_cleaning(true);
-        prefs.set_status("Clearing cache…".into());
+        prefs.set_status(crate::i18n::now("Clearing cache…").into());
         let (weak, path) = (ui.as_weak(), path.clone());
         let (cache, folder) = (cache.to_string(), PathBuf::from(folder.as_str()));
         std::thread::spawn(move || {

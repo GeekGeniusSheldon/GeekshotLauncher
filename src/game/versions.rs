@@ -685,6 +685,7 @@ fn scan_version_tree(
                             | "profiles"
                             | "profile.json"
                             | "settings.ini"
+                            | "settings.toml"
                             | "longshot_options.ini"
                     ) && !name.ends_with(".nup")
                         && !name.ends_with(".nx")),
@@ -716,13 +717,22 @@ fn scan_version_tree(
     Ok(tree)
 }
 
+/// A game's settings in a build: at its top, or in its settings folder (`config/`, or `settings/` for a game that keeps
+/// them in a folder of their own: `settings.toml`, and the older files it moved in or carried there).
 fn is_build_settings(version: &Path, dir: &Path, name: &str) -> bool {
-    let build = if name == "settings.ini" && dir.file_name().is_some_and(|name| name == "config") {
-        dir.parent().unwrap_or(dir)
-    } else if matches!(name, "settings.ini" | "longshot_options.ini") {
-        dir
-    } else {
+    if !matches!(
+        name,
+        "settings.ini" | "settings.toml" | "longshot_options.ini"
+    ) {
         return false;
+    }
+    let build = if dir
+        .file_name()
+        .is_some_and(|name| name == "config" || name == "settings")
+    {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
     };
     build.parent() == Some(version.join("builds").as_path())
         && (organized_build(build) || has_game_program(build))
@@ -936,6 +946,10 @@ mod removal {
         assert!(delete_when_idle(&home, &version, OwnProfile::Keep).is_err());
         assert!(outside_config.is_file());
         fs::remove_file(outside_config)?;
+        // (a game that keeps its settings in a folder of their own, started without a profile)
+        let folder_config = build.join("settings/settings.toml");
+        fs::create_dir_all(folder_config.parent().unwrap())?;
+        fs::write(&folder_config, b"fixture folder settings")?;
 
         let save = build.join("user/save");
         fs::create_dir_all(&save)?;
@@ -954,6 +968,7 @@ mod removal {
                 b"fixture runtime settings".to_vec(),
                 b"fixture misplaced settings".to_vec(),
                 b"fixture legacy settings".to_vec(),
+                b"fixture folder settings".to_vec(),
             ]
             .into()
         );

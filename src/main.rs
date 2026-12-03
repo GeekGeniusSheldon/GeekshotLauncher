@@ -281,7 +281,10 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 if game.get_step() == GameStep::Building {
                     game.invoke_confirm_stop();
                 } else {
-                    ui.set_notice("Use Cancel on the build screen to stop this operation.".into());
+                    ui.set_notice(
+                        crate::i18n::now("Use Cancel on the build screen to stop this operation.")
+                            .into(),
+                    );
                 }
             }
             Page::Build if !game.get_license().is_empty() => game.set_license("".into()),
@@ -306,7 +309,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 ui.set_close_after_stop(true);
                 ui.set_asking_to_stop(true);
             } else {
-                ui.set_notice("An operation is in progress. Let it finish or cancel it before closing the launcher.".into());
+                ui.set_notice(crate::i18n::now("An operation is in progress. Let it finish or cancel it before closing the launcher.").into());
             }
             CloseRequestResponse::KeepWindowShown
         } else if ui.global::<Game>().get_playing() && let error = ui.global::<Game>().invoke_stop_launch_preparation() && !error.is_empty() {

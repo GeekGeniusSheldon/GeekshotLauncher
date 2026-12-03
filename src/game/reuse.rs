@@ -227,6 +227,8 @@ fn copy_candidate(
                     | "perf_sent"
                     | "language.txt"
                     | "longshot_options.ini"
+                    | "settings"
+                    | "settings.toml"
                     | "mouse_sens.txt"
                     | "longshot_env.txt"
                     | "longshot_perf.ini"
@@ -308,10 +310,13 @@ fn copy_candidate(
     }
     let profile = p.ctx.profile.as_path();
     players::with_edit_lock(profile, || {
-        let seeded = players::seed_game_language(profile, &options.language, || idle(profile))?;
+        // (the copy's game reads the settings in the form its record says)
+        let form = players::SettingsForm::of_record(&manifest);
+        let seeded =
+            players::seed_game_language(profile, form, &options.language, || idle(profile))?;
         if let Err(error) = fs::rename(&staged, target) {
-            if let players::Seeded::Put(before) = seeded
-                && let Err(undo) = players::unseed_game_language(profile, before)
+            if let players::Seeded::Put(path, before) = seeded
+                && let Err(undo) = players::unseed_game_language(&path, before)
             {
                 eprintln!("The profile's game language could not be put back: {undo:#}");
             }

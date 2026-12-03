@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { Action, Ink, Locale } from "widgets.slint";
+import { Action, Ink, Locale, Typography } from "widgets.slint";
 import { TextField } from "text-field.slint";
 
 export struct LogEntry { time: string, level: string, source: string, message: string }
@@ -46,7 +46,7 @@ component Entry inherits Rectangle {
             text: root.line.time;
             overflow: elide;
             color: Ink.muted;
-            font-family: "monospace";
+            font-family: Typography.mono-family;
             font-size: root.compact ? 9px : 11px;
         }
 
@@ -60,7 +60,7 @@ component Entry inherits Rectangle {
                 text: root.line.level;
                 color: root.tint;
                 font-size: 10px;
-                font-family: "monospace";
+                font-family: Typography.mono-family;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -74,7 +74,7 @@ component Entry inherits Rectangle {
             text: root.line.source;
             color: Ink.sand;
             overflow: elide;
-            font-family: "monospace";
+            font-family: Typography.mono-family;
             font-size: 12px;
         }
         Text {
@@ -83,7 +83,7 @@ component Entry inherits Rectangle {
             text: root.line.message;
             color: root.line.level == "ERROR" || root.line.level == "WARN" ? root.tint : Ink.text;
             wrap: word-wrap;
-            font-family: "monospace";
+            font-family: Typography.mono-family;
             font-size: 13px;
         }
     }

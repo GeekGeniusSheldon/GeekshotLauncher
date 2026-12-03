@@ -43,6 +43,13 @@ impl Plan {
             self == plan_with(&self.root, self.include_profiles, self.dlss5.as_deref())?,
             "The folders changed. Review the list again before removing anything."
         );
+        // (a build from source holding its folder: nothing is removed until it is done)
+        let mut _locks = Vec::new();
+        for (path, kind) in &self.entries {
+            if *kind == Kind::Cache && path.ends_with(super::FROM_SOURCE) {
+                _locks.extend(super::from_source_locks(path)?);
+            }
+        }
         crate::diagnostics::close_file();
         // Keep settings until all directory removals succeed so a retry uses the same paths.
         for (path, kind) in &self.entries {
@@ -216,7 +223,7 @@ pub fn bind(ui: &crate::MainWindow, root: &Path) {
         };
         let prefs = ui.global::<Preferences>();
         prefs.set_cleaning(true);
-        prefs.set_status("Removing the listed launcher data…".into());
+        prefs.set_status(crate::i18n::now("Removing the listed launcher data…").into());
         let weak = ui.as_weak();
         std::thread::spawn(move || {
             let result = plan.execute();

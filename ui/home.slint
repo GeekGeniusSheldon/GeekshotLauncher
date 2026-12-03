@@ -1,3 +1,4 @@
+import { ErrorCard, ProblemTitle } from "error-card.slint";
 import { Pressable } from "widgets.slint";
 import { ScrollView } from "scroll-view.slint";
 import {
@@ -401,7 +402,12 @@ export component HomePage inherits Rectangle {
                         }
                     }
                 }
-                if Game.status != "": Text {
+                if Game.status != "" && Game.status-error: ErrorCard {
+                    title: ProblemTitle.of(Game.problem-kind, Locale.t("Something went wrong"));
+                    text: Game.status;
+                    log-height: 80px;
+                }
+                if Game.status != "" && !Game.status-error: Text {
                     text: Game.status;
                     color: Ink.muted;
                     wrap: word-wrap;

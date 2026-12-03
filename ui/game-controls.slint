@@ -1,5 +1,5 @@
 import { Typography } from "widgets.slint";
-import { Button, ButtonSize, Ink } from "widgets.slint";
+import { Button, ButtonSize, Ink, Locale } from "widgets.slint";
 
 export component GameAction inherits Button {
     in property <string> text;
@@ -92,20 +92,48 @@ export component FormHeading inherits Kicker {
     font-size: 14px;
 }
 
+export enum EmptyKind { normal, warning }
+
 export component EmptyStateCard inherits Rectangle {
+    in property <EmptyKind> kind: EmptyKind.normal;
     in property <string> title;
     in property <string> detail;
     height: max(100px, content.preferred-height);
     background: Ink.raised;
     border-radius: 12px;
+    border-width: root.kind == EmptyKind.warning ? 1px : 0px;
+    border-color: Ink.russet;
+    accessible-role: groupbox;
+    accessible-label: root.title;
 
-    content := VerticalLayout {
+    content := HorizontalLayout {
         padding: 18px;
-        spacing: 6px;
-        alignment: center;
+        spacing: 14px;
+        alignment: start;
 
-        PanelTitle { text: root.title; }
-        Note { text: root.detail; }
+        if root.kind == EmptyKind.warning: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 28px;
+                height: 28px;
+                source: @image-url("icons/error.svg");
+                colorize: #f4a487;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+            alignment: center;
+            horizontal-stretch: 1;
+
+            PanelTitle {
+                text: root.title;
+                color: root.kind == EmptyKind.warning ? #f4a487 : Ink.text;
+            }
+            Note { text: root.detail; }
+
+            @children
+        }
     }
 }
 
@@ -146,3 +174,130 @@ export component Fact inherits Rectangle {
         background: Ink.line;
     }
 }
+
+// A line the eye should not skip: a warning icon and one short sentence, in the warning colour.
+export component WarningLine inherits Rectangle {
+    in property <string> text;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            padding-top: 2px;
+            alignment: start;
+            Image {
+                source: @image-url("icons/error.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Ink.mustard;
+                accessible-role: none;
+            }
+        }
+        Note {
+            text: root.text;
+            color: Ink.mustard;
+            font-size: 14px;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+    }
+}
+
+// A pull request in a few words: its number as a chip and its title on one line (all of it on hover), who wrote it
+// and which commit, and a badge saying whether a BigBean vouches for it. The Add dialog and the Versions sidebar share it.
+export component PullCard inherits Rectangle {
+    in property <string> number;
+    in property <string> name;
+    in property <string> by;
+    in property <bool> approved;
+    private property <string> trust: root.approved ? Locale.t("Approved by a BigBean") : Locale.t("Not approved by a BigBean");
+    background: Ink.well;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Ink.line;
+    accessible-role: groupbox;
+    accessible-label: root.number + " " + root.name + ", " + root.by + ", " + root.trust;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            if root.number != "": VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: chip.preferred-width + 12px;
+                    height: 21px;
+                    border-radius: 5px;
+                    background: Ink.raised;
+                    chip := Text {
+                        text: root.number;
+                        color: Ink.sand;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+            Text {
+                text: root.name;
+                color: Ink.text;
+                font-size: 15px;
+                font-weight: 700;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                // (the whole title, on as many lines as it needs)
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+        }
+
+        // (who and which commit, then whether a BigBean approved it, on one line)
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            Note {
+                text: root.by;
+                font-size: 13px;
+                wrap: no-wrap;
+                overflow: elide;
+                min-width: 0px;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Rectangle {
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: root.approved ? Ink.sage : Ink.mustard;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 8px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    spacing: 5px;
+                    Image {
+                        source: root.approved ? @image-url("icons/check.svg") : @image-url("icons/error.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: root.approved ? Ink.sage : Ink.mustard;
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: root.trust;
+                        color: root.approved ? Ink.sage : Ink.mustard;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+

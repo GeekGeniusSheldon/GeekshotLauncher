@@ -125,7 +125,10 @@ export component PageList inherits Rectangle {
     vertical-stretch: 1;
     min-width: 0px;
     min-height: 0px;
-    ScrollView {
+    // The list's scroll position and its content's height, for a drag that scrolls it.
+    in-out property <length> viewport-y <=> view.content-y;
+    out property <length> content-height: view.content-height;
+    view := ScrollView {
         x: 0px;
         y: 0px;
         width: parent.width + ScrollMetrics.gutter;

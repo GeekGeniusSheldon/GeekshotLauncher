@@ -246,6 +246,7 @@ fn schedule_after(ui: &MainWindow, home: &Path, work: &SharedWork, retry: bool, 
             g.set_step(GameStep::Files);
             g.set_file_error(false);
             g.set_status("".into());
+            g.set_status_error(false);
         }
         if retry {
             g.set_mod_review_needed(false);
@@ -281,6 +282,7 @@ fn schedule_after(ui: &MainWindow, home: &Path, work: &SharedWork, retry: bool, 
             }
             g.set_file_error(true);
             g.set_status(format!("{e:#}").into());
+            g.set_status_error(true);
         }
     });
 }

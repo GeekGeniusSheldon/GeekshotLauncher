@@ -16,6 +16,8 @@ mod rows;
 mod running;
 mod saves;
 pub(crate) use saves::UID as SAVE_UID;
+mod settings_file;
+pub(crate) use settings_file::Form as SettingsForm;
 mod stable;
 pub(crate) use language::{Seeded, seed as seed_game_language, unseed as unseed_game_language};
 pub(crate) use language::{
@@ -107,8 +109,8 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
     let rows = profiles::list(home)?
         .into_iter()
         .map(|profile| {
-            let built = crate::game::profile_built_language(home, &profile.dir);
-            rows::profile_row(&profile, locale.as_str(), built.as_deref())
+            let (built, form) = crate::game::profile_built_language(home, &profile.dir);
+            rows::profile_row(&profile, locale.as_str(), built.as_deref(), form)
         })
         .collect::<Vec<_>>();
     if let Some((index, current)) = rows
@@ -296,7 +298,7 @@ fn background(
 ) {
     let p = ui.global::<Players>();
     p.set_busy(true);
-    p.set_message("Working…".into());
+    p.set_message(crate::i18n::now("Working…").into());
     let weak = ui.as_weak();
     let home = home.to_owned();
     std::thread::spawn(move || {
@@ -485,7 +487,8 @@ pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<bool> {
                 .join("profiles")
                 .join(id.as_str());
             // (a game playing this profile rewrites its settings: a choice made now would be lost)
-            language::choose(&profile, value.as_str(), || {
+            let form = crate::game::profile_settings_form(&path, &profile);
+            language::choose(&profile, form, value.as_str(), || {
                 running::saves_idle(&[&profile])
             })?;
             refresh(&ui, &path)

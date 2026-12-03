@@ -156,7 +156,7 @@ fn mono_family() -> String {
 }
 
 pub fn bind(ui: &MainWindow, root: PathBuf) {
-    ui.global::<GraphicsDriver>()
+    ui.global::<crate::Typography>()
         .set_mono_family(mono_family().into());
     let weak = ui.as_weak();
     let settings_root = root.clone();

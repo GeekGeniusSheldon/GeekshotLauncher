@@ -10,11 +10,11 @@ fn pick(folder: bool) -> Option<PathBuf> {
     let dialog = rfd::FileDialog::new();
     if folder {
         dialog
-            .set_title("Choose your extracted game folder")
+            .set_title(crate::i18n::now("Choose your extracted game folder"))
             .pick_folder()
     } else {
         dialog
-            .set_title("Choose your game file")
+            .set_title(crate::i18n::now("Choose your game file"))
             .add_filter("Game file", &["nup", "nx"])
             .pick_file()
     }
@@ -69,6 +69,7 @@ fn build_choice(ui: &MainWindow, home: &Path, choice: Option<PathBuf>) -> bool {
             let g = ui.global::<Game>();
             g.set_file_error(true);
             g.set_status(format!("{e:#}").into());
+            g.set_status_error(true);
             false
         }
     }

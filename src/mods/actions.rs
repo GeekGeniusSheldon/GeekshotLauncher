@@ -125,7 +125,11 @@ impl Screen {
         if self.while_playing(command) {
             // (the builder writes the list under the profile's edit lock, the running game takes it in and loads it at
             // its next start)
-        } else if matches!(action, Some("add" | "import" | "install" | "update")) {
+        } else if matches!(
+            action,
+            Some("add" | "import" | "install" | "update" | "remove")
+        ) {
+            // (only what uses this profile stands in the way: not a builder at work somewhere else)
             let (profile, _) = self
                 .identity
                 .as_ref()

@@ -21,6 +21,7 @@ import { Players } from "player-model.slint";
 import { PanelTitle, Note, Label, Rule, GameAction, HeaderStatus, ListCard, Fact, EmptyStateCard, EmptyKind } from "game-controls.slint";
 import { Game } from "game-model.slint";
 import { Shell } from "shell-model.slint";
+import { MoreButton } from "more-button.slint";
 
 export struct ModRow {
     name: string,
@@ -297,6 +298,7 @@ component ModListRow inherits ListCard {
     callback nudge(int);
     callback drop();
     callback cancel();
+    private property <bool> has-menu: Mods.section == "installed";
     height: 74px;
     inspected: root.i == Mods.index || root.lifted;
     hovered: row-key.hovered;
@@ -326,7 +328,7 @@ component ModListRow inherits ListCard {
     HorizontalLayout {
         padding: 9px;
         padding-left: root.reorderable ? 0px : 9px;
-        padding-right: 16px;
+        padding-right: root.has-menu ? 8px : 16px;
         spacing: 14px;
         cross-axis-alignment: center;
 
@@ -411,6 +413,9 @@ component ModListRow inherits ListCard {
                 }
             }
         }
+
+        // (the three dots' place: they are drawn over the row, above its Pressable)
+        if root.has-menu: Rectangle { width: 36px; }
     }
 
     row-key := Pressable {
@@ -446,11 +451,22 @@ component ModListRow inherits ListCard {
     }
 
     if Mods.section == "installed" && root.entry.switchable: TouchArea {
-        x: parent.width - 70px;
-        width: 70px;
+        // (the switch's end of the row, short of the three dots)
+        x: parent.width - 112px;
+        width: 62px;
         enabled: !Mods.busy && !root.lifted;
         mouse-cursor: pointer;
         clicked => { Mods.select(root.i); Mods.action("toggle"); }
+    }
+
+    if root.has-menu: MoreButton {
+        x: root.width - self.width - 8px;
+        y: (root.height - self.height) / 2;
+        enabled: !Mods.busy && Mods.review == "" && !root.lifted;
+        kind: "mod";
+        key: root.entry.name;
+        subject: root.entry.name;
+        opening => { Mods.select(root.i); }
     }
 
     // The handle: dragging it lifts the row. (The row's own key handler takes Escape while it is held.)

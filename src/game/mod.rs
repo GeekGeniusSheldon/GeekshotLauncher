@@ -262,11 +262,17 @@ fn settings_form(folder: &Path) -> players::SettingsForm {
 pub fn refresh(ui: &MainWindow, home_dir: &Path) {
     languages::refresh(ui, home_dir, false);
     let result = (|| -> Result<()> {
-        let versions = versions::listed(home_dir)?;
+        let mut versions = versions::listed(home_dir)?;
         let profile = players::current_dir(home_dir)?;
         let record = home::read_json(&profile.join("profile.json"))?;
-        let selected = versions::current(&versions, &record);
-        let index = selected.and_then(|s| versions.iter().position(|v| std::ptr::eq(v, s)));
+        // The selected version is listed first.
+        if let Some(at) = versions::current(&versions, &record)
+            .and_then(|s| versions.iter().position(|v| std::ptr::eq(v, s)))
+        {
+            versions[..=at].rotate_right(1);
+        }
+        let selected = versions.first();
+        let index = selected.map(|_| 0);
         let global = ui.global::<Game>();
         let inspected_id = global.get_inspected_version();
         let inspected = versions

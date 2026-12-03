@@ -2451,5 +2451,6 @@
   "Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.": "Alcune mod devono ancora essere importate. Dopo aver chiuso il gioco, apri Mod e scegli la cartella della mod estratta.",
   "Use Cancel on the build screen to stop this operation.": "Usa Annulla nella schermata della build per fermare questa operazione.",
   "Wait for the current operation to finish before changing folders.": "Attendi la fine dell'operazione in corso prima di cambiare cartelle.",
-  "Your package manager updates this launcher.": "Il tuo gestore di pacchetti aggiorna questo launcher."
+  "Your package manager updates this launcher.": "Il tuo gestore di pacchetti aggiorna questo launcher.",
+  "More options": "Altre opzioni"
 }

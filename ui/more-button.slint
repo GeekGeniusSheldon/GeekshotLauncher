@@ -1,0 +1,32 @@
+import { Action, Ink, Locale } from "widgets.slint";
+import { Shell, Popup } from "shell-model.slint";
+
+// A row's three dots. They open RowMenu (row-menu.slint) for the row, drawn over the window rather than in it: choosing
+// a row can rebuild its list.
+export component MoreButton inherits Action {
+    in property <string> kind;
+    in property <string> key;
+    in property <string> subject;
+    // Chooses the row, so the menu's actions and its side card are about the same one.
+    callback opening();
+    private property <int> restore: Shell.restore-focus;
+    changed restore => { if Shell.opener == Popup.row && Shell.row-kind == root.kind && Shell.row-key == root.key { self.focus(); } }
+    icon: @image-url("icons/more.svg");
+    accessible-label: Locale.t("More options") + " · " + root.subject;
+    quiet: true;
+    // Always square: placed outside a layout, it would otherwise be as tall as its row.
+    width: 36px;
+    height: 36px;
+    preferred-height: 36px;
+    horizontal-padding: 0px;
+    // (its own shade: the rows it sits on already take the usual hover colour)
+    background: self.hovered && self.enabled ? Ink.button-outline.with-alpha(0.25) : transparent;
+    clicked => {
+        Shell.row-kind = root.kind;
+        Shell.row-key = root.key;
+        Shell.anchor-x = self.absolute-position.x + self.width;
+        Shell.anchor-y = self.absolute-position.y + self.height;
+        Shell.popup = Popup.row;
+        root.opening();
+    }
+}

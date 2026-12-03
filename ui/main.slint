@@ -52,6 +52,7 @@ import { Switcher } from "switcher.slint";
 export { BuildReport, BuildStageRow, ReleaseNote } from "game-model.slint";
 export { ImportSource } from "player-model.slint";
 import { MenuValues } from "menu.slint";
+import { RowMenu } from "row-menu.slint";
 export { MenuValues }
 import { Mods, ModRow, ModSetting, ChipLine, ReviewPart, ModsPage, ModReviewDialog, ModsReviewDialog, RepositorySheet } from "mods.slint";
 import { LogEntry, LogSession } from "log-viewer.slint";
@@ -561,7 +562,8 @@ export component MainWindow inherits Window {
         if Game.cpu-notice: OldCpuDialog { }
         if StorageReview.open: StorageReviewDialog { }
         if Players.prompt != "": PlayerPrompt { }
-        if Shell.popup != Popup.closed: Switcher { }
+        if Shell.popup != Popup.closed && Shell.popup != Popup.row: Switcher { }
+        if Shell.popup == Popup.row: RowMenu { }
         if root.asking-to-stop: StopBuildDialog {
             close-after-stop: root.close-after-stop;
             dismissed => { root.asking-to-stop = false; root.close-after-stop = false; }

@@ -2,6 +2,7 @@ import { Pressable } from "widgets.slint";
 import { Game, VersionRow } from "game-model.slint";
 import { ActiveStar, GameAction, Kicker, ListCard } from "game-controls.slint";
 import { Locale, Ink } from "widgets.slint";
+import { MoreButton } from "more-button.slint";
 
 component VersionCell inherits Rectangle {
     in property <bool> heading;
@@ -176,6 +177,14 @@ export component VersionEntry inherits ListCard {
                     visible: !root.header;
                     enabled: self.visible && !Game.busy && !Game.playing;
                     clicked => { Game.play-version(root.index); }
+                }
+                MoreButton {
+                    visible: !root.header;
+                    enabled: self.visible && !Game.busy;
+                    kind: "version";
+                    key: root.entry.id;
+                    subject: root.entry.title + root.entry.copy-suffix;
+                    opening => { Game.inspect-version(root.index); }
                 }
             }
         }

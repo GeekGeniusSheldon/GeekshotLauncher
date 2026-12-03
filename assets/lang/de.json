@@ -2399,5 +2399,6 @@
   "Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.": "Einige Mods müssen noch importiert werden. Öffne nach dem Schließen des Spiels Mods und wähle den entpackten Mod-Ordner.",
   "Use Cancel on the build screen to stop this operation.": "Brich diesen Vorgang mit Abbrechen auf dem Build-Bildschirm ab.",
   "Wait for the current operation to finish before changing folders.": "Warte, bis der aktuelle Vorgang fertig ist, bevor du Ordner änderst.",
-  "Your package manager updates this launcher.": "Dein Paketmanager aktualisiert diesen Launcher."
+  "Your package manager updates this launcher.": "Dein Paketmanager aktualisiert diesen Launcher.",
+  "More options": "Weitere Optionen"
 }

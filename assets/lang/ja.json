@@ -2347,5 +2347,6 @@
   "Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.": "まだインポートが必要な MOD があります。ゲームを閉じた後、MOD を開いて展開した MOD フォルダーを選んでください。",
   "Use Cancel on the build screen to stop this operation.": "この操作を止めるには、ビルド画面のキャンセルを使ってください。",
   "Wait for the current operation to finish before changing folders.": "フォルダーを変更する前に、現在の操作が終わるまで待ってください。",
-  "Your package manager updates this launcher.": "このランチャーはパッケージマネージャーが更新します。"
+  "Your package manager updates this launcher.": "このランチャーはパッケージマネージャーが更新します。",
+  "More options": "その他の操作"
 }

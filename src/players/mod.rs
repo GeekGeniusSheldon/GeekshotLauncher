@@ -204,6 +204,13 @@ fn refresh_models(ui: &MainWindow, home: &Path, with_thumbnails: bool) -> Result
     slots.sort_by(|(a, left), (b, right)| b.cmp(a).then_with(|| left.id.cmp(&right.id)));
     let newest = (!slots.is_empty()).then_some(0);
     let mut slots: Vec<_> = slots.into_iter().map(|(_, r)| r).collect();
+    // The selected save is listed first.
+    if let Some(at) = prefer
+        .as_deref()
+        .and_then(|id| slots.iter().position(|slot| slot.id == id))
+    {
+        slots[..=at].rotate_right(1);
+    }
     // A valid start_slot with no progress is an intentional new-save selection.
     let index = match prefer {
         Some(id) => slots.iter().position(|slot| slot.id == id),
@@ -336,22 +343,8 @@ fn start_slot(ui: &MainWindow, home: &Path, name: &str) -> Result<()> {
     patch_profile(&dir, |o| {
         o.insert("start_slot".into(), json!(name));
     })?;
-    let players = ui.global::<Players>();
-    let slots = players.get_slots();
-    let Some(selected) = slots.iter().position(|row| row.id == name) else {
-        return refresh(ui, home);
-    };
-    let slots_dir = saves::slots_dir(&dir)?;
-    for (index, mut row) in slots.iter().enumerate() {
-        let current = index == selected;
-        let picture_changed = current && load_small_picture(&slots_dir, &mut row);
-        if row.starts != current || picture_changed {
-            row.starts = current;
-            slots.set_row_data(index, row);
-        }
-    }
-    players.set_slot_index(selected as i32);
-    Ok(())
+    // (the list is read again: the selected save is its first row)
+    refresh(ui, home)
 }
 pub fn add_tags(ui: &MainWindow, home: &Path, paths: Vec<PathBuf>) -> Result<()> {
     if paths.is_empty() {

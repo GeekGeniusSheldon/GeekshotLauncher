@@ -2503,5 +2503,6 @@
   "Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.": "Некоторые моды ещё нужно импортировать. Закрыв игру, откройте «Моды» и выберите распакованную папку мода.",
   "Use Cancel on the build screen to stop this operation.": "Чтобы остановить эту операцию, нажмите «Отмена» на экране сборки.",
   "Wait for the current operation to finish before changing folders.": "Дождитесь завершения текущей операции, прежде чем менять папки.",
-  "Your package manager updates this launcher.": "Этот лаунчер обновляет ваш менеджер пакетов."
+  "Your package manager updates this launcher.": "Этот лаунчер обновляет ваш менеджер пакетов.",
+  "More options": "Другие действия"
 }

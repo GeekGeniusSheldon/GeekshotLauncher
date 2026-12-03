@@ -1,0 +1,171 @@
+import { Ink, Locale } from "widgets.slint";
+import { Shell, Popup } from "shell-model.slint";
+import { Game } from "game-model.slint";
+import { Players } from "player-model.slint";
+import { Mods } from "mods.slint";
+
+struct Entry { command: string, label: string, shown: bool, enabled: bool, danger: bool }
+
+// What a row's three dots offer. Versions and mods act on the row the button chose (the side card's); saves by id.
+export component RowMenu inherits Rectangle {
+    private property <int> cursor: -1;
+    private property <bool> for-version: Shell.row-kind == "version";
+    private property <bool> for-save: Shell.row-kind == "save";
+    private property <bool> for-mod: Shell.row-kind == "mod";
+    private property <bool> update: root.for-version && Game.inspected-index >= 0 && Game.version-rows[Game.inspected-index].update != "";
+    private property <bool> mod-free: !Mods.busy && Mods.review == "";
+    private property <[Entry]> entries: [
+        // (first, and left out for the version or save already selected)
+        {
+            command: "select",
+            label: Locale.t("Select"),
+            shown: root.for-version ? Game.inspected-index != Game.selected
+                : root.for-save && Players.save-position(Players.slots, Shell.row-key) != Players.slot-index,
+            enabled: root.for-version ? !Game.busy : !Players.busy,
+            danger: false
+        },
+        { command: "update", label: Locale.t("Update"), shown: root.update, enabled: !Game.busy, danger: false },
+        { command: "folder", label: Locale.t("Open folder"), shown: root.for-version, enabled: true, danger: false },
+        {
+            command: "steam",
+            label: Game.steam-shortcut-present ? Locale.t("Remove from Steam") : Locale.t("Add to Steam"),
+            shown: root.for-version,
+            enabled: !Game.busy,
+            danger: false
+        },
+        { command: "remove-version", label: Locale.t("Remove"), shown: root.for-version, enabled: !Game.busy && !Game.playing, danger: true },
+        { command: "duplicate-slot", label: Locale.t("Duplicate"), shown: root.for-save, enabled: !Players.busy, danger: false },
+        {
+            command: "transfer-slot",
+            label: Locale.t("Copy to profile"),
+            shown: root.for-save && Players.profiles.length > 1,
+            enabled: !Players.busy,
+            danger: false
+        },
+        { command: "export-slot", label: Locale.t("Export"), shown: root.for-save, enabled: !Players.busy, danger: false },
+        { command: "details", label: Locale.t("Details"), shown: root.for-mod, enabled: root.mod-free, danger: false },
+        {
+            command: "settings",
+            label: Locale.t("Settings"),
+            shown: root.for-mod && Mods.selected-installed && Mods.settings-label != "",
+            enabled: root.mod-free,
+            danger: false
+        },
+        {
+            command: "remove",
+            label: Locale.t("Uninstall"),
+            shown: root.for-mod && Mods.selected-installed && !Mods.selected-system && !Mods.basic,
+            enabled: root.mod-free,
+            danger: true
+        },
+    ];
+
+    function usable(index: int) -> bool { return root.entries[index].shown && root.entries[index].enabled; }
+    // The next entry that can be chosen, going `step` from `from` and around the ends.
+    function seek(from: int, step: int) {
+        let count = root.entries.length;
+        let first = mod(from + step, count);
+        let a = root.usable(first) ? first : mod(first + step, count);
+        let b = root.usable(a) ? a : mod(a + step, count);
+        let c = root.usable(b) ? b : mod(b + step, count);
+        let d = root.usable(c) ? c : mod(c + step, count);
+        let e = root.usable(d) ? d : mod(d + step, count);
+        let f = root.usable(e) ? e : mod(e + step, count);
+        let g = root.usable(f) ? f : mod(f + step, count);
+        let h = root.usable(g) ? g : mod(g + step, count);
+        let i = root.usable(h) ? h : mod(h + step, count);
+        let j = root.usable(i) ? i : mod(i + step, count);
+        if root.usable(j) { root.cursor = j; }
+    }
+    function choose(index: int) {
+        if index < 0 || !root.usable(index) { return; }
+        let command = root.entries[index].command;
+        let key = Shell.row-key;
+        Shell.popup = Popup.closed;
+        if command == "update" { Game.update-version-at(Game.inspected-index, false); }
+        else if command == "select" && root.for-version { Game.select-version(Game.inspected-index); }
+        else if command == "select" { Players.action("start", key); }
+        else if command == "folder" { Game.open-folder(); }
+        else if command == "steam" { Game.steam-shortcut(Game.steam-shortcut-present); }
+        else if command == "remove-version" { Game.remove(); }
+        else if root.for-save { Players.action(command, key); }
+        else { Mods.action(command); }
+    }
+
+    // (the first entry, once the row's own state is in)
+    Timer {
+        interval: 1ms;
+        running: true;
+        triggered => { self.running = false; root.seek(-1, 1); }
+    }
+    init => { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { Shell.popup = Popup.closed; return accept; }
+            if e.text == Key.DownArrow || e.text == Key.Tab { root.seek(root.cursor, 1); return accept; }
+            if e.text == Key.UpArrow || e.text == Key.Backtab { root.seek(root.cursor < 0 ? 0 : root.cursor, -1); return accept; }
+            if e.text == Key.Return || e.text == " " { root.choose(root.cursor); return accept; }
+            reject
+        }
+
+        TouchArea { clicked => { Shell.popup = Popup.closed; } }
+
+        box := Rectangle {
+            width: min(max(210px, list.preferred-width + 4px), root.width - 16px);
+            height: list.preferred-height + 4px;
+            x: clamp(Shell.anchor-x - self.width, 8px, root.width - self.width - 8px);
+            // (below the dots, or above them near the window's foot)
+            y: Shell.anchor-y + 4px + self.height <= root.height - 8px ? Shell.anchor-y + 4px
+                : max(8px, Shell.anchor-y - 48px - self.height);
+            background: Ink.raised;
+            border-radius: 12px;
+            border-width: 2px;
+            border-color: Ink.line;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: #0008;
+            clip: true;
+
+            TouchArea { }
+
+            list := VerticalLayout {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: self.preferred-height;
+                for entry[i] in root.entries: VerticalLayout {
+                    if entry.shown: Rectangle {
+                        property <bool> active: entry.enabled && root.cursor == i;
+                        height: 44px;
+                        background: self.active ? Ink.selected : transparent;
+                        opacity: entry.enabled ? 1 : 0.46;
+                        accessible-role: button;
+                        accessible-label: entry.label;
+                        accessible-enabled: entry.enabled;
+                        accessible-action-default => { root.choose(i); }
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text {
+                                text: entry.label;
+                                color: entry.danger ? #f4a487 : Ink.gold;
+                                font-size: 14px;
+                                font-weight: 650;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        TouchArea {
+                            enabled: entry.enabled;
+                            mouse-cursor: pointer;
+                            changed has-hover => { if self.has-hover { root.cursor = i; } }
+                            clicked => { root.choose(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

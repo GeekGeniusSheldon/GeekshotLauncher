@@ -2347,5 +2347,6 @@
   "Some mods still need importing. After closing the game, open Mods and choose the extracted mod folder.": "還有模組需要匯入。關閉遊戲後，開啟模組並選擇解壓縮後的模組資料夾。",
   "Use Cancel on the build screen to stop this operation.": "請使用建置畫面上的取消來停止此操作。",
   "Wait for the current operation to finish before changing folders.": "請等目前的操作完成後再變更資料夾。",
-  "Your package manager updates this launcher.": "此啟動器由你的套件管理員更新。"
+  "Your package manager updates this launcher.": "此啟動器由你的套件管理員更新。",
+  "More options": "更多選項"
 }

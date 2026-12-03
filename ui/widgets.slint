@@ -321,6 +321,7 @@ export component Button inherits Rectangle {
     in property <bool> filled;
     in property <bool> align-left;
     in property <bool> muted;
+    out property <bool> hovered: key.hovered;
     private property <bool> game-style: root.button-size == ButtonSize.game;
     private property <bool> focused: Ink.focus-visible && key.has-focus;
     callback clicked();

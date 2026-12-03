@@ -1082,7 +1082,9 @@ mod module_tests {
         assert!(game.get_license().is_empty());
         game.invoke_inspect_version(other_index);
         game.invoke_select_version(other_index);
-        assert_eq!(game.get_selected(), other_index);
+        // The selected version moves to the top of the list.
+        assert_eq!(game.get_selected(), 0);
+        assert_eq!(game.get_version_rows().row_data(0).unwrap().tag, other_tag);
         assert_eq!(versions::selected(home, None)?.tag, other_tag);
 
         ui.set_page(crate::Page::Settings);

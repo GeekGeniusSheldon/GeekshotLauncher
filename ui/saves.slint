@@ -22,6 +22,7 @@ import {
 } from "game-controls.slint";
 
 import { QuestStrip, QuestChart } from "save-marks.slint";
+import { MoreButton } from "more-button.slint";
 
 export component SavePicture inherits Rectangle {
     in property <image> picture;
@@ -85,16 +86,22 @@ component SaveItem inherits ListCard {
             alignment: center;
             spacing: 4px;
 
-            Note {
-                text: slot.saved + " · " + slot.slot-label;
-                font-size: 13px;
-            }
+            // (clear of the buttons in the card's top corner; the marks below keep the whole width)
+            VerticalLayout {
+                padding-right: actions.width + 8px;
+                spacing: 4px;
 
-            PanelTitle {
-                text: slot.name;
-                font-size: 23px;
-                max-lines: 2;
-                overflow: elide;
+                Note {
+                    text: slot.saved + " · " + slot.slot-label;
+                    font-size: 13px;
+                }
+
+                PanelTitle {
+                    text: slot.name;
+                    font-size: 23px;
+                    max-lines: 2;
+                    overflow: elide;
+                }
             }
 
             if root.active || slot.health != "" || slot.medals.length > 0 || slot.stones.length > 0: QuestStrip {
@@ -110,6 +117,29 @@ component SaveItem inherits ListCard {
 
     key := Pressable {
         activate => { root.picked(); }
+    }
+
+    // (after the card's Pressable, so they take their own clicks)
+    actions := HorizontalLayout {
+        x: root.width - self.width - 9px;
+        y: 9px;
+        width: self.preferred-width;
+        height: 36px;
+        spacing: 5px;
+
+        GameAction {
+            text: Locale.t("Play");
+            preferred-height: 36px;
+            enabled: !Players.busy && !Game.busy && !Game.playing;
+            clicked => { Players.action("continue", root.slot.id); }
+        }
+
+        MoreButton {
+            kind: "save";
+            key: root.slot.id;
+            subject: root.slot.name;
+            opening => { root.picked(); }
+        }
     }
 }
 
@@ -388,9 +418,9 @@ export component SavePage inherits HorizontalLayout {
                 if root.has-save: HorizontalLayout {
                     spacing: 8px;
 
-                    FooterAction {
+                    if Players.profiles.length > 1: FooterAction {
                         text: Locale.t("Copy to profile");
-                        enabled: !Players.busy && Players.profiles.length > 1;
+                        enabled: !Players.busy;
                         clicked => { Players.action("transfer-slot",root.slot.id); }
                     }
 

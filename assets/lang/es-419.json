@@ -156,5 +156,6 @@
   "Versions built with the new builder won't run in the stable launcher. It plays the versions built by Longshot's old builder; the new ones stay on this PC for when you come back to the nightly.": "Las versiones compiladas con el nuevo builder no funcionan en el launcher estable. Este juega las versiones compiladas por el builder antiguo de Longshot; las nuevas se quedan en esta computadora para cuando vuelvas al nightly.",
   "Replace the newer files too": "Reemplazar también los archivos más recientes",
   "This launcher can't replace itself here: download the stable Longshot Launcher from longshot.magicbean.dev instead.": "Este launcher no puede reemplazarse a sí mismo aquí: descarga el Longshot Launcher estable desde longshot.magicbean.dev.",
-  "Replace this launcher": "Reemplazar este launcher"
+  "Replace this launcher": "Reemplazar este launcher",
+  "More options": "Más opciones"
 }

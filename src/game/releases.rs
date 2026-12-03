@@ -285,6 +285,8 @@ pub(super) fn pull(rows: &Value, number: u64) -> Result<Source> {
     pull_row(row, number)
 }
 
+/// A listed pull request as a source to build. It asks no server: the version list and the pull request picker call it
+/// on the UI thread, one row at a time. [`resolve`] adds the description to the one the player picks.
 pub(super) fn pull_row(row: &Value, number: u64) -> Result<Source> {
     ensure!(
         (1..=999_999_999).contains(&number),
@@ -324,7 +326,7 @@ pub(super) fn pull_row(row: &Value, number: u64) -> Result<Source> {
             "No BigBean has approved this commit."
         }
         .to_owned(),
-        body: pull_body(number),
+        body: String::new(),
     };
     Ok(Source {
         label: pull_label(number, title),
@@ -342,7 +344,7 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
         "Stable" | "Nightly" => Ok(Target::Release(latest(&track.to_ascii_lowercase())?)),
         "Pull request" => {
             let number = pr_number(number)?;
-            let source =
+            let mut source =
                 pull(&json_url(PULLS)?, number).map_err(|e| match e.downcast::<NotOpen>() {
                     Ok(not_open) => NotOpen {
                         why: ask_why(not_open.number),
@@ -351,6 +353,9 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
                     .into(),
                     Err(e) => e,
                 })?;
+            if let Some(note) = &mut source.note {
+                note.body = pull_body(number);
+            }
             Ok(Target::Source(source))
         }
         "Main" => {
@@ -1209,6 +1214,8 @@ mod tests {
         assert_eq!(open.tag, "pr-2728-0b701b22");
         assert_eq!(open.label, "#2728 · Fix the thing");
         assert_eq!(open.label, pull_label(2728, "Fix the thing"));
+        // (listing it fetched no description: see pull_row)
+        assert_eq!(open.note.unwrap().body, "");
         let closed = pull(&rows, 2611).unwrap_err();
         let not_open = closed.downcast_ref::<NotOpen>().unwrap();
         assert_eq!((not_open.number, not_open.why), (2611, NotOpenWhy::Unknown));

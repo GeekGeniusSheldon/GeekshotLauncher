@@ -378,12 +378,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     ui.set_tv_mode(tv);
     ui.window().set_fullscreen(tv);
     if ui.get_page() == Page::Home {
-        let weak = ui.as_weak();
-        Timer::single_shot(Duration::ZERO, move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.invoke_focus_home();
-            }
-        });
+        focus_home_at_start(&ui, has_window_size);
     }
     let result = ui.run();
     drop(downloads);
@@ -392,6 +387,29 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     diagnostics::event("Launcher closed");
     drop(instance);
     update::restart_if_needed()
+}
+
+/// Moves the focus to Home's main button, once the window has its size. Slint scrolls a focused control into view: in the
+/// minimum size a window starts at, that scroll would go on after the window has grown and leave Home scrolled.
+fn focus_home_at_start(ui: &MainWindow, sized: fn(&MainWindow) -> bool) {
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(16), move || {
+        if let Some(ui) = weak.upgrade() {
+            if sized(&ui) {
+                ui.invoke_focus_home();
+            } else {
+                focus_home_at_start(&ui, sized);
+            }
+        }
+    });
+}
+
+/// Whether the interface is laid out at the size of the window on the screen.
+fn has_window_size(ui: &MainWindow) -> bool {
+    let window = ui.window();
+    window
+        .with_winit_window(|native| native.inner_size())
+        .is_some_and(|size| window.size() == slint::PhysicalSize::new(size.width, size.height))
 }
 
 fn review_shortcut_grants(root: &Path, grants: &[mods::trust::Grant]) -> Result<bool> {
@@ -556,10 +574,10 @@ fn main() -> std::process::ExitCode {
 mod navigation_tests {
     use super::*;
     use slint::platform::{
-        Platform, WindowAdapter,
+        Key, Platform, WindowAdapter,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     };
-    use std::rc::Rc;
+    use std::{cell::Cell, rc::Rc};
 
     #[test]
     fn builder_status_stays_in_the_wizard() -> Result<()> {
@@ -585,6 +603,85 @@ mod navigation_tests {
         game.set_status("Could not check for versions".into());
         navigate(&ui, home.path(), Page::Versions);
         assert_eq!(game.get_status(), "Could not check for versions");
+        Ok(())
+    }
+
+    #[test]
+    fn home_opens_unscrolled_in_a_window_that_grows_to_its_size() -> Result<()> {
+        struct TestDisplay(Rc<MinimalSoftwareWindow>, Rc<Cell<u64>>);
+        impl Platform for TestDisplay {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(self.0.clone())
+            }
+            fn duration_since_start(&self) -> Duration {
+                Duration::from_millis(self.1.get())
+            }
+        }
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let clock = Rc::new(Cell::new(0));
+        let display = TestDisplay(window.clone(), clock.clone());
+        slint::platform::set_platform(Box::new(display)).unwrap();
+        let ui = MainWindow::new()?;
+        let frames = |count| {
+            for _ in 0..count {
+                clock.set(clock.get() + 16);
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        // Where Home's version box ends, as its menu is told.
+        let version_box = || {
+            let shell = ui.global::<Shell>();
+            shell.set_popup(Popup::Version);
+            frames(3);
+            let bottom = shell.get_anchor_y();
+            shell.set_popup(Popup::Closed);
+            frames(3);
+            bottom
+        };
+        let built = Rc::new(Cell::new(false));
+        let flag = built.clone();
+        ui.global::<Game>().on_begin_build(move || flag.set(true));
+
+        let enter = || -> Result<()> {
+            for event in [
+                slint::platform::WindowEvent::KeyPressed {
+                    text: Key::Return.into(),
+                },
+                slint::platform::WindowEvent::KeyReleased {
+                    text: Key::Return.into(),
+                },
+            ] {
+                ui.window().dispatch_event_with_result(event)?;
+            }
+            Ok(())
+        };
+
+        // Until the window system answers, the interface has the window's minimum size.
+        window.set_size(slint::PhysicalSize::new(440, 360));
+        ui.show()?;
+        focus_home_at_start(&ui, |ui| ui.window().size().width == 1280);
+        frames(5);
+        enter()?;
+        assert!(
+            !built.get(),
+            "the focus moved before the window had its size"
+        );
+        window.set_size(slint::PhysicalSize::new(1280, 800));
+        slint::platform::update_timers_and_animations();
+        frames(100);
+        enter()?;
+        assert!(built.get(), "the main button has the focus");
+        let opened = version_box();
+
+        ui.set_page(Page::Saves);
+        frames(2);
+        ui.set_page(Page::Home);
+        frames(2);
+        let again = version_box();
+        assert!(
+            (opened - again).abs() < 2.,
+            "Home opened with its version box at {opened}, not {again}"
+        );
         Ok(())
     }
 }

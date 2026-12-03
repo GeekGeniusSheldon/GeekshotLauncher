@@ -130,7 +130,7 @@ pub fn drop_file(ui: &MainWindow, home: &Path, path: &Path) -> Result<()> {
 pub(crate) use launch::wait_shortcut;
 pub(crate) use process::ShortcutReported;
 #[cfg(windows)]
-pub(crate) use process::finish_starting;
+pub(crate) use process::{ChildJob, finish_starting};
 pub use versions::{play, select_folder};
 
 /// Resolve only the selected builder's own output folder.

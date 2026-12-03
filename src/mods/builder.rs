@@ -156,13 +156,17 @@ pub(super) fn execute_with_timeout(
         time::{Duration, Instant},
     };
     const MAX_RESULT: u64 = 16 * 1024 * 1024;
-    let mut child = command
+    command
         .args(words)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Could not start the mod tools")?;
+        .stderr(Stdio::piped());
+    // The job ends the mod tools and what they started with this call, or with a launcher that exits during it.
+    #[cfg(windows)]
+    let (_job, mut child) =
+        game::ChildJob::spawn(&mut command, true).context("Could not start the mod tools")?;
+    #[cfg(not(windows))]
+    let mut child = command.spawn().context("Could not start the mod tools")?;
     let stdout = child.stdout.take().context("Missing mod result stream")?;
     let mut stderr = child.stderr.take().context("Missing mod error stream")?;
     let read_stdout = thread::spawn(move || -> io::Result<Vec<u8>> {

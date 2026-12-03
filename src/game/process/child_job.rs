@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub(in crate::game) struct ChildJob(OwnedHandle);
+pub(crate) struct ChildJob(OwnedHandle);
 
 /// Shared by the starts in progress. A child starts suspended and is resumed once it is in its job: a launcher that
 /// exits in between leaves it suspended for good, with no window and no job to end it, and its running `Longshot.exe`
@@ -39,10 +39,7 @@ pub(crate) fn finish_starting() {
 }
 
 impl ChildJob {
-    pub(in crate::game) fn spawn(
-        command: &mut Command,
-        kill_on_close: bool,
-    ) -> io::Result<(Self, Child)> {
+    pub(crate) fn spawn(command: &mut Command, kill_on_close: bool) -> io::Result<(Self, Child)> {
         // An unnamed job with a non-inheritable handle held only by the launcher.
         let job = Self(owned(unsafe {
             CreateJobObjectW(ptr::null(), ptr::null())

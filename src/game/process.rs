@@ -1,7 +1,5 @@
 #[cfg(windows)]
-pub(super) use child_job::ChildJob;
-#[cfg(windows)]
-pub(crate) use child_job::finish_starting;
+pub(crate) use child_job::{ChildJob, finish_starting};
 #[cfg(windows)]
 mod child_job;
 

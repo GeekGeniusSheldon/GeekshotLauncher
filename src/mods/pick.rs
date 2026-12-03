@@ -12,6 +12,7 @@
 //!
 //! The rules follow the builder's own (`import::find`, `import::slug`, `sources::package_files`) and its limits, so
 //! a review says what the builder then writes.
+use super::stable::slug;
 use super::words::Words;
 use sha2::{Digest, Sha256};
 use std::{
@@ -144,27 +145,6 @@ pub(super) fn shown(path: &Path) -> String {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
-}
-
-/// The builder's slug of a mod's name (`import::slug`): lower case, `a`-`z`, `0`-`9`, `.`, `_`, `-`, at most 64.
-pub(super) fn slug(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let s: String = s
-        .trim_matches(|c| c == '-' || c == '.')
-        .chars()
-        .take(64)
-        .collect();
-    if s.is_empty() { "mod".into() } else { s }
 }
 
 /// An emulator-layout part's name, any case.
@@ -692,6 +672,7 @@ impl Tree {
                     } else {
                         name_of(rel)
                     };
+                    // (the builder's slug, `import::slug`)
                     emu.slug = slug(&emu.name);
                     if !slugs.insert(emu.slug.clone()) {
                         return Err(Problem::SameName(shown.to_owned(), emu.name));
@@ -911,6 +892,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_with_punctuation_gets_the_builders_slug() {
+        for (name, want) in [
+            ("Fierce Deity Armor + Reskins", "fierce-deity-armor-reskins"),
+            ("Armor (Red) - HD", "armor-red-hd"),
+            ("_Grass_", "grass"),
+            ("Grass_v1.2", "grass_v1.2"),
+            ("+++", "mod"),
+        ] {
+            assert_eq!(slug(name), want, "{name}");
+        }
+    }
+
+    #[test]
     fn emulator_mods_are_imported_from_folders() {
         let p = place();
         p.write("Green Grass/RomFS/Model/grass.bfres", b"g");
@@ -941,7 +935,7 @@ mod tests {
         let emu = one(p.read("Zelda Ünïcode 日本").unwrap());
         assert_eq!(
             (emu.name.as_str(), emu.slug.as_str()),
-            ("Zelda Ünïcode 日本", "zelda--n-code")
+            ("Zelda Ünïcode 日本", "zelda-n-code")
         );
         // (wrapper folders: the mod inside, by its own name)
         p.write("Pack v2/Pack/Real Mod/romfs/a", b"a");

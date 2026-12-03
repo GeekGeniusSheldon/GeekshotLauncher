@@ -375,7 +375,7 @@ mod tests {
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
             .collect();
         let under = TRIPLE.replace('-', "_");
-        let is = |k: &str, v: &Path| assert_eq!(env[k].as_deref(), Some(&*v.display().to_string()), "{k}");
+        let is = |k: &str, v: &Path| assert_eq!(env[k].as_deref().map(Path::new), Some(v), "{k}");
         is(&format!("CARGO_TARGET_{}_LINKER", under.to_uppercase()), &t.cc);
         is(&format!("AR_{under}"), &t.ar);
         is(&format!("CXX_{under}"), &t.cxx);
@@ -460,7 +460,10 @@ mod tests {
         // (what it loads is read of its headers: this test's own program, then a text, no program at all)
         std::fs::write(d.join("made"), b"a builder").unwrap();
         assert!(keep(&d, &commit, "a1", "k", &d.join("made")).unwrap_err().contains("no program"));
-        std::fs::copy(std::env::current_exe().unwrap(), d.join("made")).unwrap();
+        // (built without the builder's flags, as `cargo test` by itself does, this one may load libunwind: refused, rightly)
+        let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let own = if foreign(&own).is_empty() { own } else { pe(&["KERNEL32.dll"]) };
+        std::fs::write(d.join("made"), own).unwrap();
         let exe = keep(&d, &commit, "a1", "k", &d.join("made")).unwrap();
         assert_eq!(kept(&d, &commit, "a1", "k"), Some(exe.clone()));
         assert!(kept(&d, &commit, "a1", "other").is_none(), "another toolchain");

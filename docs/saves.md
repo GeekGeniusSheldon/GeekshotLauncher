@@ -27,7 +27,7 @@ The Rust launcher reads current profile directories in place. A fresh launcher c
 | Location inside the launcher data directory | Contents |
 | --- | --- |
 | `profiles/<id>/profile.json` | Profile name, colour, selected game source, version preference, `start_slot`, mods and other builder settings |
-| `profiles/<id>/settings.ini` | Per-profile game options |
+| `profiles/<id>/settings/settings.toml` (`settings.ini` for older games) | Per-profile game options |
 | `profiles/<id>/saves/save/<user-id>/` | Slot directories, `account.sav` and `option.sav` |
 | `profiles/<id>/mods/` | Manual mods for this profile |
 

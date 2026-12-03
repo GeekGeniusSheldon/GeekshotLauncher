@@ -36,7 +36,7 @@ On Linux, an in-place update keeps the AppImage filename. The updater writes `.n
 | `profiles/<id>/saves/save/<account>/slot_XX/` | Save progress and optional caption or screenshot data |
 | `profiles/<id>/saves/save-work/` | Game save transactions |
 | `profiles/<id>/mods/`, `mods.json`, `trust.json` | Profile mods, switches and content approvals |
-| `profiles/<id>/settings.ini` | Game options |
+| `profiles/<id>/settings/settings.toml`, `profiles/<id>/settings.ini` | Game options: `settings/settings.toml` for a game whose build lists the `settings_folder` feature (the builder copies `settings.ini` into `settings/` once, before its first start), `settings.ini` for older games |
 | `recovered-settings/` | Build-local options preserved when removing a version if there are several settings files, no single profile claims them, or the owning profile already has different options. Recovery recognizes `config/settings.ini`, legacy `longshot_options.ini`, and `settings.ini` at the root of a known build |
 | `mods/` | Shared mod files |
 | `builder-data/` | Builder metadata earlier builders kept. Builders of protocol 2 keep the licences a player accepted in `profiles/<id>/profile.json` instead, and the launcher no longer names this folder to them |

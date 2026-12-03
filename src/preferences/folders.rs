@@ -35,6 +35,7 @@ pub(crate) fn bind(
             || game.get_tools_busy()
             || ui.global::<crate::Players>().get_busy()
             || ui.global::<crate::Mods>().get_busy()
+            || ui.global::<crate::Mods>().get_loading()
             || ui.global::<crate::Updates>().get_applying()
         {
             ui.set_notice(

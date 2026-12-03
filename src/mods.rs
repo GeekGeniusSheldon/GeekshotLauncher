@@ -24,7 +24,10 @@ use slint::ComponentHandle;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use words::{Permissions, Words};
 
@@ -214,6 +217,52 @@ struct SourceFound {
 }
 
 impl Screen {
+    /// The Installed list itself, with no review, question or page of one mod over it.
+    fn plain_installed(&self) -> bool {
+        self.section == Section::Installed
+            && self.review.is_none()
+            && self.pending_permissions.is_empty()
+            && !self.showing_details
+            && !self.showing_settings
+    }
+
+    /// An empty Installed page, keeping what holds for the same profile and game version.
+    fn emptied(&mut self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            words: self.words.clone(),
+            permissions: self.permissions.clone(),
+            source_names: self.source_names.clone(),
+            source_keys: self.source_keys.clone(),
+            code_changed: self.code_changed,
+            message: self.message.clone(),
+            failed: self.failed,
+            ..Default::default()
+        }
+    }
+
+    /// Takes a list read in the background, keeping the mod the player has selected meanwhile.
+    fn adopt(&mut self, mut read: Screen) {
+        let selected = self
+            .rows
+            .get(self.selection)
+            .map(|r| (r["id"].clone(), r["path"].clone()));
+        // (a change on disk keeps what the page was saying)
+        if read.message.is_empty() {
+            read.message = std::mem::take(&mut self.message);
+            read.failed = self.failed;
+        }
+        *self = read;
+        if let Some((id, path)) = selected
+            && let Some(i) = self
+                .rows
+                .iter()
+                .position(|r| r["id"] == id && r["path"] == path)
+        {
+            self.select(i);
+        }
+    }
+
     fn run(&self, root: &Path, words: &[OsString]) -> Result<(Value, String)> {
         builder::run(root, words, self.identity.as_ref(), self.deadline)
     }
@@ -387,6 +436,14 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         if m.get_busy() || crate::busy(&ui) {
             return;
         }
+        // (showing the installed mods is only reading: the page stays usable while it is done)
+        if matches!(action.as_str(), "installed" | "disk-refresh") {
+            if action == "installed" {
+                m.set_entry("".into());
+            }
+            read_installed(&ui, &root, &screen, action == "disk-refresh");
+            return;
+        }
         let entry = m.get_entry().to_string();
         let selected = match action.as_str() {
             // (what was chosen is read for what it holds: a file of another kind is answered with what it is)
@@ -412,11 +469,76 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         } else {
             action.to_string()
         };
-        if matches!(action.as_str(), "installed" | "discover" | "add") {
+        if matches!(action.as_str(), "discover" | "add") {
             m.set_entry("".into());
         }
         start(&ui, &root, &screen, move |state, root| {
             state.act(root, &action, &entry, selected)
+        });
+    });
+}
+
+/// Counts the jobs started, so that a background read overtaken by a later job is dropped.
+static JOBS: AtomicU64 = AtomicU64::new(0);
+
+/// Reads the installed mods without holding the page: its buttons stay enabled, and whatever the player does
+/// meanwhile wins over this read. `disk`: after a change on disk, which leaves anything but the plain list alone.
+fn read_installed(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, disk: bool) {
+    let lang = ui.global::<Locale>().get_language().to_string();
+    let profile = crate::players::current_dir(root).ok();
+    let mut read = {
+        let mut state = screen.guard();
+        state.words = Words { lang };
+        if disk && !state.plain_installed() {
+            return;
+        }
+        if state
+            .identity
+            .as_ref()
+            .is_some_and(|(shown, _)| Some(shown) != profile.as_ref())
+        {
+            // (another profile's mods are not left on the screen)
+            *state = Screen {
+                words: state.words.clone(),
+                ..Default::default()
+            };
+        } else if !disk {
+            if !state.plain_installed() {
+                *state = state.emptied();
+            }
+            state.message.clear();
+            state.failed = false;
+        }
+        state.paint(ui);
+        let mut read = state.emptied();
+        read.message.clear();
+        read.failed = false;
+        read
+    };
+    let job = JOBS.fetch_add(1, Ordering::AcqRel) + 1;
+    ui.global::<Mods>().set_loading(true);
+    let root = root.to_owned();
+    let weak = ui.as_weak();
+    let screen = Arc::clone(screen);
+    std::thread::spawn(move || {
+        read.run_job(|state| state.act(&root, "installed", "", None));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if JOBS.load(Ordering::Acquire) != job {
+                return;
+            }
+            ui.global::<Mods>().set_loading(false);
+            crate::game::languages::refresh(&ui, &root, false);
+            let current = crate::players::current_dir(&root).ok();
+            if read
+                .identity
+                .as_ref()
+                .is_some_and(|(profile, _)| Some(profile) != current.as_ref())
+            {
+                return;
+            }
+            let mut state = screen.guard();
+            state.adopt(read);
+            state.paint(&ui);
         });
     });
 }
@@ -432,6 +554,8 @@ fn start(
     if m.get_busy() || crate::busy(ui) {
         return;
     }
+    JOBS.fetch_add(1, Ordering::AcqRel);
+    m.set_loading(false);
     m.set_busy(true);
     let game = ui.global::<crate::Game>();
     let during_play = game.get_playing() && game.get_launch_phase() == "running";

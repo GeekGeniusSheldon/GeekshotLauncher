@@ -87,6 +87,8 @@ export global Mods {
     in property <bool> needs-import;
     pure callback review-paragraphs(string) -> [string];
     in property <bool> busy;
+    // The installed list being read in the background: nothing is disabled for it.
+    in property <bool> loading;
     in property <string> status;
     in property <bool> status-error;
     in property <string> review;
@@ -1471,7 +1473,7 @@ export component ModsPage inherits Rectangle {
                                 clicked => { Shell.navigate(Page.versions); }
                             }
                         }
-                        if Game.version-rows.length > 0 && (Mods.section == "installed" ? Mods.own-count == 0 : Mods.rows.length == 0) && !Mods.busy: EmptyStateCard {
+                        if Game.version-rows.length > 0 && (Mods.section == "installed" ? Mods.own-count == 0 : Mods.rows.length == 0) && !Mods.busy && !Mods.loading: EmptyStateCard {
                             title: Mods.status != "" && !Mods.status-error && Mods.section != "installed" ? Mods.status
                                 : Mods.section == "installed" ? Locale.t("No mods yet")
                                 : !Mods.has-sources ? Locale.t("No repositories yet")

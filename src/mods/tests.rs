@@ -1153,3 +1153,22 @@ fn the_repositories_sheet_names_no_repository_of_its_own() {
         "the suggestion's words in a catalog"
     );
 }
+
+#[test]
+fn a_list_read_in_the_background_keeps_the_selection_and_what_the_page_said() {
+    let row = |id: &str| serde_json::json!({"id": id, "path": id});
+    let mut shown = Screen {
+        rows: vec![row("a"), row("b")],
+        message: "Installed.".into(),
+        ..Default::default()
+    };
+    shown.selection = 1;
+    shown.adopt(Screen {
+        rows: vec![row("c"), row("a"), row("b")],
+        ..Default::default()
+    });
+    assert_eq!((shown.selection, shown.message.as_str()), (2, "Installed."));
+    assert!(shown.plain_installed());
+    shown.showing_details = true;
+    assert!(!shown.plain_installed());
+}

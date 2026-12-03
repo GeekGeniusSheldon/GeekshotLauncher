@@ -50,7 +50,7 @@ pub(crate) fn review(profile: &Path, source: &Path, given: Option<&str>) -> Resu
         "Choose an extracted mod folder or a direct child of the profile’s mods folder."
     );
     ensure!(
-        !source.join("mod.json").try_exists()?,
+        !source.join("mod.json").try_exists()? && !source.join("mod.toml").try_exists()?,
         "This folder already has a mod manifest."
     );
     let parts = parts_of(source)?;
@@ -198,7 +198,12 @@ impl Import {
                 home::write_json(&settings, &prior)?;
             }
             published
-        })
+        })?;
+        // Newer versions read mod.toml. Not written now (the game is open): the next start writes it.
+        if let Err(error) = super::old_format::upgrade(profile) {
+            eprintln!("Could not label the imported mod for newer versions: {error:#}");
+        }
+        Ok(())
     }
 
     fn manifest(&self) -> Value {

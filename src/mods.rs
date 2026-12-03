@@ -5,11 +5,13 @@ use crate::UiMutexExt as _;
 mod actions;
 mod builder;
 pub(crate) mod local;
+mod old_format;
 mod pick;
 mod reorder;
 mod settings;
 mod stable;
 pub(crate) mod trust;
+pub(crate) use old_format::upgrade_all as upgrade_old_mods;
 pub(crate) use stable::migrate as migrate_stable;
 #[cfg(test)]
 mod tests;

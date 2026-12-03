@@ -40,6 +40,7 @@ slint = { workspace = true }
 launcher-ui = { path = "ui" }
 build-tools = { path = "vendor/build-tools", default-features = false, features = ["install"] }
 tempfile = "3"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 ureq = "3.5"
 zip = { version = "9.1.2", default-features = false, features = ["deflate"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

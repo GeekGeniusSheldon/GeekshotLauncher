@@ -39,6 +39,13 @@ pub(crate) fn migrate_stable(home: &Path) -> Result<()> {
     crate::mods::migrate_stable(home)
 }
 
+/// What every start brings up to date: the stable launcher's saves and mods, then the mods labelled in an older format.
+pub(crate) fn migrate(home: &Path) -> Result<()> {
+    let stable = migrate_stable(home);
+    let mods = crate::mods::upgrade_old_mods(home);
+    stable.and(mods)
+}
+
 use crate::{MainWindow, PlayerRow, Players, SlotRow, TagRow};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -589,7 +596,7 @@ pub fn bind(ui: &MainWindow, home: PathBuf) -> Result<bool> {
     // upgrading does not have to find it again. Best effort: a start succeeds
     // even when the old path is gone (the wizard then asks for the file).
     let source_link = crate::game::link_stable_source(&home);
-    let migration = migrate_stable(&home);
+    let migration = migrate(&home);
     let selected = profiles::apply_startup_profile(&home)?;
     refresh(ui, &home)?;
     if let Err(error) = source_link {

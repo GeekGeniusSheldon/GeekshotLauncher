@@ -7,6 +7,7 @@ use std::{
     },
     process::{Child, Command},
     ptr,
+    sync::{PoisonError, RwLock},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE},
@@ -26,6 +27,16 @@ use windows_sys::Win32::{
 };
 
 pub(in crate::game) struct ChildJob(OwnedHandle);
+
+/// Shared by the starts in progress. A child starts suspended and is resumed once it is in its job: a launcher that
+/// exits in between leaves it suspended for good, with no window and no job to end it, and its running `Longshot.exe`
+/// then blocks folder moves.
+static STARTING: RwLock<()> = RwLock::new(());
+
+/// For the launcher about to exit: waits until every child being started has been resumed, and starts no more.
+pub(crate) fn finish_starting() {
+    std::mem::forget(STARTING.write().unwrap_or_else(PoisonError::into_inner));
+}
 
 impl ChildJob {
     pub(in crate::game) fn spawn(
@@ -53,6 +64,7 @@ impl ChildJob {
             }
         }
 
+        let _starting = STARTING.read().unwrap_or_else(PoisonError::into_inner);
         // The builder cannot spawn a retrying shader worker before it belongs to the job.
         let mut child = command
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)

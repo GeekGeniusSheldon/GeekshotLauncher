@@ -553,7 +553,7 @@ fn run(show_error_dialog: &mut bool) -> Result<()> {
 
 fn main() -> std::process::ExitCode {
     let mut show_error_dialog = false;
-    match run(&mut show_error_dialog) {
+    let code = match run(&mut show_error_dialog) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             diagnostics::event("Launcher stopped after an error");
@@ -567,7 +567,11 @@ fn main() -> std::process::ExitCode {
             }
             std::process::ExitCode::FAILURE
         }
-    }
+    };
+    // Returning ends the process, background threads and all: not while one is starting a builder.
+    #[cfg(windows)]
+    game::finish_starting();
+    code
 }
 
 #[cfg(test)]

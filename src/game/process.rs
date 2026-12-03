@@ -1,6 +1,8 @@
 #[cfg(windows)]
 pub(super) use child_job::ChildJob;
 #[cfg(windows)]
+pub(crate) use child_job::finish_starting;
+#[cfg(windows)]
 mod child_job;
 
 use crate::{home, players};

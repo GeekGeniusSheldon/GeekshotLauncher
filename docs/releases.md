@@ -54,6 +54,10 @@ A game version updates to a newer builder release on the same track. The launche
 the build before recording the replacement. Saves and mod choices belong to the active profile.
 Older Longshot releases that use the Python builder need the previous launcher.
 
+On Windows the launcher downloads its own update as the `-windows-x64.zip`, well under half the size of the
+program in it, and takes the program out once the zip matches the signed checksum. A release without a signed zip is
+updated from the `-windows-x64.exe`.
+
 The launcher stages its own verified update beside the running program, runs the candidate's `--self-check`, and
 restarts into the replacement. The previous program is kept as `<name>.old` for `--rollback`. On the same track it
 only offers later releases. Choosing the other track can offer an older compatible launcher. Development builds
@@ -76,7 +80,7 @@ and its `LongshotLauncher-data` folder. Linux recognizes an existing `<AppImage>
 receive launcher updates through their package manager.
 
 **Compatibility downloads.** Releases also publish the Windows executable under its old `-windows-x64-setup.exe`
-name, a `-windows-x64-portable.zip` containing that same executable, and the AppImage under its old `-x86_64.AppImage`
+name, a `-windows-x64-portable.zip` that is a copy of `-windows-x64.zip`, and the AppImage under its old `-x86_64.AppImage`
 name. Older launchers and permanent download links can continue using these assets. Extracting the ZIP into a fresh
 folder opens the same install choice.
 

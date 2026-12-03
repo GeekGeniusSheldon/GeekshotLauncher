@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the launcher downloads and legacy updater aliases from an x86_64 Linux host.
 #   scripts/package.sh <tag> <out folder>
-# The Windows setup and portable zip contain the same self-contained executable.
+# The Windows setup, the zip the updater downloads and its copy under the portable name hold the same self-contained executable.
 # Windows uses Longshot's pinned LLVM-MinGW and the x86_64-pc-windows-gnullvm Rust target.
 # LONGSHOT_LLVM_MINGW can select an existing unpacked copy. Linux needs fontconfig
 # and libudev development libraries. Its release linker targets glibc 2.27.
@@ -104,8 +104,9 @@ publish() {
 publish win-x64 "$WORK/win-x64"
 cp "$WORK/win-x64/LongshotLauncher.exe" "$OUT/LongshotLauncher-$TAG-windows-x64.exe"
 cp "$OUT/LongshotLauncher-$TAG-windows-x64.exe" "$OUT/LongshotLauncher-$TAG-windows-x64-setup.exe"
-# Older portable launchers extract the executable and retain their existing marker.
-python3 -I - "$WORK/win-x64" "$OUT/LongshotLauncher-$TAG-windows-x64-portable.zip" <<'PYZIP'
+# The zip is what the updater downloads. Its copy under the portable name is for 1.x portable launchers, which extract
+# the executable and keep their marker, and for the portable download links.
+python3 -I - "$WORK/win-x64" "$OUT/LongshotLauncher-$TAG-windows-x64.zip" <<'PYZIP'
 import sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -116,6 +117,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     with open(src + "/" + name, "rb") as f:
         z.writestr(info, f.read())
 PYZIP
+cp "$OUT/LongshotLauncher-$TAG-windows-x64.zip" "$OUT/LongshotLauncher-$TAG-windows-x64-portable.zip"
 
 publish linux-x64 "$WORK/linux-x64"
 app="$WORK/AppDir"

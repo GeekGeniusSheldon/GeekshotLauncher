@@ -75,7 +75,8 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 struct Offer {
     tag: String,
     file: Asset,
-    portable_zip: bool,
+    /// `file` is the Windows zip, and the program is the one entry taken out of it.
+    zipped: bool,
 }
 
 #[derive(Default)]
@@ -158,39 +159,58 @@ fn check_listed(
     Ok(CheckResult { status, offer, tag })
 }
 
-fn platform_offer(mut release: releases::Release, current: &Path) -> Result<Option<Offer>> {
+fn platform_offer(release: releases::Release, current: &Path) -> Result<Option<Offer>> {
+    platform_offer_for(cfg!(windows), release, current)
+}
+
+fn platform_offer_for(
+    windows: bool,
+    mut release: releases::Release,
+    current: &Path,
+) -> Result<Option<Offer>> {
     let prefix = format!("LongshotLauncher-{}-", release.tag);
-    let standard = if cfg!(windows) {
+    let standard = if windows {
         "windows-x64.exe"
     } else {
         "linux-x64.AppImage"
     };
-    let (file, portable_zip) =
-        if let Some(file) = release.assets.remove(&format!("{prefix}{standard}")) {
-            (file, false)
+    let (file, zipped) = if let Some(file) = release.assets.remove(&format!("{prefix}{standard}")) {
+        // A release with this Windows program also has it zipped, in under half the bytes.
+        let zip = windows
+            .then(|| {
+                release
+                    .assets
+                    .remove(&format!("{prefix}windows-x64.zip"))
+            })
+            .flatten()
+            .filter(|zip| zip.sha256.is_some());
+        match zip {
+            Some(zip) => (zip, true),
+            None => (file, false),
+        }
+    } else {
+        let old_portable = if windows {
+            current.with_file_name("portable").is_file()
         } else {
-            let old_portable = if cfg!(windows) {
-                current.with_file_name("portable").is_file()
-            } else {
-                beside(current, ".home").is_dir()
-            };
-            if !old_portable && crate::home::portable_at(current) {
-                return Ok(None);
-            }
-            let zipped = cfg!(windows) && old_portable;
-            let legacy = if zipped {
-                "windows-x64-portable.zip"
-            } else if cfg!(windows) {
-                "windows-x64-setup.exe"
-            } else {
-                "x86_64.AppImage"
-            };
-            let file = release
-                .assets
-                .remove(&format!("{prefix}{legacy}"))
-                .with_context(|| format!("The {} release has no {legacy} package.", release.tag))?;
-            (file, zipped)
+            beside(current, ".home").is_dir()
         };
+        if !old_portable && crate::home::portable_at(current) {
+            return Ok(None);
+        }
+        let zipped = windows && old_portable;
+        let legacy = if zipped {
+            "windows-x64-portable.zip"
+        } else if windows {
+            "windows-x64-setup.exe"
+        } else {
+            "x86_64.AppImage"
+        };
+        let file = release
+            .assets
+            .remove(&format!("{prefix}{legacy}"))
+            .with_context(|| format!("The {} release has no {legacy} package.", release.tag))?;
+        (file, zipped)
+    };
     ensure!(
         file.sha256.is_some(),
         "The available launcher is missing a signed checksum."
@@ -198,7 +218,7 @@ fn platform_offer(mut release: releases::Release, current: &Path) -> Result<Opti
     Ok(Some(Offer {
         tag: release.tag,
         file,
-        portable_zip,
+        zipped,
     }))
 }
 
@@ -228,15 +248,15 @@ fn extract_program(zip: &mut File, output: &mut File) -> Result<()> {
     let mut archive = zip::ZipArchive::new(zip)?;
     let entry = archive
         .by_name("LongshotLauncher.exe")
-        .context("The portable zip does not contain LongshotLauncher.exe.")?;
+        .context("The zip does not contain LongshotLauncher.exe.")?;
     let size = entry.size();
     ensure!(
         size > 0 && size <= 1 << 30,
-        "Invalid portable executable size."
+        "Invalid zipped executable size."
     );
     ensure!(
         io::copy(&mut entry.take(size + 1), output)? == size,
-        "Incomplete portable executable."
+        "Incomplete zipped executable."
     );
     Ok(())
 }
@@ -368,7 +388,7 @@ fn apply_to(current: &Path, offer: &Offer, progress: impl FnMut(u64)) -> Result<
     let dir = current.parent().context("Launcher path has no parent.")?;
     let mut payload = NamedTempFile::new_in(dir)?;
     download(&offer.file, payload.as_file_mut(), progress)?;
-    let staged = if offer.portable_zip {
+    let staged = if offer.zipped {
         let mut program = NamedTempFile::new_in(dir)?;
         extract_program(payload.as_file_mut(), program.as_file_mut())?;
         program
@@ -731,7 +751,66 @@ mod tests {
         assert!(platform_offer(release(legacy), &exe)?.is_some());
         crate::home::enable_portable(&exe)?;
         assert!(platform_offer(release(legacy), &exe)?.is_none());
-        assert!(!platform_offer(release(modern), &exe)?.unwrap().portable_zip);
+        assert!(!platform_offer(release(modern), &exe)?.unwrap().zipped);
+        Ok(())
+    }
+
+    #[test]
+    fn windows_downloads_the_zip_of_the_program_when_it_is_signed() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let current = directory.path().join("launcher");
+        let offered = |windows, files: &[(&str, bool)]| -> Result<(String, bool)> {
+            let assets = files
+                .iter()
+                .map(|&(suffix, signed)| {
+                    let name = format!("LongshotLauncher-v2.0.0-{suffix}");
+                    let asset = Asset {
+                        url: format!("https://example.invalid/{suffix}"),
+                        size: 1,
+                        sha256: signed.then(|| "ab".repeat(32)),
+                    };
+                    (name, asset)
+                })
+                .collect();
+            let release = releases::Release {
+                tag: "v2.0.0".into(),
+                assets,
+            };
+            let offer = platform_offer_for(windows, release, &current)?.context("no offer")?;
+            let suffix = offer.file.url.rsplit('/').next().unwrap_or_default();
+            Ok((suffix.to_owned(), offer.zipped))
+        };
+        let exe = "windows-x64.exe";
+        let zip = "windows-x64.zip";
+        let app = "linux-x64.AppImage";
+        let all = [(exe, true), (zip, true), (app, true)];
+        assert_eq!(offered(true, &all)?, (zip.to_owned(), true));
+        assert_eq!(offered(false, &all)?, (app.to_owned(), false));
+        assert_eq!(offered(true, &[(exe, true)])?, (exe.to_owned(), false));
+        assert_eq!(
+            offered(true, &[(exe, true), (zip, false)])?,
+            (exe.to_owned(), false)
+        );
+        assert!(offered(true, &[(exe, false), (zip, false)]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_zip_gives_back_exactly_its_program() -> Result<()> {
+        let program = b"MZ launcher".repeat(1000);
+        let mut payload = tempfile::tempfile()?;
+        let mut writer = zip::ZipWriter::new(&mut payload);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("LongshotLauncher.exe", options)?;
+        io::Write::write_all(&mut writer, &program)?;
+        writer.finish()?;
+        let mut output = tempfile::tempfile()?;
+        extract_program(&mut payload, &mut output)?;
+        output.seek(SeekFrom::Start(0))?;
+        let mut extracted = Vec::new();
+        output.read_to_end(&mut extracted)?;
+        assert_eq!(extracted, program);
         Ok(())
     }
 
@@ -811,7 +890,7 @@ mod tests {
             }
             let offered = platform_offer(release()?, &current)?
                 .context("Expected a compatible stable package")?;
-            assert_eq!(offered.portable_zip, portable);
+            assert_eq!(offered.zipped, portable);
             apply_to(&current, &offered, |_| {})?;
             self_check(&current, &offered.tag, Duration::from_secs(60))?;
             assert_eq!(fs::read(beside(&current, ".old"))?, b"previous executable");

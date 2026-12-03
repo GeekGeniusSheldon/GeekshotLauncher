@@ -1141,7 +1141,9 @@ mod tests {
         assert_eq!(group(&active), Some("Installed versions"));
         assert_eq!(group(&prefetched), Some("Installed versions"));
         assert_eq!(group(&unfinished), Some("Installed versions"));
-        assert_eq!(group(&stable), Some("Previous launcher"));
+        // A previous launcher's rows name the canonical folder, the key of the cleanup plan they open
+        // (verbatim on Windows).
+        assert_eq!(group(&stable.canonicalize()?), Some("Previous launcher"));
         for (path, title) in [
             (&active, "nightly-20-abcd"),
             (&discovered, "nightly-21-abcd"),

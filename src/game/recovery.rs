@@ -76,7 +76,9 @@ mod tests {
             &old,
             &json!({"format":1,"id":"instance-a","version":"nightly-1"}),
         )?;
-        let renamed = library.canonicalize()?.join("My renamed game");
+        // The launcher finds a renamed folder by scanning the library as Settings spell it, so it records that
+        // spelling, not the verbatim one `canonicalize` gives on Windows.
+        let renamed = library.join("My renamed game");
         fs::rename(&old, &renamed)?;
         assert!(!super::super::owned_folder(root, &renamed));
         reconnect(root)?;

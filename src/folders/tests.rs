@@ -88,7 +88,11 @@ fn workspace_move_is_cancellable_and_refuses_collisions_and_active_builders() ->
         assert_eq!(fs::read(link.join("progress"))?, b"build cache");
     }
     let settings = home::settings(&root)?;
-    assert_eq!(settings["work"], json!(to.canonicalize()?));
+    // (saved in its plain spelling: no \\?\ on Windows, #297)
+    assert_eq!(
+        settings["work"],
+        json!(crate::fsx::plain(&to.canonicalize()?))
+    );
     assert_eq!(settings["unrelated"], 3);
     let future = tmp.path().join("future");
     Change::prepare(&root, "work", Some(&future))?.apply(false, &cancel)?;
@@ -430,10 +434,11 @@ fn interrupted_cache_move_resumes_without_removing_the_original() -> Result<()> 
         fs::create_dir(dir)?;
     }
     home::patch_settings(root, &json!({"work": old}))?;
+    // A move records its destinations resolved, as `tree::absolute` gives them (verbatim on Windows).
     home::write_json(
         &root.join(MOVE_RECEIPT),
         &json!({
-            "key": "work", "before": old, "after": new, "destinations": [new]
+            "key": "work", "before": old, "after": new, "destinations": [tree::absolute(&new)?]
         }),
     )?;
     resume_move(root)?;
@@ -449,7 +454,8 @@ fn resume_publication_on_either_side_of_directory_and_link_switches() -> Result<
     // after the shared link changes but before preferences commit.
     for completed in 0..=3 {
         let temp = tempfile::tempdir()?;
-        let root = temp.path();
+        // A move records its folders resolved, as `tree::absolute` gives them (verbatim on Windows).
+        let root = &tree::absolute(temp.path())?;
         let old = root.join("old");
         let new = root.join("new");
         let cache = root.join("cache");

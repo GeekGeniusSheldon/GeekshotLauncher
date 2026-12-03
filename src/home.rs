@@ -627,7 +627,8 @@ mod tests {
     #[test]
     fn moving_a_portable_install_repairs_missing_paths_but_keeps_live_inputs() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let root = tmp.path().join("new/portable.home");
+        // Native separators: the repaired paths are compared as JSON text.
+        let root = tmp.path().join("new").join("portable.home");
         let previous = tmp.path().join("old/portable.home");
         let original_dump = previous.join("dump");
         fs::create_dir_all(&original_dump)?;

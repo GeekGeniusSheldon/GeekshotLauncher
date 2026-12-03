@@ -155,10 +155,12 @@ fn previous_build_review_removes_only_selected_outputs_after_confirmation() -> R
         assert_eq!(row.cache, None);
         assert_eq!(row.bytes, Some(32));
     }
+    // Like the shader stores, these rows name the canonical folder (verbatim on Windows).
+    let second_row = second.canonicalize()?;
     let row = snapshot
         .rows
         .iter()
-        .find(|row| row.path == second && row.cache == Some("Game shader caches"))
+        .find(|row| row.path == second_row && row.cache == Some("Game shader caches"))
         .unwrap();
     assert_eq!(
         row.bytes,

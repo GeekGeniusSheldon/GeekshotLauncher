@@ -1032,7 +1032,9 @@ mod tests {
             &serde_json::json!({"upscalers":["dlss"]}),
         )?;
         let builder = instance.join(crate::game::process::executable());
-        let profile = root.path().join("profiles/default");
+        // Native separators, as the launcher builds profile folders: `owned` matches the profile in its
+        // `std::path::absolute` spelling, which on Windows turns `/` into `\`.
+        let profile = root.path().join("profiles").join("default");
         fs::create_dir_all(&profile)?;
         let game = format!("\"{}\"", builder.display());
         let opts = format!("--profile \"{}\"", profile.display());

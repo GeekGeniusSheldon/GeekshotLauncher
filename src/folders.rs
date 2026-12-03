@@ -671,6 +671,11 @@ impl Change {
         finish_move(&self.root, &receipt, false).context(
             "Restart the launcher to finish the pending folder move. Original data has been kept.",
         )?;
+        // Windows refuses to rename a folder while a file below it is open, so the builder locks held
+        // since the copy would keep every original from being parked. Settings already name the new
+        // folder; a builder that opens an old lock again makes the rename fail and keeps the original.
+        #[cfg(windows)]
+        drop(locks);
         // Keep the completed destination even if a third party changes or locks an original
         // after publication. Never delete the previous copy before verifying its contents.
         let mut retained = Vec::new();

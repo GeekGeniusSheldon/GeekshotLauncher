@@ -504,7 +504,8 @@ mod tests {
         let a = root.join("versions/nightly-1-aaaaaaaa");
         let b = root.join("versions/0123456789abcdef");
         let retired = root.join("versions/nightly-0-00000000");
-        let copy = root.join("versions/my-copy");
+        // The id hashes the path as the library scan spells it, with native separators.
+        let copy = root.join("versions").join("my-copy");
         for folder in [&a, &b, &retired] {
             crate::game::fake_version(folder)?;
         }
@@ -604,7 +605,8 @@ mod tests {
     fn a_lost_library_file_only_loses_the_default_choice() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
-        let a = root.join("versions/a");
+        // Native separators: the folder is compared as JSON text with the one the library scan finds.
+        let a = root.join("versions").join("a");
         crate::game::fake_version(&a)?;
         write_record(&a, &json!({"format":1,"id":"a","version":"v3.0.0"}))?;
         set_default(root, Some("a"))?;
@@ -615,7 +617,7 @@ mod tests {
         assert_eq!(view(root)?["builds"][0]["default"], false);
         assert_eq!(
             view(root)?["builds"][0]["folder"],
-            json!(a.join("builds/default"))
+            json!(a.join("builds").join("default"))
         );
         Ok(())
     }
@@ -662,7 +664,7 @@ mod tests {
         let root = temp.path().join("after/LongshotLauncher");
         let version = root.join("versions/nightly-30-0123abcd");
         crate::game::fake_version(&version)?;
-        let source = temp.path().join("after/my-game.nup");
+        let source = temp.path().join("after").join("my-game.nup");
         fs::write(&source, b"local fixture")?;
         write_record(
             &version,

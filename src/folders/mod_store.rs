@@ -77,8 +77,9 @@ fn validate_store(path: &Path) -> Result<()> {
         let entry = entry?;
         ensure!(
             match entry.file_name().to_str() {
-                Some("sources.json") => players::is_file(&entry.path()),
-                Some("versions" | "blobs" | "sources" | "media" | "tmp") =>
+                // defaults.json: the default repositories already added. code/: pinned code mods.
+                Some("sources.json" | "defaults.json") => players::is_file(&entry.path()),
+                Some("versions" | "blobs" | "sources" | "media" | "code" | "tmp") =>
                     players::is_dir(&entry.path()),
                 _ => false,
             },
@@ -203,6 +204,8 @@ mod tests {
         fs::create_dir_all(alias.join("blobs/ab"))?;
         fs::write(alias.join("blobs/ab/content"), b"offline mod payload")?;
         fs::write(alias.join("sources.json"), b"synthetic source order")?;
+        fs::write(alias.join("defaults.json"), b"synthetic defaults")?;
+        fs::create_dir_all(alias.join("code/synthetic"))?;
         ensure(&cache, &data)?;
         let other_cache = tmp.path().join("second-cache");
         ensure(&other_cache, &data)?;

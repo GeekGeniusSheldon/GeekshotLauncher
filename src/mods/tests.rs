@@ -1140,9 +1140,16 @@ fn the_repositories_sheet_names_no_repository_of_its_own() {
     // (the default repository comes from the builder's mod tools, already added and its key pinned, so the game's
     // Mods tab has it too: the launcher suggests none, and no catalog keeps the suggestion's words)
     let ui = include_str!("../../ui/mods.slint");
-    for gone in ["LongshotMods", "Suggested: Longshot example mods", "Use this one"] {
+    for gone in [
+        "LongshotMods",
+        "Suggested: Longshot example mods",
+        "Use this one",
+    ] {
         assert!(!ui.contains(gone), "{gone} in ui/mods.slint");
     }
     let de = include_str!("../../assets/lang/de.json");
-    assert!(!de.contains("Suggested: Longshot example mods"), "the suggestion's words in a catalog");
+    assert!(
+        !de.contains("Suggested: Longshot example mods"),
+        "the suggestion's words in a catalog"
+    );
 }

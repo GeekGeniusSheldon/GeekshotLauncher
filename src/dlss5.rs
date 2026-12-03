@@ -1,9 +1,11 @@
 //! (Windows) DLSS 5's files, which Longshot neither ships nor downloads: NVIDIA's own `nvngx_dlssnr.dll` (its FP8 model, which
 //! runs on RTX 50 GPUs only) and the community FP16 conversion of it (a modified NVIDIA file, RTX 20 to 50). The player adds the
-//! files they have in Settings. The launcher tells the two apart by their content and copies each into the last folder the game
+//! files they have in Settings. The launcher tells the two apart by their content and copies each into a folder the game
 //! looks in (Longshot's `gpu/vk/vk_dlss.cpp` runtime_dirs: `RX_VK_DLSS_DIR`, the game folder's `ngx`, then
 //! `%LOCALAPPDATA%\Longshot\ngx`), which every version shares and no update touches: NVIDIA's as `ngx\nvngx_dlssnr.dll`, the FP16
-//! one as `ngx\fp16\nvngx_dlssnr.dll`. The game chooses between them (Longshot's `docs/user/dlss5.md`).
+//! one as `ngx\fp16\nvngx_dlssnr.dll`. The game chooses between them (Longshot's `docs/user/dlss5.md`). An installed launcher
+//! uses the last of those folders; a portable one keeps its own `ngx` beside its data and names it to the game in
+//! `RX_VK_DLSS_DIR`.
 //!
 //! A copy, not a link: the player may move or delete the original, and a tool that changes it in place does not change the
 //! game's. Only these two files and the record of them ([`RECORD`]) are ever written or deleted, never anything in a game
@@ -71,13 +73,34 @@ pub(crate) const FP16_KNOWN: &[Known] = &[Known {
 const LEAST: u64 = 1 << 20;
 const MOST: u64 = 2 << 30;
 
-/// The folder as the screens name it, as Longshot's `docs/user/dlss5.md` does
-pub(crate) const SHOWN_FOLDER: &str = r"%LOCALAPPDATA%\Longshot\ngx";
+/// A portable launcher's own folder for the files, in its home
+pub(crate) fn portable_folder(home: &Path) -> PathBuf {
+    home.join("ngx")
+}
 
-/// The folder the copies go in, `%LOCALAPPDATA%\Longshot\ngx`; none outside Windows, where the game does not use the files
+/// The folder as the screens name it: as Longshot's `docs/user/dlss5.md` does, or the portable launcher's own
+pub(crate) fn shown_folder() -> String {
+    portable_home().map_or_else(
+        || r"%LOCALAPPDATA%\Longshot\ngx".into(),
+        |home| crate::home::display(&portable_folder(&home)),
+    )
+}
+
+/// This launcher's home, when it is portable
+fn portable_home() -> Option<PathBuf> {
+    crate::home::resolve()
+        .ok()
+        .filter(|home| crate::home::is_portable(home))
+}
+
+/// The folder the copies go in, [`portable_folder`] or `%LOCALAPPDATA%\Longshot\ngx`; none outside Windows, where the game does
+/// not use the files
 pub(crate) fn folder() -> Option<PathBuf> {
     #[cfg(windows)]
     {
+        if let Some(home) = portable_home() {
+            return Some(portable_folder(&home));
+        }
         crate::home::system_data_folder()
             .ok()
             .map(|data| data.join("Longshot").join("ngx"))
@@ -145,7 +168,7 @@ pub(crate) fn nvidia_file(path: &Path) -> NvidiaCheck {
 static WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Held while an Add or a Remove runs (Settings and Remove everything): within this launcher, and on Windows across every
-/// launcher of this user ([`windows::NamedLock`]), as a portable and an installed launcher share the folder
+/// launcher of this user ([`windows::NamedLock`]), as installed launchers share the folder
 pub(crate) struct Exclusive {
     _local: std::sync::MutexGuard<'static, ()>,
     #[cfg(windows)]

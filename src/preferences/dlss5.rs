@@ -19,7 +19,7 @@ type Waiting = Arc<Mutex<Vec<(PathBuf, InTheWay)>>>;
 
 pub(crate) fn bind(ui: &MainWindow) {
     let p = ui.global::<Preferences>();
-    p.set_dlss5_folder(dlss5::SHOWN_FOLDER.into());
+    p.set_dlss5_folder(dlss5::shown_folder().into());
     let waiting = Waiting::default();
     let weak = ui.as_weak();
     p.on_dlss5_check(move || {

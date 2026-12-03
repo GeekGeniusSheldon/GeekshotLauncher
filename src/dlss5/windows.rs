@@ -217,7 +217,7 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-/// A mutex named for the DLSS 5 files, shared by every launcher of this user (a portable one and an installed one use the
+/// A mutex named for the DLSS 5 files, shared by every launcher of this user (two installed ones use the
 /// same folder): held while one of them adds, removes or settles the record. Released when dropped, on the thread that took
 /// it (the handle is not Send)
 pub(crate) struct NamedLock(windows_sys::Win32::Foundation::HANDLE);

@@ -155,6 +155,7 @@ impl Context {
                         | "LONGSHOT_SYSROOT"
                         | "LONGSHOT_PROFILE"
                         | "LONGSHOT_STARTED_BY"
+                        | "LONGSHOT_PORTABLE_DATA"
                 )
             {
                 command.env_remove(&key);
@@ -165,8 +166,22 @@ impl Context {
             .env("LONGSHOT_CACHE", &self.cache)
             .env("LONGSHOT_STORE", self.cache.join("store"))
             .env("LONGSHOT_SHADER_STORE", home::shader_store(&self.cache)?);
-        if home::is_portable(&self.home) && home::variable("LONGSHOT_NFC_DIR").is_none() {
-            command.env("LONGSHOT_NFC_DIR", crate::players::nfc_folder(&self.home)?);
+        if home::is_portable(&self.home) {
+            // The builder and the game keep their own files here instead of the player's folders: the game's user
+            // folder and the sandbox's record. Said also when the data folder was moved out of the portable folder.
+            command.env(
+                "LONGSHOT_PORTABLE_DATA",
+                home::data_folder(&self.home, &self.settings),
+            );
+            if home::variable("LONGSHOT_NFC_DIR").is_none() {
+                command.env("LONGSHOT_NFC_DIR", crate::players::nfc_folder(&self.home)?);
+            }
+            // Every game version looks in RX_VK_DLSS_DIR first: this launcher's own DLSS 5 files, when it has any.
+            let ngx = crate::dlss5::portable_folder(&self.home);
+            if play && std::env::var_os("RX_VK_DLSS_DIR").is_none() && crate::players::is_dir(&ngx)
+            {
+                command.env("RX_VK_DLSS_DIR", ngx);
+            }
         }
         if play {
             command

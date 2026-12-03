@@ -13,9 +13,37 @@ These are the default application paths. Linux uses absolute `XDG_DATA_HOME` and
 | Builder's files under that cache | `longshot-builder/` | `longshot-builder\` | `longshot-builder/` |
 | NFC tags | `~/.local/share/longshot/nfc/` | `%LOCALAPPDATA%\Longshot\nfc\` | `Longshot/data/nfc/` |
 | Save backups | `~/.local/share/longshot/save-backups/` | `%LOCALAPPDATA%\Longshot\save-backups\` | `Longshot/data/save-backups/` |
+| The game's user folder (recordings, mod screenshots, mouse sensitivity, temporary files) | `~/.local/share/longshot/` | `%APPDATA%\Longshot\` | `Longshot/data/profiles/<id>/user/` |
+| DLSS 5 files added in Settings | not used | `%LOCALAPPDATA%\Longshot\ngx\` | `Longshot/data/ngx/` |
+| Windows sandbox's permission record and crash dump scratch | none | `%LOCALAPPDATA%\Longshot\sandbox\` | `Longshot/data/sandbox/` |
+| The game's own Mesa and NVIDIA shader caches (Linux) | `~/.cache/longshot/{mesa,nvidia}/` | the driver's own folders | `driver-cache/` in the builder's cache |
 | Desktop integration | `$XDG_DATA_HOME/applications/longshot-launcher.desktop` and `icons/hicolor/512x512/apps/longshot-launcher.png` | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\` and the current user's LongshotLauncher uninstall entry | `Longshot/.portable` remembers this choice |
 
 On Linux, an in-place update keeps the AppImage filename. The updater writes `.new` while staging and keeps `.old` for rollback, with an `.update-lock` during a swap. An installer also records the installed tag in `.version`.
+
+A portable install has these places from the first game version that knows `LONGSHOT_PORTABLE_DATA`; a game built by an
+earlier version still writes its user folder and sandbox record to the installed places. DLSS 5 files work with every
+version. On the first start of a newer game, the recordings, screenshots, mouse sensitivity and mod item journal in the
+installed user folder are copied into the profile's, and kept where they were. DLSS 5 files added before stay in
+`%LOCALAPPDATA%\Longshot\ngx`, where games still find them.
+
+## Written outside a portable folder
+
+| What | Where | Why |
+| --- | --- | --- |
+| The sandbox's AppContainer profile | `%LOCALAPPDATA%\Packages\longshot.game\` and the user's registry | Windows chooses it. `longshot-builder sandbox-revoke` removes it |
+| Permissions the sandbox gives | The access lists of the granted files and folders | `sandbox-revoke` takes them back |
+| Graphics drivers' shader caches | `%LOCALAPPDATA%\{NVIDIA,AMD,Intel}\` and `D3DSCache` (Windows); the launcher window's own in `~/.cache` (Linux) | The drivers choose them. The sandbox makes only those of the PC's GPUs |
+| Short-lived temporary files | `%TEMP%`, `$TMPDIR`, `/tmp/longshot-<uid>/`, `$XDG_RUNTIME_DIR` | Save imports, NFC scans, updates, compiling, files opened for the player |
+| Self-update staging | Beside the launcher executable, outside `Longshot/` | The executable is replaced there |
+| Shortcuts, Steam tiles, Linux menu entry | The desktop, Start menu, Steam's `userdata`, `~/.local/share/applications` | Only when you ask for them |
+| NVIDIA shader cache size, controller rules | The driver's profile store, system packages | Only when you choose those actions |
+| Pipeline lists and files a mod asks to download | Your Downloads folder | Files meant for you |
+| File dialogs, browser and file manager | Their own histories | The operating system's |
+
+A game started by running a portable version's builder directly is found as portable by the `versions/` folder it is in.
+With the data or version folder moved elsewhere in Settings, start it from the launcher: only the launcher says it is
+portable there.
 
 ## Launcher settings and player data
 

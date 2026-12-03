@@ -269,6 +269,10 @@ mod tests {
                 env[std::ffi::OsStr::new("LONGSHOT_NFC_DIR")],
                 Some(nfc.as_os_str())
             );
+            assert_eq!(
+                env[std::ffi::OsStr::new("LONGSHOT_PORTABLE_DATA")],
+                Some(root.as_os_str())
+            );
             let builder_cache = cache.join("longshot-builder");
             assert_eq!(
                 env[std::ffi::OsStr::new("LONGSHOT_CACHE")],

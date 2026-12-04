@@ -6,7 +6,7 @@
 use super::{
     Screen, Section,
     builder::{args, field},
-    view::has_code,
+    view::{has_code, loads_last},
 };
 use crate::players;
 use anyhow::{Result, bail};
@@ -119,6 +119,8 @@ impl Screen {
             || from >= own
             || to >= own
             || row["loose"] == true
+            // (nothing passes between the mods that load last and the others)
+            || self.rows.get(to).is_some_and(|other| loads_last(other) != loads_last(row))
         {
             return None;
         }
@@ -323,6 +325,20 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn no_move_passes_a_mod_that_loads_last() {
+        let mut s = page(&[("a", false), ("b", false), ("rando", false)]);
+        s.rows[2]["manifest"] = json!({"order": "last"});
+        assert!(s.begin_reorder(2, 0).is_none());
+        assert!(s.begin_reorder(0, 2).is_none());
+        assert_eq!(s.begin_reorder(0, 1).as_deref(), Some("a"));
+        // (the side card's Earlier and Later: not offered across the line either)
+        s.selection = 1;
+        assert!(s.can_move(Some(0)) && !s.can_move(Some(2)));
+        s.selection = 2;
+        assert!(!s.can_move(Some(1)) && !s.can_move(Some(3)));
     }
 
     #[test]

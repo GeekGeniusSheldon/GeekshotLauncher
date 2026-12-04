@@ -2505,5 +2505,8 @@
   "Wait for the current operation to finish before changing folders.": "Дождитесь завершения текущей операции, прежде чем менять папки.",
   "Your package manager updates this launcher.": "Этот лаунчер обновляет ваш менеджер пакетов.",
   "More options": "Другие действия",
-  "Not installed": "Не установлена"
+  "Not installed": "Не установлена",
+  "Loads last": "Загружается последним",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Ваши моды загружаются сверху вниз, после встроенных. Если файл есть у двух модов, побеждает нижний.",
+  "Mods marked Loads last stay at the bottom.": "Моды с пометкой «Загружается последним» остаются внизу."
 }

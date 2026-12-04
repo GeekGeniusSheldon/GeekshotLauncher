@@ -115,6 +115,8 @@ export global ReorderMath {
 // place before `committed(from, to)` says the move is made; the list reorders its model then, not before.
 export component ReorderList inherits Rectangle {
     in property <int> count;
+    // The first row of a second group (0 or count: one group): a held row stays within its own group.
+    in property <int> split: 0;
     in property <length> row-height: 74px;
     in property <length> spacing: 10px;
     in property <bool> enabled: true;
@@ -130,17 +132,20 @@ export component ReorderList inherits Rectangle {
     out property <bool> settling;
     out property <bool> active: root.from >= 0;
     out property <int> to: root.pointer && !root.settling
-        ? ReorderMath.target(root.drag-top, root.stride, root.count) : root.held-to;
+        ? Math.clamp(ReorderMath.target(root.drag-top, root.stride, root.count), root.low, root.high) : root.held-to;
     callback committed(int, int);
     // A row was picked up or put down.
     callback activity(bool);
 
     private property <length> stride: root.row-height + root.spacing;
     private property <int> held-to: -1;
+    // The places the held row may take.
+    private property <int> low: root.from >= root.split ? root.split : 0;
+    private property <int> high: root.from < root.split ? root.split - 1 : root.count - 1;
     private property <length> pointer-y;
     private property <length> grab-dy;
     private property <bool> cancelling;
-    private property <length> drag-top: Math.clamp(root.pointer-y - root.absolute-position.y - root.grab-dy, 0px, Math.max(0px, (root.count - 1) * root.stride));
+    private property <length> drag-top: Math.clamp(root.pointer-y - root.absolute-position.y - root.grab-dy, root.low * root.stride, Math.max(0px, root.high * root.stride));
     height: root.count > 0 ? root.count * root.stride - root.spacing : 0px;
 
     public pure function row-y(i: int) -> length {
@@ -211,7 +216,7 @@ export component ReorderList inherits Rectangle {
         if root.from < 0 || root.pointer || root.settling {
             return;
         }
-        root.held-to = Math.clamp(root.held-to + by, 0, root.count - 1);
+        root.held-to = Math.clamp(root.held-to + by, root.low, root.high);
         root.reveal();
     }
 

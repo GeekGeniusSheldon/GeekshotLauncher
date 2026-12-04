@@ -37,7 +37,9 @@ export struct ModRow {
     switchable: bool,
     safety: string,
     meta: string,
-    installed: bool
+    installed: bool,
+    // It asks to load last (mod.toml's "order"): tagged, and not moved past the mods that don't.
+    last: bool
 }
 // The repository selected in the repositories dialog, from the builder's own fields (key-short is the key's first 14
 // and last 6 characters; mods is "6 mods").
@@ -111,6 +113,10 @@ export global Mods {
     in property <bool> selected-installed;
     in property <bool> selected-switchable;
     in property <int> own-count;
+    // One of the player's mods asks to load last.
+    in property <bool> any-last;
+    // The first of the player's own mods that loads last (own-count: none): a held row does not pass this place.
+    in property <int> own-split;
     in property <bool> sheet-open;
     in property <[ModRow]> sheet-rows;
     in property <int> sheet-index: -1;
@@ -121,6 +127,9 @@ export global Mods {
     in property <[ModRow]> own-rows;
     in property <[ModRow]> system-rows;
     in property <int> own-place;
+    // The selected mod can move a place earlier or later (not past the line of the mods that load last).
+    in property <bool> can-earlier;
+    in property <bool> can-later;
     in-out property <bool> show-system;
     in property <string> settings-label;
     in property <bool> showing-settings;
@@ -347,11 +356,24 @@ component ModListRow inherits ListCard {
             spacing: 4px;
             horizontal-stretch: 1;
 
-            if root.entry.meta != "": Note {
-                text: root.entry.meta;
-                font-size: 13px;
-                max-lines: 1;
-                overflow: elide;
+            if root.entry.meta != "" || root.entry.last: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                if root.entry.meta != "": Note {
+                    text: root.entry.meta;
+                    font-size: 13px;
+                    max-lines: 1;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                // (on this line, so the switch and the ⋮ stay centred in the row; no taller than its text, so the names
+                // of tagged and other rows line up)
+                if root.entry.last: ModTag {
+                    height: 18px;
+                    text: Locale.t("Loads last");
+                }
             }
 
             PanelTitle {
@@ -1156,7 +1178,7 @@ component ModActions inherits VerticalLayout {
             preferred-width: 0px;
             label: Locale.t("↑  Earlier");
             command: "up";
-            enabled: !Mods.busy && Mods.own-place > 1;
+            enabled: !Mods.busy && Mods.can-earlier;
         }
 
         ModButton {
@@ -1165,7 +1187,7 @@ component ModActions inherits VerticalLayout {
             preferred-width: 0px;
             label: Locale.t("↓  Later");
             command: "down";
-            enabled: !Mods.busy && Mods.own-place < Mods.own-count;
+            enabled: !Mods.busy && Mods.can-later;
         }
     }
 }
@@ -1527,6 +1549,7 @@ export component ModsPage inherits Rectangle {
                         // (the player's own mods: on Installed, the list can be put in order)
                         if Mods.own-count > 0: list := ReorderList {
                             count: Mods.own-count;
+                            split: Mods.own-split;
                             row-height: 74px;
                             spacing: 10px;
                             enabled: Mods.section == "installed" && !Mods.basic && Mods.own-count > 1 && !Mods.busy && Mods.review == "";
@@ -1613,6 +1636,17 @@ export component ModsPage inherits Rectangle {
                                 entry: row;
                                 i: Mods.own-count + j;
                             }
+                        }
+                        // (under the list: which of two mods wins; not for local folders, whose rows are not the builder's load order)
+                        if Mods.section == "installed" && !Mods.basic && Mods.own-count > 1: CopyText {
+                            text: Locale.t("Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.");
+                            color: Ink.muted;
+                            font-size: 13px;
+                        }
+                        if Mods.section == "installed" && !Mods.basic && Mods.any-last: CopyText {
+                            text: Locale.t("Mods marked Loads last stay at the bottom.");
+                            color: Ink.muted;
+                            font-size: 13px;
                         }
                         if Mods.section == "discover" && Mods.can-load-more: HorizontalLayout {
                             alignment: center;

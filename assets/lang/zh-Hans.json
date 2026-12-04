@@ -2349,5 +2349,8 @@
   "Wait for the current operation to finish before changing folders.": "请等当前操作完成后再更改文件夹。",
   "Your package manager updates this launcher.": "此启动器由你的包管理器更新。",
   "More options": "更多选项",
-  "Not installed": "未安装"
+  "Not installed": "未安装",
+  "Loads last": "最后加载",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "你的模组在内置模组之后按从上到下的顺序加载。两个模组有同一文件时，以下面的为准。",
+  "Mods marked Loads last stay at the bottom.": "标有“最后加载”的模组始终排在底部。"
 }

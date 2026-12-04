@@ -33,6 +33,11 @@ pub(super) fn on(row: &Value) -> bool {
     row["on"] == true && row["trust"]["asks"] != true
 }
 
+/// A mod that asks to load last (its manifest's `order`): the builder keeps it below the others.
+pub(super) fn loads_last(row: &Value) -> bool {
+    field(&row["manifest"], "order") == "last"
+}
+
 /// A built-in mod: Longshot's own, accepted and granted what it lists (the builder's `native` and `build.code` of
 /// `system` say how it ships, not a risk the player takes).
 fn builtin(row: &Value) -> bool {
@@ -143,6 +148,17 @@ impl Screen {
             chips.push(w.t("Cheats"));
         }
         chips
+    }
+
+    /// Whether the selected mod, one of the player's own, can take the place `to`: another of theirs, on its side of the
+    /// line between the mods that load last and the others.
+    pub(super) fn can_move(&self, to: Option<usize>) -> bool {
+        let row = self.selected();
+        !row.is_null()
+            && !builtin(row)
+            && to
+                .and_then(|i| self.rows.get(i))
+                .is_some_and(|other| !builtin(other) && loads_last(other) == loads_last(row))
     }
 
     /// Its safety tag: Built in (Longshot's own), Unsafe (the unsafe tier, hook sites, native code), Review… (its code
@@ -999,11 +1015,21 @@ impl Screen {
         }));
         let own = self.rows.iter().filter(|r| !builtin(r)).count();
         m.set_own_count(own as i32);
+        m.set_own_split(
+            self.rows
+                .iter()
+                .take(own)
+                .position(loads_last)
+                .unwrap_or(own) as i32,
+        );
+        m.set_any_last(self.section == Section::Installed && self.rows.iter().any(loads_last));
         m.set_own_place(if builtin(row) {
             0
         } else {
             self.selection as i32 + 1
         });
+        m.set_can_earlier(self.can_move(self.selection.checked_sub(1)));
+        m.set_can_later(self.can_move(self.selection.checked_add(1)));
         m.set_selected_pinned(row["pinned"].is_string());
         let needs = row["manifest"]["dependencies"].as_array().map(|deps| {
             deps.iter()
@@ -1340,6 +1366,7 @@ impl Screen {
             .into(),
             problem: problem.into(),
             system: r["system"] == true,
+            last: installed && loads_last(r),
             meta: self.meta(r).into(),
             safety: if installed {
                 self.safety(r)

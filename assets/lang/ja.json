@@ -2349,5 +2349,8 @@
   "Wait for the current operation to finish before changing folders.": "フォルダーを変更する前に、現在の操作が終わるまで待ってください。",
   "Your package manager updates this launcher.": "このランチャーはパッケージマネージャーが更新します。",
   "More options": "その他の操作",
-  "Not installed": "未インストール"
+  "Not installed": "未インストール",
+  "Loads last": "最後に読み込み",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "あなたのModは内蔵Modの後に、上から下の順で読み込まれます。2つのModが同じファイルを持つ場合は、下のModが優先されます。",
+  "Mods marked Loads last stay at the bottom.": "「最後に読み込み」のModは一番下に置かれます。"
 }

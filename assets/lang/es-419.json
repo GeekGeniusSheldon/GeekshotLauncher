@@ -158,5 +158,8 @@
   "This launcher can't replace itself here: download the stable Longshot Launcher from longshot.magicbean.dev instead.": "Este launcher no puede reemplazarse a sí mismo aquí: descarga el Longshot Launcher estable desde longshot.magicbean.dev.",
   "Replace this launcher": "Reemplazar este launcher",
   "More options": "Más opciones",
-  "Not installed": "Sin instalar"
+  "Not installed": "Sin instalar",
+  "Loads last": "Se carga al final",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Tus mods se cargan de arriba abajo, después de los integrados. Si dos mods tienen un archivo, gana el de más abajo.",
+  "Mods marked Loads last stay at the bottom.": "Los mods marcados \"Se carga al final\" se quedan abajo."
 }

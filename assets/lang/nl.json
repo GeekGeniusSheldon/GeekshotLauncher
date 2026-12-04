@@ -2401,5 +2401,8 @@
   "Wait for the current operation to finish before changing folders.": "Wacht tot de huidige bewerking klaar is voordat je mappen wijzigt.",
   "Your package manager updates this launcher.": "Je pakketbeheerder werkt deze launcher bij.",
   "More options": "Meer opties",
-  "Not installed": "Niet geïnstalleerd"
+  "Not installed": "Niet geïnstalleerd",
+  "Loads last": "Laadt als laatste",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Je mods laden van boven naar beneden, na de ingebouwde. Bij een bestand dat twee mods hebben, wint de onderste.",
+  "Mods marked Loads last stay at the bottom.": "Mods met ‘Laadt als laatste’ blijven onderaan."
 }

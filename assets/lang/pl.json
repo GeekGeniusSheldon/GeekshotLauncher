@@ -2505,5 +2505,8 @@
   "Wait for the current operation to finish before changing folders.": "Poczekaj na zakończenie bieżącej operacji przed zmianą folderów.",
   "Your package manager updates this launcher.": "Twój menedżer pakietów aktualizuje ten launcher.",
   "More options": "Więcej opcji",
-  "Not installed": "Niezainstalowana"
+  "Not installed": "Niezainstalowana",
+  "Loads last": "Ładowany na końcu",
+  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Twoje mody ładują się od góry do dołu, po wbudowanych. Gdy dwa mody mają ten sam plik, wygrywa ten niżej.",
+  "Mods marked Loads last stay at the bottom.": "Mody oznaczone „Ładowany na końcu” zostają na dole."
 }

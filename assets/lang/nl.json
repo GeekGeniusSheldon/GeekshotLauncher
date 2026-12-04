@@ -2400,5 +2400,6 @@
   "Use Cancel on the build screen to stop this operation.": "Gebruik Annuleren op het buildscherm om deze bewerking te stoppen.",
   "Wait for the current operation to finish before changing folders.": "Wacht tot de huidige bewerking klaar is voordat je mappen wijzigt.",
   "Your package manager updates this launcher.": "Je pakketbeheerder werkt deze launcher bij.",
-  "More options": "Meer opties"
+  "More options": "Meer opties",
+  "Not installed": "Niet geïnstalleerd"
 }

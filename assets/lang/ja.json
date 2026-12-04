@@ -2348,5 +2348,6 @@
   "Use Cancel on the build screen to stop this operation.": "この操作を止めるには、ビルド画面のキャンセルを使ってください。",
   "Wait for the current operation to finish before changing folders.": "フォルダーを変更する前に、現在の操作が終わるまで待ってください。",
   "Your package manager updates this launcher.": "このランチャーはパッケージマネージャーが更新します。",
-  "More options": "その他の操作"
+  "More options": "その他の操作",
+  "Not installed": "未インストール"
 }

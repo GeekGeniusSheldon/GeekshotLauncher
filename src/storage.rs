@@ -93,6 +93,7 @@ pub struct Row {
     bytes: Option<u64>,
     cache: Option<&'static str>,
     removable_version: bool,
+    unfinished: bool,
 }
 
 impl Row {
@@ -108,6 +109,7 @@ impl Row {
             path: self.path.to_string_lossy().as_ref().into(),
             cache: self.cache.unwrap_or_default().into(),
             removable_version: self.removable_version && self.path.to_str().is_some(),
+            unfinished: self.unfinished,
         }
     }
 }
@@ -203,6 +205,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 bytes,
                 cache: bytes.filter(|_| !cache.shared).map(|_| shaders::ACTION),
                 removable_version: false,
+                unfinished: false,
             });
         }
     }
@@ -238,6 +241,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                         bytes: Some(bytes),
                         cache: Some(category),
                         removable_version: false,
+                        unfinished: false,
                     });
                 }
             }
@@ -257,6 +261,7 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 bytes,
                 cache: cache.filter(|key| *key != "previous-build"),
                 removable_version: false,
+                unfinished: false,
             });
         };
     add(
@@ -346,7 +351,8 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
             None,
         );
     }
-    let mut completed_versions = BTreeSet::new();
+    let mut removable_versions = BTreeSet::new();
+    let mut unfinished_versions = BTreeSet::new();
     for version in versions {
         let path = version.folder;
         for build in dirs(&path.join("builds"))? {
@@ -363,8 +369,11 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 .to_string_lossy()
                 .into_owned()
         });
-        if version.completed {
-            completed_versions.insert(path.clone());
+        if version.removable {
+            removable_versions.insert(path.clone());
+        }
+        if !version.completed {
+            unfinished_versions.insert(path.clone());
         }
         add(path, label, "Installed versions", None);
     }
@@ -472,8 +481,9 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
         }
     }
     for row in &mut rows {
-        row.removable_version =
-            row.group == "Installed versions" && completed_versions.contains(&row.path);
+        let version = row.group == "Installed versions";
+        row.removable_version = version && removable_versions.contains(&row.path);
+        row.unfinished = version && unfinished_versions.contains(&row.path);
     }
     Ok(Snapshot::new(root, rows, previous))
 }
@@ -1094,7 +1104,7 @@ mod tests {
     }
 
     #[test]
-    fn only_current_installed_versions_have_a_remove_action() -> Result<()> {
+    fn unfinished_versions_are_marked_and_only_the_launchers_can_be_removed() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("launcher");
         fs::create_dir_all(root.join("profiles"))?;
@@ -1167,7 +1177,17 @@ mod tests {
             .collect();
         assert_eq!(
             removable,
-            BTreeSet::from([active.as_path(), discovered.as_path()])
+            BTreeSet::from([active.as_path(), discovered.as_path(), prefetched.as_path()])
+        );
+        let marked: BTreeSet<_> = snapshot
+            .rows
+            .iter()
+            .filter(|row| (*row).clone().view().unfinished)
+            .map(|row| row.path.as_path())
+            .collect();
+        assert_eq!(
+            marked,
+            BTreeSet::from([prefetched.as_path(), unfinished.as_path()])
         );
         Ok(())
     }

@@ -2504,5 +2504,6 @@
   "Use Cancel on the build screen to stop this operation.": "Чтобы остановить эту операцию, нажмите «Отмена» на экране сборки.",
   "Wait for the current operation to finish before changing folders.": "Дождитесь завершения текущей операции, прежде чем менять папки.",
   "Your package manager updates this launcher.": "Этот лаунчер обновляет ваш менеджер пакетов.",
-  "More options": "Другие действия"
+  "More options": "Другие действия",
+  "Not installed": "Не установлена"
 }

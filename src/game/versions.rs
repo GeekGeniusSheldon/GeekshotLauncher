@@ -169,6 +169,40 @@ pub(crate) struct StorageVersion {
     pub folder: PathBuf,
     pub tag: Option<String>,
     pub completed: bool,
+    /// Storage offers Remove: a complete version, or an unfinished folder this launcher made.
+    pub removable: bool,
+}
+
+/// The release whose tools a folder holds, by the receipt its download left.
+fn receipt_tag(folder: &Path) -> Option<String> {
+    home::read_json(&folder.join(super::releases::RELEASE_RECORD))
+        .ok()
+        .filter(|receipt| receipt["v"] == 1)
+        .and_then(|receipt| {
+            receipt["version"]
+                .as_str()
+                .filter(|tag| valid_name(tag))
+                .map(str::to_owned)
+        })
+}
+
+/// The version Remove on Storage names. An unfinished folder of the launcher's has no record:
+/// it is named after the release whose tools it holds.
+pub(super) fn removal_target(home: &Path, folder: &Path) -> Result<Version> {
+    if let Some(version) = listed(home)?.into_iter().find(|v| v.folder == folder) {
+        return Ok(version);
+    }
+    ensure!(
+        storage_versions(home)?
+            .iter()
+            .any(|entry| entry.removable && entry.folder == folder),
+        "The selected version is no longer in this library."
+    );
+    let mut version = Version::undescribed(folder.to_owned())?;
+    if let Some(tag) = receipt_tag(folder) {
+        version.tag = tag;
+    }
+    Ok(version)
 }
 
 /// Completed versions and additional version folders with staged or unfinished builds.
@@ -184,25 +218,18 @@ pub(crate) fn storage_versions(home: &Path) -> Result<Vec<StorageVersion>> {
             folder: version.folder,
             tag: Some(version.tag),
             completed: true,
+            removable: true,
         })
         .collect();
     for folder in super::registry::candidates(home)? {
         if !seen.insert(actual(&folder)) || super::registry::overlaps(&folder, &reserved) {
             continue;
         }
-        let tag = home::read_json(&folder.join(super::releases::RELEASE_RECORD))
-            .ok()
-            .filter(|receipt| receipt["v"] == 1)
-            .and_then(|receipt| {
-                receipt["version"]
-                    .as_str()
-                    .filter(|tag| valid_name(tag))
-                    .map(str::to_owned)
-            });
         rows.push(StorageVersion {
-            folder,
-            tag,
+            tag: receipt_tag(&folder),
             completed: false,
+            removable: super::owned_folder(home, &folder),
+            folder,
         });
     }
     Ok(rows)
@@ -1058,6 +1085,41 @@ mod removal {
             .status()?;
         ensure!(status.success(), "{test} failed in its own process.");
         Ok(true)
+    }
+
+    #[test]
+    fn an_unfinished_install_in_a_chosen_library_can_be_removed() -> Result<()> {
+        if rerun_without_games(
+            "game::versions::removal::an_unfinished_install_in_a_chosen_library_can_be_removed",
+        )? {
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        let home = &temp.path().join("launcher");
+        players::initialize(home)?;
+        let settings = json!({"buildsFolder": temp.path().join("library")});
+        home::patch_settings(home, &settings)?;
+        let tag = "nightly-9-aaaaaaaa";
+        let finished = super::super::library::new_build(home, &settings, tag)?;
+        crate::game::fake_version(&finished)?;
+        register(home, tag, home, &finished.join("builds/default"), &[])?;
+        // A second attempt at the same release, stopped before its record was written.
+        let unfinished = super::super::library::new_build(home, &settings, tag)?;
+        crate::game::fake_version(&unfinished)?;
+        fs::write(unfinished.join(INSTALLING), [])?;
+        home::write_json(
+            &unfinished.join(super::super::releases::RELEASE_RECORD),
+            &json!({"v": 1, "version": tag}),
+        )?;
+
+        let target = removal_target(home, &unfinished)?;
+        assert_eq!(target.tag, tag);
+        delete(home, &target, OwnProfile::Keep)?;
+        assert!(!unfinished.exists());
+        assert!(finished.exists());
+        assert_eq!(listed(home)?.len(), 1);
+        assert!(removal_target(home, &unfinished).is_err());
+        Ok(())
     }
 
     /// A version with its own profile: longshot-builder's default profile (`<version>/profile`), which a game

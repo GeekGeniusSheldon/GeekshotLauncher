@@ -134,6 +134,7 @@ mod tests {
             label: "Longshot".into(),
             group: "Installed versions",
             removable_version: false,
+            unfinished: false,
             cache: None,
         };
         let view = Snapshot {

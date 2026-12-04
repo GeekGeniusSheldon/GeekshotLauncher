@@ -256,6 +256,13 @@ fn finish(ui: &MainWindow, state: &SharedWork, home_dir: &Path, result: Result<P
         }
         Ok(Progress::Removed(kept)) => {
             g.set_confirming_removal(false);
+            // A stopped or unstarted build whose folder was just removed cannot be retried.
+            let mut work = state.guard();
+            if work.prepared.as_ref().is_some_and(|p| !p.exe.exists()) {
+                work.prepared = None;
+                g.set_step(crate::GameStep::Files);
+            }
+            drop(work);
             let prefs = ui.global::<crate::Preferences>();
             let in_storage = ui.get_page() == crate::Page::Settings
                 && prefs.get_section() == crate::SettingsGroup::Storage;

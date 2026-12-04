@@ -741,13 +741,7 @@ fn bind_library(game: &Game<'_>, session: &Rc<Bindings>) {
     game.on_remove_folder(
         session.with_argument(|window, home, work, folder: SharedString| {
             let p = window.global::<crate::Preferences>();
-            let version = versions::listed(home).and_then(|versions| {
-                versions
-                    .into_iter()
-                    .find(|v| v.folder == Path::new(folder.as_str()))
-                    .context("The selected version is no longer in this library.")
-            });
-            match version {
+            match versions::removal_target(home, Path::new(folder.as_str())) {
                 Ok(version) => request_removal(window, work, version),
                 Err(error) => p.set_status(format!("{error:#}").into()),
             }

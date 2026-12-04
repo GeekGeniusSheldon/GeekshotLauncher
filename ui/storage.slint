@@ -273,7 +273,7 @@ export component StorageSection inherits Rectangle {
                                 spacing: 2px;
 
                                 Text {
-                                    text: Locale.t(item.label);
+                                    text: Locale.t(item.label) + (item.unfinished ? " · " + Locale.t("Not installed") : "");
                                     font-weight: 700;
                                     color: Ink.text;
                                     overflow: elide;

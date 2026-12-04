@@ -2452,5 +2452,6 @@
   "Use Cancel on the build screen to stop this operation.": "Usa Cancelar en la pantalla de compilación para detener esta operación.",
   "Wait for the current operation to finish before changing folders.": "Espera a que termine la operación actual antes de cambiar carpetas.",
   "Your package manager updates this launcher.": "Tu gestor de paquetes actualiza este launcher.",
-  "More options": "Más opciones"
+  "More options": "Más opciones",
+  "Not installed": "Sin instalar"
 }

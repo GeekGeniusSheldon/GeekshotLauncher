@@ -2,7 +2,7 @@ import { Game } from "game-model.slint";
 import { Page } from "widgets.slint";
 
 export struct SettingToggle { key: string, label: string, checked: bool, enabled: bool }
-export struct DiskPart { label: string, size: string, path: string, group: string, cache: string, removable-version: bool }
+export struct DiskPart { label: string, size: string, path: string, group: string, cache: string, removable-version: bool, unfinished: bool }
 export struct DiskGroup { name: string, size: string, fraction: float, offset: float, tone: color, parts: [DiskPart] }
 // (Windows) one of the player's two DLSS 5 files: its title, what it is, what is in place (a key and its {0}), and whether it
 // is the launcher's copy (only that one has a Remove)

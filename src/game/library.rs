@@ -448,7 +448,11 @@ pub(super) fn removable_contents(folder: &Path) -> Result<()> {
     for item in fs::read_dir(folder)? {
         let name = item?.file_name();
         ensure!(
-            tool_file(&name) || name == "builds" || name == super::registry::RECORD,
+            tool_file(&name)
+                || name == "builds"
+                || name == super::registry::RECORD
+                // An install that never finished leaves its marker.
+                || name == super::versions::INSTALLING,
             "This custom version folder contains an additional entry at {:?}. Its contents have been kept.",
             name
         );

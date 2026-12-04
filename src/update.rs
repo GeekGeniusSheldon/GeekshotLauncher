@@ -177,11 +177,7 @@ fn platform_offer_for(
     let (file, zipped) = if let Some(file) = release.assets.remove(&format!("{prefix}{standard}")) {
         // A release with this Windows program also has it zipped, in under half the bytes.
         let zip = windows
-            .then(|| {
-                release
-                    .assets
-                    .remove(&format!("{prefix}windows-x64.zip"))
-            })
+            .then(|| release.assets.remove(&format!("{prefix}windows-x64.zip")))
             .flatten()
             .filter(|zip| zip.sha256.is_some());
         match zip {

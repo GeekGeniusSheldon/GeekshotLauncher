@@ -75,7 +75,7 @@ foreach (var key in keys)
     {
         if (!await SelfUpdate.SelfCheckAsync(staged, tag, TimeSpan.FromSeconds(60))) throw new Exception("Staged candidate failed --self-check.");
         SelfUpdate.Swap(current, staged, platform);
-        if (Environment.GetEnvironmentVariable("HANDOFF_GUI_TEST") is { Length: > 0 } gui)
+        if (linux && Environment.GetEnvironmentVariable("HANDOFF_GUI_TEST") is { Length: > 0 } gui)
         {
             var test = new ProcessStartInfo("xvfb-run") { UseShellExecute = false };
             foreach (var arg in new[] { "-a", "python3", "-I", gui, "--check-handoff", current }) test.ArgumentList.Add(arg);

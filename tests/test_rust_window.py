@@ -306,6 +306,9 @@ def exercise(executable, directory, *, upgrading=False):
                 installation = root / "versions" / name
                 (installation / "builds/default").mkdir(parents=True)
                 (installation / "Longshot.x86_64").touch()
+                # A completed version is listed only after its record is published.
+                record = {"format": 1, "id": name, "version": "v3.2.0"}
+                (installation / "version.json").write_text(json.dumps(record))
                 subprocess.run([executable, "--launch", str(installation.relative_to(directory))],
                                env=env, cwd=directory, check=True, timeout=30)
                 profile = root / "profiles/default/profile.json"

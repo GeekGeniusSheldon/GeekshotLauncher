@@ -219,6 +219,13 @@ export component MainWindow inherits Window {
     out property <bool> editing-text: Ink.editing-text;
     changed page => { Ink.editing-text = false; Shell.news-open = false; }
     out property <bool> navigation-locked: (root.page == Page.launch && Game.show-log) || (root.page == Page.build && Game.folders-open) || Game.busy || Players.busy || Mods.busy || Preferences.cleaning || Preferences.changing-folder || Preferences.romfs-running || Preferences.dlss5-busy || Updates.applying;
+    // A notice about the running operation (busy_notice in main.rs) goes once nothing runs; any other notice set since stays.
+    in property <string> busy-notice;
+    changed navigation-locked => {
+        if !root.navigation-locked && root.notice == root.busy-notice {
+            root.notice = "";
+        }
+    }
     out property <bool> modal-open: Updates.channel-prompt || GraphicsDriver.open || StorageReview.open || Game.mod-trust-review != "" || Mods.review != "" || Game.confirming-removal
         || Game.show-log || Game.folders-open || Game.license != "" || Players.prompt != ""
         || Preferences.changing-folder || Preferences.romfs-open || Preferences.dlss5-replace != "" || Updates.applying || root.asking-to-stop;

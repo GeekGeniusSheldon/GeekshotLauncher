@@ -110,6 +110,13 @@ fn busy(ui: &MainWindow) -> bool {
     ui.get_navigation_locked()
 }
 
+/// A notice about the operation that is running: the window takes it away once nothing runs.
+fn busy_notice(ui: &MainWindow, text: String) {
+    let text = slint::SharedString::from(text);
+    ui.set_busy_notice(text.clone());
+    ui.set_notice(text);
+}
+
 fn navigate(ui: &MainWindow, root: &Path, page: Page) {
     if busy(ui) {
         return;
@@ -281,9 +288,9 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 if game.get_step() == GameStep::Building {
                     game.invoke_confirm_stop();
                 } else {
-                    ui.set_notice(
-                        crate::i18n::now("Use Cancel on the build screen to stop this operation.")
-                            .into(),
+                    busy_notice(
+                        &ui,
+                        crate::i18n::now("Use Cancel on the build screen to stop this operation."),
                     );
                 }
             }
@@ -309,7 +316,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 ui.set_close_after_stop(true);
                 ui.set_asking_to_stop(true);
             } else {
-                ui.set_notice(crate::i18n::now("An operation is in progress. Let it finish or cancel it before closing the launcher.").into());
+                busy_notice(&ui, crate::i18n::now("An operation is in progress. Let it finish or cancel it before closing the launcher."));
             }
             CloseRequestResponse::KeepWindowShown
         } else if ui.global::<Game>().get_playing() && let error = ui.global::<Game>().invoke_stop_launch_preparation() && !error.is_empty() {
@@ -686,6 +693,41 @@ mod navigation_tests {
             (opened - again).abs() < 2.,
             "Home opened with its version box at {opened}, not {again}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_busy_notice_goes_when_the_operation_ends_and_a_later_notice_stays() -> Result<()> {
+        struct TestDisplay;
+        impl Platform for TestDisplay {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        slint::platform::set_platform(Box::new(TestDisplay)).unwrap();
+        let ui = MainWindow::new()?;
+        let prefs = ui.global::<Preferences>();
+        let running = "An operation is in progress.";
+
+        // Closing the window during a cleanup, then the cleanup ends.
+        prefs.set_cleaning(true);
+        assert!(busy(&ui));
+        busy_notice(&ui, running.into());
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_notice(), running);
+        prefs.set_cleaning(false);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_notice(), "");
+
+        // A notice that came after it (here an error) is not about the operation: it stays.
+        prefs.set_cleaning(true);
+        slint::platform::update_timers_and_animations();
+        assert!(busy(&ui));
+        busy_notice(&ui, running.into());
+        ui.set_notice("Could not save the log.".into());
+        prefs.set_cleaning(false);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_notice(), "Could not save the log.");
         Ok(())
     }
 }

@@ -112,6 +112,29 @@ nightly channel is where the next version is tried). There is no release candida
    - In a launcher on the stable channel, Retry offers it.
    - For the launcher: within a minute, `https://longshot.magicbean.dev/download/launcher/stable` goes to it.
 
+A stable's build restores nothing from the runner's cache.
+
+## Checking an old download
+
+Nightlies are pruned, so each release, nightly or stable, also leaves its `SHA256SUMS` and `SHA256SUMS.sig` in the
+organization's package store, where nothing prunes them (Longshot's under `longshot-checksums`). Records start with the
+first release published after 2026-12-05, which also records every release still up then; one pruned before has none.
+
+```
+https://git.magicbean.dev/api/packages/MagicBeanDev/generic/launcher-checksums/<tag>/SHA256SUMS
+https://git.magicbean.dev/api/packages/MagicBeanDev/generic/launcher-checksums/<tag>/SHA256SUMS.sig
+```
+
+Fetch both for the download's tag into one folder, then run
+`python -I ../Tooling/scripts/release.py --product launcher verify <folder>/SHA256SUMS` from this checkout and compare
+the file's SHA-256 (`sha256sum`; on Windows `Get-FileHash`) with its line.
+
+- **After a [key rotation](#rotate-the-key)**, an older record is signed by a key `main` no longer has: run `verify` from
+  a checkout of a commit before the old key was removed. If that key leaked, its signature alone proves nothing: trust
+  the record only if the package store shows it was uploaded before the leak.
+- **A tag published twice** also has `<tag>.again-<8 hex>` (the start of that `SHA256SUMS`'s own SHA-256), listed among
+  [the package's versions](https://git.magicbean.dev/MagicBeanDev/-/packages/generic/launcher-checksums/versions).
+
 ## A hotfix
 
 A bad bug in the current stable `v3.1.0`:

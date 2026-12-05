@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tempfile::{Builder, NamedTempFile};
+use tempfile::Builder;
 
 pub const COLORS: [(&str, &str); 12] = [
     (crate::i18n::key("Sage"), "#7F9D53"),
@@ -93,39 +93,27 @@ pub fn read(dir: &Path) -> Result<Value> {
     Ok(v)
 }
 
-// This file is shared with the builder and the mod tools. Publish the complete
-// "<pid> <epoch seconds>" record at once, including on removable drives.
-struct EditLock {
-    path: PathBuf,
-    token: String,
-}
+// This file is shared with the builder and the mod tools, which lock it the same way (Longshot's
+// `launcher-profile` edit lock, since Longshot #3020): an operating-system lock on the file, which
+// stays in place. The system lets go of it however its holder ends, so a file left behind never
+// keeps an edit out. A live edit is a single JSON read/replace, never a build or save transfer.
+//
+// A builder before Longshot nightly-1179 holds it the old way instead: the file made with
+// "<pid> <epoch seconds>" in it, free again when it is gone, unreadable or more than 30 seconds
+// old. So while the launcher holds the lock the file carries that text too, and it is emptied
+// before the lock is let go; and a fresh text of that form keeps the launcher waiting.
+struct EditLock(crate::fsx::FileLease);
+
+const EDIT_LOCK: &str = ".longshot-edit.lock";
+const OLD_STYLE_HELD_SECS: i64 = 30;
+
 impl EditLock {
     fn take(dir: &Path) -> Result<Self> {
-        use std::io::Write;
-        let path = dir.join(".longshot-edit.lock");
-        let token = format!("{} {}", std::process::id(), chrono::Utc::now().timestamp());
-        let mut tmp = NamedTempFile::new_in(dir)?;
-        tmp.write_all(token.as_bytes())?;
+        let path = dir.join(EDIT_LOCK);
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            match tmp.persist_noclobber(&path) {
-                Ok(_) => return Ok(Self { path, token }),
-                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => tmp = e.file,
-                Err(e) => return Err(e).context("Could not lock profile.json for editing."),
-            }
-            // The builder expires abandoned edit locks after 30 seconds. A live
-            // edit is a single JSON read/replace, never a build or save transfer.
-            if let Ok(held) = fs::read_to_string(&path)
-                && let Some(stamp) = held
-                    .split_whitespace()
-                    .nth(1)
-                    .and_then(|s| s.parse::<i64>().ok())
-                && chrono::Utc::now().timestamp().saturating_sub(stamp) > 30
-            {
-                let aside = tempfile::tempdir_in(dir)?;
-                if fs::rename(&path, aside.path().join("stale")).is_ok() {
-                    continue;
-                }
+            if let Some(lock) = Self::try_take(&path)? {
+                return Ok(lock);
             }
             ensure!(
                 Instant::now() < deadline,
@@ -134,13 +122,63 @@ impl EditLock {
             std::thread::sleep(Duration::from_millis(15));
         }
     }
+
+    fn try_take(path: &Path) -> Result<Option<Self>> {
+        use std::io::{Read, Seek, Write};
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .context("Could not lock profile.json for editing.")?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(e).context("Could not lock profile.json for editing.");
+            }
+        }
+        let lease = crate::fsx::FileLease(file);
+        let mut held = String::new();
+        // (a text that isn't UTF-8 is no old-style holder's)
+        let _ = (&lease.0).read_to_string(&mut held);
+        if old_style_held(&held, chrono::Utc::now().timestamp()) {
+            return Ok(None);
+        }
+        let token = format!("{} {}", std::process::id(), chrono::Utc::now().timestamp());
+        (&lease.0).rewind()?;
+        lease.0.set_len(0)?;
+        (&lease.0).write_all(token.as_bytes())?;
+        // An old builder that read the file as free just before the text went in may have moved it
+        // aside: the path must still name this file. (Windows: no other handle can read a locked
+        // file, so an old builder there waits instead of moving it.)
+        let lock = Self(lease);
+        if !cfg!(windows) && fs::read_to_string(path).ok().as_deref() != Some(token.as_str()) {
+            return Ok(None); // (dropped: its text emptied, its lock let go)
+        }
+        Ok(Some(lock))
+    }
 }
+
 impl Drop for EditLock {
     fn drop(&mut self) {
-        if fs::read_to_string(&self.path).is_ok_and(|s| s == self.token) {
-            let _ = fs::remove_file(&self.path);
-        }
+        // (emptied before the lease lets the system lock go, so an old builder reads it as free)
+        let _ = self.0.0.set_len(0);
     }
+}
+
+/// Whether `text` is a lock held the old way ("<pid> <epoch seconds>", taken at most 30 seconds
+/// before `now`).
+fn old_style_held(text: &str, now: i64) -> bool {
+    let mut words = text.split_whitespace();
+    let (Some(pid), Some(at), None) = (words.next(), words.next(), words.next()) else {
+        return false;
+    };
+    pid.parse::<u32>().is_ok()
+        && at
+            .parse::<i64>()
+            .is_ok_and(|at| (0..=OLD_STYLE_HELD_SECS).contains(&now.saturating_sub(at)))
 }
 pub fn patch_profile(dir: &Path, edit: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
     edit_profile(dir, |object| {

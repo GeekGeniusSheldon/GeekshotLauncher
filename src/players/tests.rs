@@ -588,3 +588,120 @@ fn startup_profile_selects_by_id_and_ignores_missing_profiles() -> Result<()> {
     }
     Ok(())
 }
+
+/// The profile's edit lock file as Longshot's builder opens and locks it (`launcher-profile`'s `EditGuard::take`, since
+/// Longshot #3020): made when missing, never emptied, locked by the operating system.
+fn builder_edit_lock(profile: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(profile.join(".longshot-edit.lock"))?;
+    file.try_lock()?;
+    Ok(file)
+}
+
+#[test]
+fn a_lock_file_the_builder_left_does_not_keep_an_edit_out() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path();
+    crate::home::write_json(
+        &profile.join("profile.json"),
+        &profiles::default_file("Player"),
+    )?;
+    // (the builder lets its lock go and leaves the file in place, empty)
+    drop(builder_edit_lock(profile)?);
+    patch_profile(profile, |record| {
+        record.insert("version".into(), json!("nightly-1179"));
+    })?;
+    assert_eq!(profiles::read(profile)?["version"], "nightly-1179");
+    Ok(())
+}
+
+#[test]
+fn an_edit_waits_for_the_builder_while_it_holds_the_lock() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path();
+    crate::home::write_json(
+        &profile.join("profile.json"),
+        &profiles::default_file("Player"),
+    )?;
+    let held = builder_edit_lock(profile)?;
+    let error = patch_profile(profile, |record| {
+        record.insert("version".into(), json!("kept out"));
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("Another editor"), "{error:#}");
+    assert_ne!(profiles::read(profile)?["version"], "kept out");
+    drop(held);
+    patch_profile(profile, |record| {
+        record.insert("version".into(), json!("after"));
+    })?;
+    assert_eq!(profiles::read(profile)?["version"], "after");
+    // (and the builder takes it again after the launcher's edit: the launcher let it go)
+    drop(builder_edit_lock(profile)?);
+    Ok(())
+}
+
+#[test]
+fn a_lock_an_old_builder_holds_keeps_an_edit_out_until_it_is_stale() -> Result<()> {
+    // (a builder before Longshot nightly-1179 holds the lock by the file, "<pid> <epoch seconds>" in it, for at most
+    // 30 seconds)
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path();
+    crate::home::write_json(
+        &profile.join("profile.json"),
+        &profiles::default_file("Player"),
+    )?;
+    let lock = profile.join(".longshot-edit.lock");
+    let now = chrono::Utc::now().timestamp();
+    fs::write(&lock, format!("4242 {now}"))?;
+    let error = patch_profile(profile, |record| {
+        record.insert("version".into(), json!("kept out"));
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("Another editor"), "{error:#}");
+    assert_eq!(fs::read_to_string(&lock)?, format!("4242 {now}"));
+    // (left by an old builder that ended, or a time ahead of the clock: free)
+    for left in [format!("4242 {}", now - 60), format!("4242 {}", now + 3600)] {
+        fs::write(&lock, &left)?;
+        patch_profile(profile, |record| {
+            record.insert("version".into(), json!(left.clone()));
+        })?;
+        assert_eq!(profiles::read(profile)?["version"], json!(left));
+        assert_eq!(fs::read_to_string(&lock)?, "");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_builder_waits_while_the_launcher_edits_and_finds_the_lock_free_after() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path();
+    crate::home::write_json(
+        &profile.join("profile.json"),
+        &profiles::default_file("Player"),
+    )?;
+    let lock = profile.join(".longshot-edit.lock");
+    with_edit_lock(profile, || {
+        // (an old builder can't make the file, and reads it as held: on Windows it can't read a locked file at all,
+        // elsewhere it finds this process and the time now)
+        let read = fs::read_to_string(&lock);
+        if cfg!(windows) {
+            assert!(read.is_err(), "{read:?}");
+        } else {
+            let text = read?;
+            let mut words = text.split_whitespace();
+            assert_eq!(words.next(), Some(std::process::id().to_string().as_str()));
+            let at: i64 = words.next().unwrap_or_default().parse()?;
+            assert!(chrono::Utc::now().timestamp() - at <= 1);
+        }
+        Ok(())
+    })?;
+    // (after the edit the file is there and empty, which an old builder takes as free, as the builder since
+    // nightly-1179 leaves it)
+    assert_eq!(fs::read_to_string(&lock)?, "");
+    drop(builder_edit_lock(profile)?);
+    Ok(())
+}

@@ -4,8 +4,65 @@ fn main() {
         println!("cargo:rerun-if-changed=assets/windows/app.manifest");
         println!("cargo:rerun-if-changed=assets/longshot.ico");
         println!("cargo:rerun-if-changed=assets/longshot-hero.ico");
-        embed_resource::compile("assets/windows/launcher.rc", embed_resource::NONE)
+        println!("cargo:rerun-if-env-changed=LONGSHOT_TAG");
+        // The version resource names the release, so it is appended to the checked-in script.
+        let tag = std::env::var("LONGSHOT_TAG").unwrap_or_else(|_| "dev".into());
+        let mut script = std::fs::read_to_string("assets/windows/launcher.rc")
+            .expect("read the resource script");
+        script.push_str(&version_info(&tag));
+        let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR is set"))
+            .join("launcher.rc");
+        std::fs::write(&out, script).expect("write the resource script");
+        embed_resource::compile(out, embed_resource::NONE)
             .manifest_required()
             .expect("embed the launcher icon and manifest");
     }
+}
+
+/// What Windows shows in the file's properties: the product, the publisher and the release.
+fn version_info(tag: &str) -> String {
+    let [major, minor, patch] = version_numbers(tag);
+    format!(
+        r#"
+1 VERSIONINFO
+FILEVERSION {major},{minor},{patch},0
+PRODUCTVERSION {major},{minor},{patch},0
+FILEFLAGSMASK 0x3fL
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "MagicBean"
+            VALUE "FileDescription", "Longshot Launcher"
+            VALUE "FileVersion", "{tag}"
+            VALUE "InternalName", "LongshotLauncher"
+            VALUE "LegalCopyright", "Free software under GPL-3.0-or-later"
+            VALUE "OriginalFilename", "LongshotLauncher.exe"
+            VALUE "ProductName", "Longshot Launcher"
+            VALUE "ProductVersion", "{tag}"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+"#
+    )
+}
+
+/// The numeric version: a stable `vX.Y.Z` is X.Y.Z, a `nightly-<count>-<commit>` is 0.0.<count>,
+/// and any other build is 0.0.0.
+fn version_numbers(tag: &str) -> [u16; 3] {
+    if let Some(count) = tag.strip_prefix("nightly-") {
+        let count = count.split('-').next().and_then(|n| n.parse().ok());
+        return [0, 0, count.unwrap_or(0)];
+    }
+    let parts: Option<Vec<u16>> = tag
+        .strip_prefix('v')
+        .and_then(|v| v.split('.').map(|n| n.parse().ok()).collect());
+    parts.and_then(|p| p.try_into().ok()).unwrap_or_default()
 }

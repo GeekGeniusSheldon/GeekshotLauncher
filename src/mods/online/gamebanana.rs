@@ -41,6 +41,7 @@ pub(super) fn browse(query: &str, page: u32) -> Result<Listing> {
         .into_iter()
         .filter(|entry| {
             entry.kind == "Mod"
+                && (!query.is_empty() || !mature(entry.rated, entry.visibility.as_deref()))
                 && entry
                     .game
                     .as_ref()
@@ -229,6 +230,11 @@ pub(super) fn details(id: u64) -> Result<Details> {
     })
 }
 
+/// GameBanana flags mature mods with content ratings and a visibility other than `show`.
+fn mature(rated: bool, visibility: Option<&str>) -> bool {
+    rated || visibility.is_some_and(|v| v != "show")
+}
+
 fn api_url(path: &str) -> Url {
     Url::parse(&format!("https://{HOST}/apiv11/{path}")).expect("fixed GameBanana API URL")
 }
@@ -314,6 +320,11 @@ struct Submission {
     kind: String,
     #[serde(rename = "_aGame")]
     game: Option<Game>,
+    /// GameBanana flags mature content here. Such mods stay out of the browse list but can be searched for.
+    #[serde(rename = "_bHasContentRatings", default)]
+    rated: bool,
+    #[serde(rename = "_sInitialVisibility")]
+    visibility: Option<String>,
     #[serde(rename = "_aSubmitter")]
     author: Option<Named>,
     #[serde(rename = "_sVersion")]
@@ -369,6 +380,15 @@ struct ReleaseFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mature_mods_are_recognised() {
+        assert!(mature(true, Some("hide")));
+        assert!(mature(true, None));
+        assert!(mature(false, Some("warn")));
+        assert!(!mature(false, Some("show")));
+        assert!(!mature(false, None));
+    }
 
     #[test]
     fn a_search_with_no_results_is_an_empty_page() -> Result<()> {

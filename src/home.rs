@@ -378,7 +378,11 @@ fn preserve_installed_locations(control: &Path) -> Result<()> {
         patch["dataFolder"] = json!(control);
     }
     let old_work = previous_work(control);
-    if settings["work"].as_str().is_none_or(str::is_empty) && populated(&old_work) {
+    // Only a cache an earlier build of this launcher filled. The stable launcher's own make_game.py
+    // files there are not reused: Storage offers them for removal as the previous launcher's.
+    if settings["work"].as_str().is_none_or(str::is_empty)
+        && populated(&old_work.join("longshot-builder"))
+    {
         patch["work"] = json!(old_work);
     }
     patch_settings(control, &patch)
@@ -543,6 +547,18 @@ mod tests {
                 expected_data = root.clone();
                 expected_cache = old_work.clone();
             }
+            if scenario == "stable" {
+                // The stable launcher filled its own work folder and named a builds folder: neither
+                // moves this launcher's data or cache.
+                let card = std::path::absolute("card")?;
+                fs::create_dir_all(&card)?;
+                fs::create_dir_all(old_work.join("objcache"))?;
+                write_json(
+                    &root.join("settings.json"),
+                    &json!({"relistedLostBuilds":false,"keptFolders":[],"keptFolderNames":[],
+                        "buildsFolder":card}),
+                )?;
+            }
             if scenario == "custom" {
                 expected_data = std::path::absolute("elsewhere/data")?;
                 expected_cache = std::path::absolute("elsewhere/cache")?;
@@ -577,7 +593,7 @@ mod tests {
             ] {
                 assert_eq!(env[std::ffi::OsStr::new(key)], Some(expected.as_os_str()));
             }
-            if scenario != "xdg" {
+            if scenario != "xdg" && scenario != "stable" {
                 assert_eq!(
                     fs::read(old_work.join("longshot-builder/store/old"))?,
                     b"keep"
@@ -590,7 +606,7 @@ mod tests {
             }
         } else {
             let tmp = tempfile::tempdir()?;
-            for scenario in ["xdg", "legacy", "custom", "relative", "account"] {
+            for scenario in ["xdg", "legacy", "custom", "stable", "relative", "account"] {
                 let scenario_root = tmp.path().join(scenario);
                 fs::create_dir(&scenario_root)?;
                 let mut command = std::process::Command::new(std::env::current_exe()?);

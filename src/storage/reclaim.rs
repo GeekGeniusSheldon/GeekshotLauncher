@@ -211,7 +211,34 @@ impl Plan {
                 }
             }
         }
-        remove_files(&self.files, progress)
+        remove_files(&self.files, progress)?;
+        // The previous launcher's folders are not refilled: leave none of them empty.
+        if self.scope != Scope::All {
+            remove_emptied_folders(&self.files);
+        }
+        Ok(())
+    }
+}
+
+/// Remove the folders the cleanup left empty, from each file's folder up to its group, never
+/// above it. A folder that still holds anything, or is a link, stays.
+fn remove_emptied_folders(files: &BTreeMap<PathBuf, File>) {
+    let mut folders: Vec<&Path> = files
+        .iter()
+        .flat_map(|(path, file)| {
+            path.ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(&file.group))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // Deepest first, so a parent is empty once its children are gone.
+    folders.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in folders {
+        if fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !super::is_link(&m)) {
+            let _ = fs::remove_dir(dir);
+        }
     }
 }
 

@@ -102,6 +102,7 @@ These folders are relative to the builder cache root. The launcher names it to e
 ## Existing locations and imported files
 
 - A previous Linux install can still use `~/.cache/longshot/launcher/work/`, including `longshot-builder/` below it. Earlier standalone builders can use `~/.cache/longshot-builder/`. On Windows, older caches include `%LOCALAPPDATA%\LongshotLauncher\work\` and `%LOCALAPPDATA%\Longshot\Builder\`. Storage also checks retained custom cache locations.
+- A Windows portable copy copies the NFC tags stable kept in `%LOCALAPPDATA%\Longshot\nfc\` into its own `nfc/` once, beside any it already has (a tag of the same name is kept); `nfc-from-stable.json` marks the copy done. Its changes stay its own.
 - Windows portable releases can use a sibling `portable` marker and `LongshotLauncher-data/`. Linux portable releases can use an adjacent `<AppImage>.home/`. Those layouts continue to resolve their existing data.
 - Stable saves and mods can be read under `~/.local/share/longshot/user/` on Linux and `%APPDATA%\Longshot\` on Windows, and from older registered game folders. Save import also looks in the installed Hookshot, NX2navi, Lichii, Eden and Eglantine directories.
 - The builder reads the selected `.nup`, `.nx`, or extracted `romfs/` and `exefs/` input at the location you choose. Save archives and manually selected files use their chosen paths.

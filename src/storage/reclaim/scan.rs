@@ -21,7 +21,11 @@ fn children(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn text_file(path: &Path) -> Option<String> {
-    (direct(path) && players::is_file(path) && fs::metadata(path).ok()?.len() <= 64 * 1024)
+    text_file_up_to(path, 64 * 1024)
+}
+
+fn text_file_up_to(path: &Path, limit: u64) -> Option<String> {
+    (direct(path) && players::is_file(path) && fs::metadata(path).ok()?.len() <= limit)
         .then(|| fs::read_to_string(path).ok())
         .flatten()
 }
@@ -442,13 +446,64 @@ impl Scan {
         Ok(())
     }
 
-    fn old_tools(&mut self, root: &Path) -> Result<()> {
+    /// `previous`: the previous launcher's page, the only one that offers the stable launcher's tools.
+    fn old_tools(&mut self, root: &Path, previous: bool) -> Result<()> {
+        if previous {
+            self.category = "Downloaded builders";
+        }
         for tool in children(&root.join("toolchains"))? {
-            let Some(record) = text_file(&tool.join("toolchain.json"))
+            // The stable launcher's downloads and the tools it was still unpacking.
+            if previous
+                && tool.file_name().is_some_and(|name| {
+                    name == ".downloads" || name.to_string_lossy().ends_with(".part")
+                })
+            {
+                self.generated_tree(&tool, &tool, None)?;
+                continue;
+            }
+            // The stable launcher's record lists every file it unpacked: half a megabyte and more.
+            let Some(record) = text_file_up_to(&tool.join("toolchain.json"), 32 << 20)
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             else {
                 continue;
             };
+            // The stable (v1.3) launcher's tools: on Windows each file its parts unpacked is listed in
+            // the record.
+            if previous
+                && matches!(record["kind"].as_str(), Some("Setup" | "Linux"))
+                && record["tag"]
+                    .as_str()
+                    .is_some_and(|tag| tool.file_name().is_some_and(|n| n == tag))
+            {
+                // A Linux builder is its whole unpacked AppImage: the record lists only the tools
+                // unpacked into it.
+                if record["kind"] == "Linux"
+                    && record["parts"][0]["dest"] == "."
+                    && players::is_file(&tool.join("AppRun"))
+                {
+                    self.generated_tree(&tool, &tool, None)?;
+                    continue;
+                }
+                for entry in record["parts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|part| part["entries"].as_array().into_iter().flatten())
+                    .filter(|entry| entry["link"].is_null())
+                {
+                    let Some(relative) = entry["path"].as_str().map(Path::new) else {
+                        continue;
+                    };
+                    if relative
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    {
+                        self.add(&tool.join(relative), &tool, None, None)?;
+                    }
+                }
+                self.add(&tool.join("toolchain.json"), &tool, None, None)?;
+                continue;
+            }
             if record["kind"] == "LongshotBuild"
                 && let Some(
                     exe @ ("Longshot.exe"
@@ -588,15 +643,46 @@ pub(super) fn plan_for(root: &Path, scope: &Scope) -> Result<Plan> {
         scan.stable_outputs(&path)?;
     }
     if *scope == Scope::All {
-        scan.old_tools(root)?;
+        scan.old_tools(root, false)?;
     }
     let libs = BTreeSet::from([root.join("versions"), game::install_root(root, &settings)]);
     let mut previous_folders: BTreeSet<_> = scan.stable.iter().cloned().collect();
     if *scope != Scope::All {
         work = storage::stable_work_folders(root, &active_work)?.unwrap_or_default();
+        scan.old_tools(root, true)?;
+        previous_folders.insert(root.join("toolchains"));
+        // The stable launcher's custom build-files folder, reused as this cache: only its own parts.
+        if let Some(shared) = storage::stable_work_in_active(root, &active_work)? {
+            for dir in storage::STABLE_SHARED_PARTS
+                .iter()
+                .map(|p| shared.join(p))
+                .chain(storage::stable_sdks_beside(root, &shared))
+            {
+                if scan.protected.iter().any(|p| overlap(p, &dir)) {
+                    continue;
+                }
+                scan.category = "Build cache";
+                scan.generated_tree(&dir, &dir, None)?;
+                previous_folders.insert(dir);
+            }
+        }
         for previous in &work {
             previous_folders.insert(previous.join("objcache"));
             previous_folders.insert(previous.join("obj-store"));
+            // The stable launcher's make_game.py work, and the upscaler SDKs it kept in its own cache
+            // folder: beside its default work folder only, never beside one the player chose.
+            for dir in storage::STABLE_WORK_PARTS
+                .iter()
+                .map(|part| previous.join(part))
+                .chain(storage::stable_sdks_beside(root, previous))
+            {
+                if scan.protected.iter().any(|p| overlap(p, &dir)) {
+                    continue;
+                }
+                scan.category = "Build cache";
+                scan.generated_tree(&dir, &dir, None)?;
+                previous_folders.insert(dir);
+            }
             let cache = previous.join("longshot-builder");
             for (part, category) in storage::PREVIOUS_CACHES {
                 let dir = cache.join(part);

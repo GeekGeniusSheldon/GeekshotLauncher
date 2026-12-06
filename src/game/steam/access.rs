@@ -209,7 +209,7 @@ enum Legacy {
     Silence,
 }
 
-/// `SteamTile` is the tick the .NET launcher kept; absent means it defaulted on. A `false` in
+/// `steamTile` is the tick the .NET launcher kept (camelCase, as it wrote its JSON); absent means it defaulted on. A `false` in
 /// any of its files is the player's answer and vetoes the rest.
 #[cfg(not(windows))]
 fn legacy_answer(home: &Path) -> Legacy {
@@ -225,7 +225,8 @@ fn legacy_answer(home: &Path) -> Legacy {
         if value.as_object().is_none_or(|fields| fields.is_empty()) {
             continue;
         }
-        match value.get("SteamTile").and_then(Value::as_bool) {
+        let tick = value.get("steamTile").or_else(|| value.get("SteamTile"));
+        match tick.and_then(Value::as_bool) {
             Some(false) => return Legacy::No,
             Some(true) => answer = Legacy::Wants,
             None if answer == Legacy::Silence => answer = Legacy::Wants,
@@ -317,7 +318,7 @@ mod tests {
     #[test]
     fn initialise_keeps_a_pre_rule_home_owed() {
         let home = temp();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         initialise(home.path());
         assert!(!load(home.path()).used);
         assert!(load(home.path()).import.is_none());
@@ -346,9 +347,9 @@ mod tests {
     #[test]
     fn the_dotnet_tick_counts_unless_the_player_said_no() {
         let home = temp();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":false}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":false}"#).unwrap();
         assert_eq!(legacy_answer(home.path()), Legacy::No);
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         assert_eq!(legacy_answer(home.path()), Legacy::Wants);
         std::fs::write(home.path().join("settings.json"), br#"{"format":2}"#).unwrap();
         assert_eq!(
@@ -373,7 +374,7 @@ mod tests {
     #[test]
     fn a_pre_rule_home_stops_owing_after_one_look() {
         let home = temp();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         initialise(home.path());
         assert!(
             may_look(home.path()),
@@ -388,7 +389,7 @@ mod tests {
     fn an_explicit_no_is_not_settled_away() {
         // The player unticked the box: not even the one look happens, so there is nothing to spend.
         let home = temp();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":false}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":false}"#).unwrap();
         initialise(home.path());
         assert!(!may_look(home.path()));
         assert!(!load(home.path()).used);

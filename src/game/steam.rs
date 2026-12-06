@@ -815,7 +815,7 @@ mod tests {
         // shortcut file inside it fails. That is not the account having no shortcuts: the answer
         // is unknown, and a later start that can read the folder gets the look.
         let home = fresh();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         initialise_steam_access(home.path());
         let account = home.path().join("userdata/123");
         std::fs::create_dir_all(&account).unwrap();
@@ -851,7 +851,7 @@ mod tests {
     #[test]
     fn an_account_without_a_shortcuts_file_spends_the_look() {
         let home = fresh();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         initialise_steam_access(home.path());
         assert!(access::may_look(home.path()), "the home may hold a tile");
         let missing = home.path().join("userdata/123/config/shortcuts.vdf");
@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn a_look_that_finds_no_steam_is_not_spent() {
         let home = fresh();
-        std::fs::write(home.path().join("settings.json"), br#"{"SteamTile":true}"#).unwrap();
+        std::fs::write(home.path().join("settings.json"), br#"{"steamTile":true}"#).unwrap();
         initialise_steam_access(home.path());
         assert!(access::may_look(home.path()), "the home may hold a tile");
         let looks = Cell::new(0);

@@ -18,6 +18,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// What the stable (v1.3) launcher's make_game.py kept in its work folder, besides its compiler caches.
+pub(crate) const STABLE_WORK_PARTS: &[&str] = &["sa", "lift-store", "exefs", "probe"];
+/// The upscaler SDKs the stable launcher downloaded beside its work folder.
+pub(crate) const STABLE_SDKS: &[&str] = &["ngx-sdk", "ffx-sdk", "xess-sdk"];
+
 const PREVIOUS_CACHES: &[(&str, &str)] = &[
     ("store", "Previous compiled code and translations"),
     ("tools", "Previous build tools"),
@@ -410,12 +415,30 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
     ] {
         add(work.join(dir), name.into(), "Build tools", None);
     }
+    if let Some(shared) = stable_work_in_active(root, &work)? {
+        for part in STABLE_SHARED_PARTS {
+            add(
+                shared.join(part),
+                "Previous build cache".into(),
+                "Previous launcher",
+                Some("previous-build"),
+            );
+        }
+        for sdk in stable_sdks_beside(root, &shared) {
+            add(
+                sdk,
+                "Previous upscalers".into(),
+                "Previous launcher",
+                Some("previous-build"),
+            );
+        }
+    }
     // A switch to an empty cache can leave reusable files at the old location.
     // Attribute only known builder subfolders there, never an entire custom drive.
     let active_work = work.canonicalize().unwrap_or_else(|_| work.clone());
     for earlier in previous_work
         .into_iter()
-        .filter(|p| !overlaps(p, &active_work))
+        .filter(|p| !in_use_by(p, &active_work))
     {
         let previous = stable_work
             .as_ref()
@@ -425,6 +448,22 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
                 add(
                     earlier.join(part),
                     "Previous compiler cache".into(),
+                    "Previous launcher",
+                    Some("previous-build"),
+                );
+            }
+            for part in STABLE_WORK_PARTS {
+                add(
+                    earlier.join(part),
+                    "Previous build cache".into(),
+                    "Previous launcher",
+                    Some("previous-build"),
+                );
+            }
+            for sdk in stable_sdks_beside(root, &earlier) {
+                add(
+                    sdk,
+                    "Previous upscalers".into(),
                     "Previous launcher",
                     Some("previous-build"),
                 );
@@ -465,6 +504,14 @@ pub fn measure(root: &Path) -> Result<Snapshot> {
         "Your data",
         None,
     );
+    if stable_work.is_some() {
+        add(
+            root.join("toolchains"),
+            "Previous build tools".into(),
+            "Previous launcher",
+            Some("previous-build"),
+        );
+    }
     for folder in crate::game::registry::stable_only(root)? {
         let name = folder
             .file_name()
@@ -860,6 +907,62 @@ fn work_folders(root: &Path, settings: &Value) -> BTreeSet<PathBuf> {
 /// A Rust-only installation can also have earlier cache folders. Attribute a path
 /// to stable only when its own settings or registry identifies that installation.
 fn stable_work_folders(root: &Path, active: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
+    let Some(folders) = stable_work_candidates(root)? else {
+        return Ok(None);
+    };
+    let active = active.canonicalize().unwrap_or_else(|_| active.to_owned());
+    Ok(Some(
+        folders
+            .into_iter()
+            .filter(|p| reclaim::direct(p))
+            .filter_map(|p| p.canonicalize().ok())
+            .filter(|p| !in_use_by(p, &active))
+            .collect(),
+    ))
+}
+
+/// The stable launcher's make_game.py parts and compiler caches, which this launcher never writes.
+pub(crate) const STABLE_SHARED_PARTS: &[&str] = &[
+    "objcache",
+    "obj-store",
+    "sa",
+    "lift-store",
+    "exefs",
+    "probe",
+];
+
+/// The active cache when it is also a work folder the stable launcher built in: its custom
+/// build-files folder, which this launcher reuses. Its make_game.py parts there
+/// ([`STABLE_SHARED_PARTS`], beside this launcher's `longshot-builder/`) are still the earlier
+/// launcher's. Its compiler fingerprint (`system_headers.txt`) shows it built there.
+pub(crate) fn stable_work_in_active(root: &Path, active: &Path) -> Result<Option<PathBuf>> {
+    let Some(folders) = stable_work_candidates(root)? else {
+        return Ok(None);
+    };
+    let Ok(active) = active.canonicalize() else {
+        return Ok(None);
+    };
+    Ok(folders
+        .into_iter()
+        .filter(|p| reclaim::direct(p))
+        .filter_map(|p| p.canonicalize().ok())
+        .find(|p| *p == active)
+        .filter(|p| crate::players::is_file(&p.join("system_headers.txt"))))
+}
+
+/// The upscaler SDKs the stable launcher kept in its own cache folder, beside its default work
+/// folder: only when `work` is that folder, never beside one the player chose.
+pub(crate) fn stable_sdks_beside(root: &Path, work: &Path) -> Vec<PathBuf> {
+    let is_default = home::previous_work(root)
+        .canonicalize()
+        .is_ok_and(|default| work.canonicalize().is_ok_and(|w| w == default));
+    match work.parent().filter(|_| is_default) {
+        Some(parent) => STABLE_SDKS.iter().map(|sdk| parent.join(sdk)).collect(),
+        None => Vec::new(),
+    }
+}
+
+fn stable_work_candidates(root: &Path) -> Result<Option<BTreeSet<PathBuf>>> {
     let settings = home::read_json(&root.join("settings.json"))?;
     let stable_settings = home::stable_settings(&settings);
     if !stable_settings && crate::game::registry::stable_only(root)?.is_empty() {
@@ -878,15 +981,7 @@ fn stable_work_folders(root: &Path, active: &Path) -> Result<Option<BTreeSet<Pat
                 .filter(|p| p.is_absolute()),
         );
     }
-    let active = active.canonicalize().unwrap_or_else(|_| active.to_owned());
-    Ok(Some(
-        folders
-            .into_iter()
-            .filter(|p| reclaim::direct(p))
-            .filter_map(|p| p.canonicalize().ok())
-            .filter(|p| !overlaps(p, &active))
-            .collect(),
-    ))
+    Ok(Some(folders))
 }
 
 fn player_data_paths(root: &Path) -> Result<Vec<PathBuf>> {
@@ -928,6 +1023,16 @@ fn player_paths_without_extractions(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(paths)
+}
+
+/// Whether an earlier work folder is (or holds) the active cache or lies in this launcher's builder
+/// files there. One merely inside the active cache, as stable's `launcher/work` is inside
+/// `~/.cache/longshot` on Linux, is still the earlier launcher's.
+fn in_use_by(earlier: &Path, active: &Path) -> bool {
+    let earlier = earlier
+        .canonicalize()
+        .unwrap_or_else(|_| earlier.to_owned());
+    active.starts_with(&earlier) || earlier.starts_with(active.join("longshot-builder"))
 }
 
 fn overlaps(actual: &Path, path: &Path) -> bool {
@@ -1354,5 +1459,27 @@ mod tests {
         assert_eq!(Measured::default().size(&external)?, 4);
         assert_eq!(Measured::default().size(&work)?, 0);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod in_use_tests {
+    use super::in_use_by;
+    use std::path::Path;
+
+    #[test]
+    fn stable_work_inside_the_active_cache_is_still_the_earlier_launchers() {
+        let active = Path::new("/no-such/cache/longshot");
+        assert!(!in_use_by(
+            Path::new("/no-such/cache/longshot/launcher/work"),
+            active
+        ));
+        assert!(in_use_by(Path::new("/no-such/cache/longshot"), active));
+        assert!(in_use_by(Path::new("/no-such/cache"), active));
+        assert!(in_use_by(
+            Path::new("/no-such/cache/longshot/longshot-builder/work"),
+            active
+        ));
+        assert!(!in_use_by(Path::new("/elsewhere/work"), active));
     }
 }

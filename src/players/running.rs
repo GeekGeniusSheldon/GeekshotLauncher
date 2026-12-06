@@ -260,6 +260,9 @@ fn inspect(scope: &Scope, selected: ProcessesToUpdate) -> Result<()> {
         .processes()
         .values()
         .filter(|p| candidate(p).is_some())
+        // A test never sees the PC's own games and builders, nor another test's fakes: those that
+        // check one name its process, or list fakes in LONGSHOT_TEST_PLAYER_PROCESSES.
+        .filter(|_| !cfg!(test) || !matches!(selected, ProcessesToUpdate::All))
         .map(Process::pid)
         .collect();
     if games.is_empty() {

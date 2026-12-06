@@ -18,7 +18,26 @@ pub fn folder(home: &Path) -> Result<PathBuf> {
         if cfg!(unix) && disk::is_dir(&legacy) {
             return Ok(legacy);
         }
-        return Ok(home.join("nfc"));
+        let own = home.join("nfc");
+        // The stable launcher kept a portable copy's tags in the installed folder: copy them
+        // once, so this copy's changes never touch the installed launcher's tags.
+        if cfg!(windows)
+            && !disk::is_file(&home.join(ADOPTED))
+            && let Ok(installed) = profiles::data_root().map(|root| root.join("Longshot/nfc"))
+            && disk::is_dir(&installed)
+        {
+            // One copy at a time. A failed copy must not stop play: it is tried again at the
+            // next call, until every tag is there.
+            let _one = ADOPTING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !disk::is_file(&home.join(ADOPTED))
+                && let Err(error) = adopt(&installed, &own, &home.join(ADOPTED))
+            {
+                eprintln!("Longshot Launcher: copying the stable launcher's NFC tags: {error:#}");
+            }
+        }
+        return Ok(own);
     }
     Ok(profiles::data_root()?.join(if cfg!(windows) {
         "Longshot/nfc"
@@ -26,6 +45,36 @@ pub fn folder(home: &Path) -> Result<PathBuf> {
         "longshot/nfc"
     }))
 }
+static ADOPTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A portable copy's mark that the stable launcher's NFC tags were all copied into its own folder.
+const ADOPTED: &str = "nfc-from-stable.json";
+
+/// Copies the tags in `from` (the game reads no subfolders) into `to`, beside any already
+/// there: a tag of the same name in `to` is kept. Each tag appears whole; once all are there,
+/// `done` marks the copy complete, so a copy that failed partway is finished later.
+fn adopt(from: &Path, to: &Path, done: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for file in files(from, false)? {
+        let Some(name) = file.file_name() else {
+            continue;
+        };
+        let dest = to.join(name);
+        if dest.exists() {
+            continue;
+        }
+        let part = to.join(format!(".{}.part", name.to_string_lossy()));
+        fs::copy(&file, &part).with_context(|| format!("copying {}", file.display()))?;
+        if let Err(error) = crate::fsx::rename_new(&part, &dest) {
+            let _ = fs::remove_file(&part);
+            if !dest.exists() {
+                return Err(error).with_context(|| format!("creating {}", dest.display()));
+            }
+        }
+    }
+    fs::write(done, b"{\"v\":1}\n").with_context(|| format!("writing {}", done.display()))
+}
+
 pub fn candidate(p: &Path) -> bool {
     !p.file_name()
         .unwrap_or_default()
@@ -214,4 +263,43 @@ pub fn delete(dir: &Path, tags: &[SelectedTag]) -> Result<()> {
     }
     hold.close()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_portable_copy_takes_its_own_copy_of_the_installed_tags() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let installed = tmp.path().join("installed/nfc");
+        fs::create_dir_all(installed.join("amiibo"))?;
+        fs::write(installed.join("link.bin"), b"tag")?;
+        fs::write(installed.join("zelda.nfc"), b"stable's")?;
+        fs::write(
+            installed.join("amiibo/nested.bin"),
+            b"the game reads no subfolders",
+        )?;
+        fs::write(installed.join("notes.txt"), b"not a tag")?;
+        let own = tmp.path().join("portable/nfc");
+        let done = tmp.path().join("portable/nfc-from-stable.json");
+        // A tag the portable copy already has keeps its own contents.
+        fs::create_dir_all(&own)?;
+        fs::write(own.join("zelda.nfc"), b"portable's")?;
+        adopt(&installed, &own, &done)?;
+        assert_eq!(fs::read(own.join("link.bin"))?, b"tag");
+        assert_eq!(fs::read(own.join("zelda.nfc"))?, b"portable's");
+        assert!(!own.join("notes.txt").exists() && !own.join("amiibo").exists());
+        assert!(done.is_file());
+        assert!(
+            fs::read_dir(&own)?.all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".part"))
+        );
+        fs::remove_file(own.join("link.bin"))?;
+        assert_eq!(fs::read(installed.join("link.bin"))?, b"tag");
+        Ok(())
+    }
 }

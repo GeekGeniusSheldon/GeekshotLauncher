@@ -221,6 +221,8 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
     if choose_profile {
         ui.set_page(Page::ChoosePlayer);
     } else if let Some(folder) = pending_folder.take()
+        // The stable launcher's shortcuts name its own build folders, which this launcher does not use.
+        && !game::is_stable_build(&root, &folder)
         && let Err(e) = game::select_folder(&root, &folder)
     {
         ui.set_notice(format!("{e:#}").into());
@@ -241,6 +243,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
             let leaving_chooser = ui.get_page() == Page::ChoosePlayer && page == Page::Home;
             if leaving_chooser
                 && let Some(folder) = chooser_folder.take()
+                && !game::is_stable_build(&nav_root, &folder)
                 && let Err(error) = game::select_folder(&nav_root, &folder)
             {
                 ui.set_notice(format!("{error:#}").into());
@@ -371,6 +374,7 @@ fn window(root: PathBuf, folder: Option<PathBuf>) -> Result<()> {
                 && !busy(&ui)
                 && !ui.get_modal_open()
                 && let Some(folder) = pending_folder.take()
+                && !game::is_stable_build(&signal_root, &folder)
             {
                 match game::select_folder(&signal_root, &folder) {
                     Ok(()) => ui.invoke_navigate(Page::Home),
@@ -541,10 +545,23 @@ fn run(show_error_dialog: &mut bool) -> Result<()> {
             diagnostics::start(&root, true);
             if let Some(_guard) = home::acquire(&root)? {
                 folders::resume_move(&root)?;
-                game::registry::prepare(&root, home::is_portable(&root))?;
+                // A damaged earlier launcher's file must not stop every shortcut: the window shows these errors.
+                if let Err(e) = game::registry::prepare(&root, home::is_portable(&root)) {
+                    diagnostics::event("Preparing the library failed");
+                    eprintln!("Longshot Launcher: {e:#}");
+                }
                 players::initialize(&root)?;
                 let _ = game::link_stable_source(&root);
-                players::migrate(&root)?;
+                if let Err(e) = players::migrate(&root) {
+                    diagnostics::event("Importing the stable launcher's saves failed");
+                    eprintln!("Longshot Launcher: {e:#}");
+                }
+            }
+            // A stable launcher's shortcut names one of its own builds: play the selected version instead.
+            let folder = folder.filter(|folder| !game::is_stable_build(&root, folder));
+            // The stable launcher's shortcut, before a version is built here: open the launcher to build one.
+            if folder.is_none() && !game::has_versions(&root) {
+                return window(root, None);
             }
             let session = game::play(&root, folder.as_deref(), profile.as_deref(), |grant| {
                 review_shortcut_grants(&root, grant)

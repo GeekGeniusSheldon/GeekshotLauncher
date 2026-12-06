@@ -133,6 +133,22 @@ pub(crate) use process::ShortcutReported;
 pub(crate) use process::{ChildJob, finish_starting};
 pub use versions::{play, select_folder};
 
+/// Whether any version of Longshot is installed. A shortcut the stable launcher made plays nothing until one is.
+pub(crate) fn has_versions(home: &Path) -> bool {
+    versions::listed(home).is_ok_and(|v| !v.is_empty())
+}
+
+/// Whether `folder` is one of the stable launcher's own builds, which its shortcuts name and
+/// this launcher does not play.
+pub(crate) fn is_stable_build(home: &Path, folder: &Path) -> bool {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+    registry::stable_only(home).is_ok_and(|builds| {
+        builds
+            .iter()
+            .any(|build| build.canonicalize().unwrap_or_else(|_| build.clone()) == folder)
+    })
+}
+
 /// Resolve only the selected builder's own output folder.
 pub fn selected_build(home: &Path) -> Result<std::path::PathBuf> {
     let version = versions::selected(home, None)?;
@@ -497,7 +513,7 @@ fn find_files(ui: &MainWindow) {
 }
 
 /// Enable when a stable game builder is promoted for this launcher.
-pub(crate) const STABLE_BUILDS_AVAILABLE: bool = false;
+pub(crate) const STABLE_BUILDS_AVAILABLE: bool = true;
 const STABLE_UNAVAILABLE: &str = "Stable game builds will be available after promotion.";
 
 fn selectable_release(tag: &str) -> bool {

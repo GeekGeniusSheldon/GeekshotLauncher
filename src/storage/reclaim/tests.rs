@@ -443,3 +443,159 @@ fn removal_stops_when_a_folder_becomes_a_link_during_the_cleanup() -> Result<()>
     assert_eq!(fs::read(moved.join("Sub/b.bin"))?, b"generated");
     Ok(())
 }
+
+#[test]
+fn the_stable_launchers_tools_and_work_are_previous_launcher_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("home");
+    let old = tmp.path().join("old-cache");
+    let work = old.join("work");
+    // This launcher's cache, apart from stable's default work folder as on an installed PC.
+    home::patch_settings(&root, &json!({"work": tmp.path().join("cache")}))?;
+    crate::players::initialize(&root)?;
+    home::write_json(
+        &root.join("settings.json"),
+        &json!({"relistedLostBuilds":false,"keptFolders":[],"keptFolderNames":[],"work":work}),
+    )?;
+    let tool = root.join("toolchains/v3.2.0");
+    file(
+        &tool.join("LongshotBuilder/LongshotBuilder.exe"),
+        b"builder",
+    )?;
+    file(
+        &tool.join("LongshotBuilder/tools/python/python.exe"),
+        b"python",
+    )?;
+    file(&tool.join("notes.txt"), b"player's own")?;
+    // As large as a real record: it lists every file the tools unpacked.
+    let mut entries: Vec<_> = (0..4000)
+        .map(|i| json!({"path": format!("LongshotBuilder/tools/gone/{i:04}.py"), "link": null}))
+        .collect();
+    entries.extend([
+        json!({"path":"LongshotBuilder/LongshotBuilder.exe","link":null}),
+        json!({"path":"LongshotBuilder/tools/python/python.exe","link":null}),
+        json!({"path":"../escape","link":null}),
+    ]);
+    home::write_json(
+        &tool.join("toolchain.json"),
+        &json!({"format":1,"tag":"v3.2.0","kind":"Setup","run":"LongshotBuilder/LongshotBuilder.exe",
+            "parts":[{"sha":"","size":0,"dest":".","url":"","entries":entries}]}),
+    )?;
+    assert!(fs::metadata(tool.join("toolchain.json"))?.len() > 64 * 1024);
+    file(&tmp.path().join("escape"), b"outside")?;
+    // A Linux builder: its whole unpacked AppImage, though its record lists only its tools.
+    let linux = root.join("toolchains/v3.1.0");
+    file(&linux.join("AppRun"), b"#!/bin/sh")?;
+    file(&linux.join("usr/bin/python3"), b"python")?;
+    file(&linux.join("profiles/kept.txt"), b"never a builder's")?;
+    home::write_json(
+        &linux.join("toolchain.json"),
+        &json!({"format":1,"tag":"v3.1.0","kind":"Linux","run":"AppRun",
+            "parts":[{"sha":"","size":0,"dest":".","url":""}]}),
+    )?;
+    file(&root.join("toolchains/.downloads/abc.zip.part"), b"half")?;
+    file(&root.join("toolchains/v3.3.0.part/AppRun"), b"half")?;
+    file(&work.join("lift-store/a.bin"), b"lift")?;
+    file(&work.join("exefs/main"), b"generated")?;
+    file(&work.join("exefs/save/slot.sav"), b"keep")?;
+    // Beside a work folder the player chose: not stable's, kept.
+    file(&old.join("ngx-sdk/lib.so"), b"someone else's")?;
+    // Stable's own cache: its SDKs sit beside its default work folder.
+    file(&home::previous_work(&root).join("objcache/x.o"), b"")?;
+    file(&root.join("ngx-sdk/lib.so"), b"sdk")?;
+    let plan = scan::plan_for(&root, &Scope::Previous)?;
+    let has = |p: &Path| p.canonicalize().is_ok_and(|p| plan.files.contains_key(&p));
+    assert!(has(&tool.join("LongshotBuilder/LongshotBuilder.exe")));
+    assert!(has(&tool.join("LongshotBuilder/tools/python/python.exe")));
+    assert!(has(&tool.join("toolchain.json")));
+    assert!(!has(&tool.join("notes.txt")));
+    assert!(!has(&tmp.path().join("escape")));
+    assert!(has(&linux.join("AppRun")) && has(&linux.join("usr/bin/python3")));
+    assert!(has(&linux.join("toolchain.json")));
+    assert!(!has(&linux.join("profiles/kept.txt")));
+    assert!(has(&root.join("toolchains/.downloads/abc.zip.part")));
+    assert!(has(&root.join("toolchains/v3.3.0.part/AppRun")));
+    assert!(has(&work.join("lift-store/a.bin")));
+    assert!(has(&work.join("exefs/main")));
+    assert!(!has(&work.join("exefs/save/slot.sav")));
+    assert!(!has(&old.join("ngx-sdk/lib.so")));
+    assert!(has(&root.join("ngx-sdk/lib.so")));
+    Ok(())
+}
+
+#[test]
+fn stable_parts_in_its_reused_build_files_folder_are_previous_launcher_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("home");
+    // The stable launcher's custom build-files folder, which this launcher took as its cache.
+    let shared = tmp.path().join("build-files");
+    home::patch_settings(&root, &json!({"work": shared}))?;
+    crate::players::initialize(&root)?;
+    home::write_json(
+        &root.join("settings.json"),
+        &json!({"relistedLostBuilds":false,"keptFolders":[],"keptFolderNames":[],"work":shared}),
+    )?;
+    file(
+        &shared.join("system_headers.txt"),
+        b"0123456789abcdef0123456789abcdef01234567",
+    )?;
+    file(&shared.join("sa/a.bin"), b"stable")?;
+    file(&shared.join("objcache/x.o"), b"stable")?;
+    file(&shared.join("exefs/save/slot.sav"), b"keep")?;
+    file(
+        &shared.join("longshot-builder/store/live"),
+        b"this launcher's",
+    )?;
+    file(
+        &shared.join("longshot-builder/downloads/x/y"),
+        b"this launcher's",
+    )?;
+    let plan = scan::plan_for(&root, &Scope::Previous)?;
+    let has = |p: &Path| p.canonicalize().is_ok_and(|p| plan.files.contains_key(&p));
+    assert!(has(&shared.join("sa/a.bin")));
+    assert!(has(&shared.join("objcache/x.o")));
+    assert!(!has(&shared.join("exefs/save/slot.sav")));
+    assert!(!has(&shared.join("longshot-builder/store/live")));
+    assert!(!has(&shared.join("longshot-builder/downloads/x/y")));
+    // Without stable's compiler fingerprint, nothing there is taken as stable's.
+    fs::remove_file(shared.join("system_headers.txt"))?;
+    let plan = scan::plan_for(&root, &Scope::Previous)?;
+    let shared = shared.canonicalize()?;
+    assert!(!plan.files.keys().any(|p| p.starts_with(&shared)));
+    Ok(())
+}
+
+#[test]
+fn stable_sdks_beside_its_default_work_reused_as_the_cache_are_cleaned_and_folders_go() -> Result<()>
+{
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("home");
+    // An old portable layout: this launcher's cache is stable's own default work folder.
+    let shared = home::previous_work(&root);
+    home::patch_settings(&root, &json!({"work": shared}))?;
+    crate::players::initialize(&root)?;
+    home::write_json(
+        &root.join("settings.json"),
+        &json!({"relistedLostBuilds":false,"keptFolders":[],"keptFolderNames":[]}),
+    )?;
+    file(
+        &shared.join("system_headers.txt"),
+        b"0123456789abcdef0123456789abcdef01234567",
+    )?;
+    file(&shared.join("sa/deep/a.bin"), b"stable")?;
+    let sdk = shared.parent().unwrap().join("ngx-sdk");
+    file(&sdk.join("lib/x.so"), b"sdk")?;
+    file(
+        &shared.join("longshot-builder/store/live"),
+        b"this launcher's",
+    )?;
+    let plan = scan::plan_for(&root, &Scope::Previous)?;
+    let has = |p: &Path| p.canonicalize().is_ok_and(|p| plan.files.contains_key(&p));
+    assert!(has(&sdk.join("lib/x.so")) && has(&shared.join("sa/deep/a.bin")));
+    assert!(!has(&shared.join("longshot-builder/store/live")));
+    plan.execute(&root)?;
+    // The folders the cleanup emptied go too; this launcher's stay.
+    assert!(!sdk.exists() && !shared.join("sa").exists());
+    assert!(shared.join("longshot-builder/store/live").is_file());
+    Ok(())
+}

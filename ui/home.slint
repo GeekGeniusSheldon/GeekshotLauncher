@@ -17,7 +17,7 @@ import { SavePicture } from "saves.slint";
 import { Updates } from "updates.slint";
 import { GraphicsDriver } from "graphics-driver.slint";
 
-import { Shell, Popup } from "shell-model.slint";
+import { Shell, Popup, NewsPost } from "shell-model.slint";
 export { Shell, Popup }
 
 // A notice across the top of the home page, with a quiet button and a main one.
@@ -126,6 +126,45 @@ component Selector inherits Rectangle {
 component FactValue inherits Text {
     font-size: 17px;
     color: Ink.text;
+}
+
+component NewsItem inherits Rectangle {
+    in property <NewsPost> post;
+    border-radius: 8px;
+    background: key.hovered ? Ink.well : transparent;
+    accessible-role: button;
+    accessible-label: root.post.title;
+    accessible-description: root.post.summary;
+    accessible-action-default => { Shell.open-post(root.post.url); }
+    forward-focus: key;
+    border-width: Ink.focus-visible && key.has-focus ? 2px : 0px;
+    border-color: Ink.mustard;
+    key := Pressable {
+        activate => { Shell.open-post(root.post.url); }
+    }
+    VerticalLayout {
+        alignment: start;
+        padding: 8px;
+        spacing: 6px;
+        Text {
+            text: root.post.date;
+            color: Ink.sand;
+            font-size: 13px;
+        }
+        Text {
+            text: root.post.title + "  ↗";
+            color: key.hovered ? Ink.gold : Ink.text;
+            font-weight: 750;
+            font-size: 17px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.post.summary;
+            color: Ink.sand;
+            wrap: word-wrap;
+            font-size: 15px;
+        }
+    }
 }
 
 component Fact inherits Rectangle {
@@ -498,8 +537,10 @@ export component HomePage inherits Rectangle {
             VerticalLayout {
                 padding-top: 8px;
                 alignment: start;
-                spacing: 20px;
-                VerticalLayout {
+                spacing: 12px;
+                for post in Shell.news: NewsItem { post: post; }
+                // (until the posts are fetched, or when they cannot be)
+                if Shell.news.length == 0: VerticalLayout {
                     alignment: start;
                     spacing: 8px;
 

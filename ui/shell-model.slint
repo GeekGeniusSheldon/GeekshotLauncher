@@ -1,5 +1,8 @@
 import { Page } from "widgets.slint";
 
+// One post of the website's News (longshot.magicbean.dev/news.json); its page opens in the browser.
+export struct NewsPost { title: string, date: string, summary: string, url: string }
+
 export enum Popup { closed, profile, version, save, track, row }
 export global Shell {
     in-out property <Popup> popup;
@@ -15,6 +18,9 @@ export global Shell {
     in-out property <string> crash-message;
     in property <string> last-played;
     in property <int> profile-mods;
+    // The website's news posts, newest first: empty until they are fetched, or when they cannot be.
+    in property <[NewsPost]> news;
     callback navigate(Page);
     callback open-posts();
+    callback open-post(string);
 }

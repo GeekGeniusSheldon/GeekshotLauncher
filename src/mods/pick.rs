@@ -12,8 +12,13 @@
 //!
 //! The rules follow the builder's own (`import::find`, `import::slug`, `sources::package_files`) and its limits, so
 //! a review says what the builder then writes.
+mod archive;
+mod rar;
+mod sevenz;
+
 use super::stable::slug;
 use super::words::Words;
+pub(super) use archive::StagedArchive;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -63,6 +68,8 @@ pub(super) struct Emu {
     pub(super) exefs: bool,
     /// It has cheats, which a Longshot mod does not run: they are left out.
     pub(super) cheats: bool,
+    /// What else its folder holds, which the import leaves out (a folder's name ends in `/`).
+    pub(super) left_out: Vec<String>,
 }
 
 /// A path read: what it is, and a stamp of its contents (a later reading that differs means it changed).
@@ -79,6 +86,7 @@ pub(super) struct Picked {
 pub(super) enum Problem {
     OldFormat(String),
     Archive(String),
+    UnreadableArchive(String),
     Empty(String),
     NoMod(String, Vec<String>),
     Several(String, Vec<String>),
@@ -106,7 +114,8 @@ impl Problem {
         use Problem::*;
         match self {
             OldFormat(n) => w.f("{0} is a mod in an older format (mod.json) that this Longshot no longer reads. Get a newer version of the mod, one with a mod.toml file.", &[n]),
-            Archive(n) => w.f("{0} is a 7z or RAR archive, which Longshot cannot open. Extract it first, then choose the extracted folder.", &[n]),
+            Archive(n) => w.f("Extract {0} first, then choose the extracted folder.", &[n]),
+            UnreadableArchive(n) => w.f("Could not extract {0}. If another program can open it, extract it there and choose the extracted folder.", &[n]),
             Empty(n) => w.f("{0} is empty. Choose the folder or zip that holds the mod's files.", &[n]),
             NoMod(n, seen) => w.f("No mod found in {0}. A mod has a mod.toml file, or romfs or exefs folders. Found: {1}.", &[n, &seen.join(", ")]),
             Several(n, names) => w.f("{0} holds several Longshot mods: {1}. Add them one at a time: choose each mod's own folder.", &[n, &names.join(", ")]),
@@ -627,10 +636,12 @@ impl Tree {
                         romfs: false,
                         exefs: false,
                         cheats: false,
+                        left_out: Vec::new(),
                     };
                     let mut total = 0u64;
                     for (kid, node) in self.kids(rel) {
                         if !node.dir {
+                            emu.left_out.push(last(&kid).to_owned());
                             continue;
                         }
                         let (files, size, link) = self.under(&kid);
@@ -647,7 +658,7 @@ impl Tree {
                                 total += size;
                             }
                             Some("cheats") => emu.cheats = true,
-                            _ => (),
+                            _ => emu.left_out.push(format!("{}/", last(&kid))),
                         }
                     }
                     if total > MOD_MAX {
@@ -918,7 +929,8 @@ mod tests {
                 slug: "green-grass".into(),
                 romfs: true,
                 exefs: true,
-                cheats: false
+                cheats: false,
+                left_out: Vec::new()
             }
         );
         // (its romfs chosen, or a file in its exefs: the mod is the folder holding them)
@@ -1143,7 +1155,8 @@ mod tests {
         let n = || "Thing".to_owned();
         let all = [
             (Problem::OldFormat(n()), "older format (mod.json)"),
-            (Problem::Archive(n()), "Extract it first"),
+            (Problem::Archive(n()), "Extract Thing first"),
+            (Problem::UnreadableArchive(n()), "Could not extract Thing"),
             (Problem::Empty(n()), "is empty"),
             (Problem::NoMod(n(), vec!["a.txt".into()]), "Found: a.txt."),
             (

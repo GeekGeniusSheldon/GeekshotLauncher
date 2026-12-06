@@ -54,7 +54,7 @@ export { ImportSource } from "player-model.slint";
 import { MenuValues } from "menu.slint";
 import { RowMenu } from "row-menu.slint";
 export { MenuValues }
-import { Mods, ModRow, ModSetting, ChipLine, ReviewPart, ModsPage, ModReviewDialog, ModsReviewDialog, RepositorySheet } from "mods.slint";
+import { Mods, ModRow, OnlineFileRow, OnlineInstall, OnlineModRow, ModSetting, ChipLine, ReviewPart, ModsPage, ModReviewDialog, ModsReviewDialog, RepositorySheet, DefaultModSourcesDialog } from "mods.slint";
 import { LogEntry, LogSession } from "log-viewer.slint";
 import { Logbook, LogsPage } from "logs.slint";
 export {
@@ -89,6 +89,9 @@ export {
     LogSession,
     Mods,
     ModRow,
+    OnlineModRow,
+    OnlineFileRow,
+    OnlineInstall,
     ModSetting,
     ChipLine,
     ReviewPart,
@@ -226,7 +229,7 @@ export component MainWindow inherits Window {
             root.notice = "";
         }
     }
-    out property <bool> modal-open: Updates.channel-prompt || GraphicsDriver.open || StorageReview.open || Game.mod-trust-review != "" || Mods.review != "" || Game.confirming-removal
+    out property <bool> modal-open: Updates.channel-prompt || GraphicsDriver.open || StorageReview.open || Game.mod-trust-review != "" || Mods.review-open || Game.confirming-removal
         || Game.show-log || Game.folders-open || Game.license != "" || Players.prompt != ""
         || Preferences.changing-folder || Preferences.romfs-open || Preferences.dlss5-replace != "" || Updates.applying || root.asking-to-stop;
     private property <bool> shortcuts-available: !root.header-disabled && Shell.popup == Popup.closed && !Game.show-notes && !Updates.show-notes;
@@ -547,7 +550,8 @@ export component MainWindow inherits Window {
         if Game.license != "": ModuleDialog { }
         if Game.confirming-removal: RemoveVersionDialog { }
         if Mods.sheet-open: RepositorySheet { }
-        if Mods.review != "": ModsReviewDialog { }
+        if Mods.choosing-default-sources: DefaultModSourcesDialog { }
+        if Mods.review-open: ModsReviewDialog { }
         if Game.mod-trust-review != "": ModReviewDialog {
             title: Locale.t("Allow mod permissions?");
             details: Game.mod-trust-review;

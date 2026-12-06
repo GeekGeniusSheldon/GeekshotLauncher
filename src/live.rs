@@ -164,9 +164,7 @@ pub(crate) fn watch(ui: &MainWindow, root: &Path) -> Timer {
         ) {
             return;
         }
-        let mods_visible = page == Page::Mods
-            && ui.global::<Mods>().get_section() == "installed"
-            && !ui.global::<Mods>().get_showing_details();
+        let mods_visible = page == Page::Mods && ui.global::<Mods>().get_section() == "installed";
         let tags_visible = page == Page::Settings
             && ui.global::<Preferences>().get_section() == SettingsGroup::Nfc;
         if let Ok((scanned_mods, scanned_tags, now)) = results.try_recv() {

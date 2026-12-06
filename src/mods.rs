@@ -6,6 +6,8 @@ mod actions;
 mod builder;
 pub(crate) mod local;
 mod old_format;
+mod online;
+mod origin;
 mod pick;
 mod reorder;
 mod settings;
@@ -21,6 +23,7 @@ mod words;
 use crate::{Locale, MainWindow, Mods, ReorderMath};
 use anyhow::{Context, Result, ensure};
 pub use builder::store_gc;
+pub(crate) use origin::forget_profile as forget_profile_origins;
 use serde_json::Value;
 use slint::ComponentHandle;
 use std::{
@@ -56,9 +59,23 @@ impl Section {
     }
 }
 
+#[derive(Clone, Default, PartialEq)]
+enum CatalogSource {
+    #[default]
+    All,
+    Repository(String),
+    GameBanana,
+}
+
 struct Screen {
     deadline: Option<std::time::Instant>,
     section: Section,
+    online: Option<online::Browser>,
+    gamebanana_enabled: bool,
+    online_error: String,
+    choosing_default_sources: bool,
+    catalog_source: CatalogSource,
+    catalog_icons: std::collections::HashMap<String, slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
     /// The builder has no mod tools: local folder mods only (#284's basic mode).
     basic: bool,
     pending_permissions: Vec<trust::Grant>,
@@ -69,8 +86,6 @@ struct Screen {
     selection: usize,
     query: String,
     review: Option<Review>,
-    details: String,
-    showing_details: bool,
     dependency: Option<Dependency>,
     message: String,
     /// `message` is a failure (shown as an error card), not a note about what was done.
@@ -81,8 +96,6 @@ struct Screen {
     words: Words,
     /// `mod permissions`, read once for the game version and profile.
     permissions: Permissions,
-    /// `mod installed`'s document: its `list`, `skipped` and `game`.
-    installed: Value,
     /// `mod installed`'s mods, kept on Discover too: an installed mod's actions are the same there.
     profile_mods: Vec<Value>,
     /// `mod resolve`: the load order at the next start, why a mod that is on will not load, its dependencies.
@@ -95,8 +108,6 @@ struct Screen {
     /// Discover's pages read so far (`search --page`, from 0) and the builder's count of every match.
     page: usize,
     total: usize,
-    /// The Details page's sections (Discover's mod, from `details`).
-    detail_parts: Vec<Part>,
     /// The sources by URL, with their names (`source list`), for Discover's "From <name>".
     source_names: Vec<(String, String)>,
     /// A mod that changes the game's code was added, switched or moved: the next build puts it in.
@@ -107,12 +118,24 @@ struct Screen {
     source_keys: std::collections::HashMap<String, String>,
     /// The URL of the source the last action added (its card says "Added"), or empty.
     added_source: String,
+    /// This profile's mods that came from GameBanana, by mod id, and their pictures by GameBanana id.
+    origins: std::collections::BTreeMap<String, origin::Origin>,
+    origin_pictures: std::collections::HashMap<u64, slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+    /// The command being run imports over mods the profile has (an update): it waits for the game to close (set by the
+    /// confirm, taken by `change`).
+    overwriting: bool,
 }
 
 impl Default for Screen {
     fn default() -> Self {
         Self {
             section: Section::default(),
+            online: None,
+            gamebanana_enabled: false,
+            online_error: String::new(),
+            choosing_default_sources: false,
+            catalog_source: CatalogSource::All,
+            catalog_icons: Default::default(),
             basic: false,
             deadline: None,
             pending_permissions: Vec::new(),
@@ -123,15 +146,12 @@ impl Default for Screen {
             selection: 0,
             query: String::new(),
             review: None,
-            details: String::new(),
-            showing_details: false,
             dependency: None,
             message: String::new(),
             failed: false,
             identity: None,
             words: Words::default(),
             permissions: Permissions::default(),
-            installed: Value::Null,
             profile_mods: Vec::new(),
             resolution: Value::Null,
             switch_on: Vec::new(),
@@ -140,12 +160,14 @@ impl Default for Screen {
             page: 0,
             total: 0,
             source_names: Vec::new(),
-            detail_parts: Vec::new(),
             code_changed: false,
             changed_switch: Vec::new(),
             code_pending: false,
             source_keys: Default::default(),
             added_source: String::new(),
+            origins: Default::default(),
+            origin_pictures: Default::default(),
+            overwriting: false,
         }
     }
 }
@@ -160,13 +182,14 @@ enum Dependency {
 #[derive(Default)]
 struct Review {
     title: String,
-    text: String,
     args: Vec<OsString>,
     preview: Option<(Vec<OsString>, Value)>,
     /// The folders a builder without mod tools adds: copied in by the launcher itself, with no command.
     local: Vec<local::Import>,
-    /// Where a zip those folders come from was unpacked: removed with the review.
+    /// Keeps an unpacked archive alive until this review is confirmed or dismissed.
     scratch: Option<tempfile::TempDir>,
+    /// Keeps the staged download alive until this review is confirmed or dismissed.
+    download: Option<tempfile::TempDir>,
     /// The path an import reads and what it held when reviewed: a change since refuses the import.
     picked: Option<(PathBuf, pick::Picked)>,
     /// The safe answer's label (Cancel when empty) and the other one's (Confirm when empty).
@@ -178,11 +201,28 @@ struct Review {
     subtitle: String,
     /// The mod's or repository's own name: the avatar's initials come from it, not from the translated title.
     subject: String,
-    /// The review's sections, each a label and its content; none: `text` as one section.
+    /// The review's sections, each a label and its content.
     parts: Vec<Part>,
+    /// The code mods whose warning and permissions this review showed: its confirm accepts them too, so an install
+    /// asks one question (never a replacement's: its review says the game asks again).
+    accepts: Vec<trust::Shown>,
+    /// The mods its confirm adds, imports or removes, by id: where they came from is remembered or forgotten with it.
+    ids: Vec<String>,
+    /// An import's mods as it writes them: each one's slug and name (the confirm checks the profile has none again).
+    imports: Vec<(String, String)>,
+    /// The mods of the profile an update imports over (refused otherwise).
+    overwrites: Vec<String>,
+    /// A GameBanana download: where it came from, kept once it is installed.
+    origin: Option<Pending>,
 }
 
-/// One section of a review or a mod's details: a label, then its lines as `text` (paragraphs), `list` (one item a line),
+/// What a reviewed GameBanana download keeps once installed: where it came from, and its picture when the list had it.
+struct Pending {
+    origin: origin::Origin,
+    picture: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+}
+
+/// One section of a review or of the side card: a label, then its lines as `text` (paragraphs), `list` (one item a line),
 /// `chips` or `mono` (a hash or a key).
 #[derive(Clone, Default)]
 pub(super) struct Part {
@@ -222,14 +262,14 @@ impl Screen {
     /// The Installed list itself, with no review, question or page of one mod over it.
     fn plain_installed(&self) -> bool {
         self.section == Section::Installed
+            && self.online.is_none()
             && self.review.is_none()
             && self.pending_permissions.is_empty()
-            && !self.showing_details
             && !self.showing_settings
     }
 
-    /// An empty Installed page, keeping what holds for the same profile and game version.
-    fn emptied(&mut self) -> Self {
+    /// An empty Installed page, keeping what holds for the same profile and game version (and what the page says).
+    fn emptied(&self) -> Self {
         Self {
             identity: self.identity.clone(),
             words: self.words.clone(),
@@ -243,26 +283,25 @@ impl Screen {
         }
     }
 
+    /// [`Screen::emptied`] with nothing said.
+    fn blank(&self) -> Self {
+        Self {
+            message: String::new(),
+            failed: false,
+            ..self.emptied()
+        }
+    }
+
     /// Takes a list read in the background, keeping the mod the player has selected meanwhile.
     fn adopt(&mut self, mut read: Screen) {
-        let selected = self
-            .rows
-            .get(self.selection)
-            .map(|r| (r["id"].clone(), r["path"].clone()));
+        let selected = self.selected_key();
         // (a change on disk keeps what the page was saying)
         if read.message.is_empty() {
             read.message = std::mem::take(&mut self.message);
             read.failed = self.failed;
         }
         *self = read;
-        if let Some((id, path)) = selected
-            && let Some(i) = self
-                .rows
-                .iter()
-                .position(|r| r["id"] == id && r["path"] == path)
-        {
-            self.select(i);
-        }
+        self.reselect(selected);
     }
 
     fn run(&self, root: &Path, words: &[OsString]) -> Result<(Value, String)> {
@@ -271,13 +310,15 @@ impl Screen {
 
     // Catch while the caller still holds the lock. A panicking operation
     // discards its partial screen state without poisoning the UI mutex.
-    fn run_job(&mut self, action: impl FnOnce(&mut Self) -> Result<()>) {
+    /// Runs `action` as the page's job; whether it succeeded.
+    fn run_job(&mut self, action: impl FnOnce(&mut Self) -> Result<()>) -> bool {
         self.deadline = Some(std::time::Instant::now() + builder::ACTION_TIMEOUT);
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(self))) {
-            Ok(Ok(())) => {}
+        let ok = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(self))) {
+            Ok(Ok(())) => true,
             Ok(Err(error)) => {
                 self.message = self.say(&error);
                 self.failed = true;
+                false
             }
             Err(_) => {
                 *self = Self::default();
@@ -285,9 +326,11 @@ impl Screen {
                     "The mod operation stopped unexpectedly. Open Mods to try again.".into();
                 self.failed = true;
                 crate::diagnostics::event("Mod worker panicked");
+                false
             }
-        }
+        };
         self.deadline = None;
+        ok
     }
 
     /// A failure in the page's words: the launcher's for a refusal it knows, else the builder's own.
@@ -335,15 +378,87 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         if ui.global::<Mods>().get_busy() {
             return;
         }
-        let mut screen = selection.guard();
-        if let Ok(i) = usize::try_from(index)
-            && i < screen.rows.len()
         {
-            screen.select(i);
-            screen.paint(&ui);
+            let mut screen = selection.guard();
+            if let Ok(i) = usize::try_from(index)
+                && i < screen.rows.len()
+            {
+                screen.clear_online_selection();
+                screen.select(i);
+                screen.paint(&ui);
+            }
         }
+        check_gamebanana(&ui, &selection, true);
     });
     let root = root.to_owned();
+    let (browsing, home) = (Arc::clone(&screen), root.clone());
+    let weak = ui.as_weak();
+    ui.global::<Mods>().on_online_select(move |action, index| {
+        let Some(ui) = weak.upgrade() else { return };
+        let m = ui.global::<Mods>();
+        if m.get_busy() || crate::busy(&ui) {
+            return;
+        }
+        match action.as_str() {
+            // (choosing a mod shows it at once; its profile comes in behind, with no busy page)
+            "online-select-mod" => {
+                if let Ok(i) = usize::try_from(index) {
+                    let fetch = {
+                        let mut state = browsing.guard();
+                        let fetch = state.online_select_now(i);
+                        state.paint(&ui);
+                        fetch
+                    };
+                    if let Some(id) = fetch {
+                        online::retry_profile(id);
+                    }
+                    if let Some(id) = fetch.filter(|id| online::claim_profile(*id)) {
+                        fetch_profile(&ui, &browsing, id);
+                    }
+                }
+                return;
+            }
+            "online-next" => return read_more(&ui, &home, &browsing, true),
+            // (the row chosen first, without a fetch of its own: the job reads its files, and the side card follows
+            // the download)
+            "online-install" => {
+                if let Ok(i) = usize::try_from(index) {
+                    let mut state = browsing.guard();
+                    state.online_select_now(i);
+                    state.paint(&ui);
+                }
+                show_download(&ui, index);
+            }
+            "online-download" => show_download(&ui, m.get_online_selected_index()),
+            _ => (),
+        }
+        start(&ui, &home, &browsing, move |state, root| {
+            state.act(root, action.as_str(), &index.to_string(), None)
+        });
+    });
+    let (choosing, home) = (Arc::clone(&screen), root.clone());
+    let weak = ui.as_weak();
+    ui.global::<Mods>()
+        .on_default_sources(move |longshot, gamebanana| {
+            let Some(ui) = weak.upgrade() else { return };
+            let choices = match (longshot, gamebanana) {
+                (true, true) => "both",
+                (true, false) => "longshot",
+                (false, true) => "gamebanana",
+                (false, false) => "none",
+            };
+            start(&ui, &home, &choosing, move |state, root| {
+                state.act(root, "default-sources", choices, None)
+            });
+        });
+    let weak = ui.as_weak();
+    let filtering = Arc::clone(&screen);
+    ui.global::<Mods>().on_online_filter(move |query| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.global::<Mods>().get_busy() {
+            filtering.guard().filter_online(&ui, query.as_str());
+        }
+    });
     let (setting, home) = (Arc::clone(&screen), root.clone());
     let weak = ui.as_weak();
     ui.global::<Mods>()
@@ -435,16 +550,35 @@ pub fn bind(ui: &MainWindow, root: &Path) {
     ui.global::<Mods>().on_action(move |action| {
         let Some(ui) = weak.upgrade() else { return };
         let m = ui.global::<Mods>();
+        // (the header's buttons stay usable while a switch flips: the folder opens at once, Add mods waits for the
+        // job and then turns the page)
+        if action == "folder" {
+            if let Ok(dir) = crate::players::current_dir(&root).map(|p| p.join("mods")) {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = open::that_detached(dir);
+            }
+            return;
+        }
+        if m.get_busy() && action == "discover" {
+            *AFTER_JOB.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((action.to_string(), m.get_section().to_string()));
+            return;
+        }
+        // (any other action is a newer choice than the one waiting: it no longer runs)
+        AFTER_JOB.lock().unwrap_or_else(|e| e.into_inner()).take();
         if m.get_busy() || crate::busy(&ui) {
             return;
         }
-        // (showing the installed mods is only reading: the page stays usable while it is done)
-        if matches!(action.as_str(), "installed" | "disk-refresh") {
-            if action == "installed" {
-                m.set_entry("".into());
+        // (showing the installed mods, the catalog or more of it is only reading: the page stays usable meanwhile)
+        if matches!(action.as_str(), "installed" | "discover") {
+            m.set_entry("".into());
+        }
+        match action.as_str() {
+            "installed" | "discover" | "disk-refresh" => {
+                return read_in_background(&ui, &root, &screen, action.as_str());
             }
-            read_installed(&ui, &root, &screen, action == "disk-refresh");
-            return;
+            "more" => return read_more(&ui, &root, &screen, false),
+            _ => (),
         }
         let entry = m.get_entry().to_string();
         let selected = match action.as_str() {
@@ -471,7 +605,7 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         } else {
             action.to_string()
         };
-        if matches!(action.as_str(), "discover" | "add") {
+        if action == "add" {
             m.set_entry("".into());
         }
         start(&ui, &root, &screen, move |state, root| {
@@ -480,18 +614,24 @@ pub fn bind(ui: &MainWindow, root: &Path) {
     });
 }
 
+/// An action the header asked for while a job held the page, and the section the page showed then: run when the job
+/// ends, unless the job failed or the page has turned meanwhile.
+static AFTER_JOB: Mutex<Option<(String, String)>> = Mutex::new(None);
+
 /// Counts the jobs started, so that a background read overtaken by a later job is dropped.
 static JOBS: AtomicU64 = AtomicU64::new(0);
 
-/// Reads the installed mods without holding the page: its buttons stay enabled, and whatever the player does
-/// meanwhile wins over this read. `disk`: after a change on disk, which leaves anything but the plain list alone.
-fn read_installed(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, disk: bool) {
+/// Reads Installed (`installed`, or `disk-refresh` after a change on disk) or the catalog (`discover`) without holding
+/// the page: its buttons stay enabled, and whatever the player does meanwhile wins over this read. A change on disk
+/// leaves anything but the plain list alone.
+fn read_in_background(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, action: &str) {
     let lang = ui.global::<Locale>().get_language().to_string();
     let profile = crate::players::current_dir(root).ok();
+    let discover = action == "discover";
     let mut read = {
         let mut state = screen.guard();
         state.words = Words { lang };
-        if disk && !state.plain_installed() {
+        if action == "disk-refresh" && !state.plain_installed() {
             return;
         }
         if state
@@ -502,9 +642,19 @@ fn read_installed(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, dis
             // (another profile's mods are not left on the screen)
             *state = Screen {
                 words: state.words.clone(),
+                section: if discover {
+                    Section::Discover
+                } else {
+                    Section::Installed
+                },
                 ..Default::default()
             };
-        } else if !disk {
+        } else if discover {
+            // (the page turns now, empty, before its catalog comes)
+            let mut shown = state.blank();
+            shown.section = Section::Discover;
+            *state = shown;
+        } else if action == "installed" {
             if !state.plain_installed() {
                 *state = state.emptied();
             }
@@ -512,24 +662,32 @@ fn read_installed(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, dis
             state.failed = false;
         }
         state.paint(ui);
-        let mut read = state.emptied();
-        read.message.clear();
-        read.failed = false;
-        read
+        state.blank()
     };
     let job = JOBS.fetch_add(1, Ordering::AcqRel) + 1;
-    ui.global::<Mods>().set_loading(true);
+    let m = ui.global::<Mods>();
+    m.set_loading(true);
+    m.set_more_failed(false);
     let root = root.to_owned();
     let weak = ui.as_weak();
     let screen = Arc::clone(screen);
     std::thread::spawn(move || {
-        read.run_job(|state| state.act(&root, "installed", "", None));
+        let _ = read.run_job(|state| {
+            state.act(
+                &root,
+                if discover { "discover" } else { "installed" },
+                "",
+                None,
+            )
+        });
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if JOBS.load(Ordering::Acquire) != job {
                 return;
             }
             ui.global::<Mods>().set_loading(false);
-            crate::game::languages::refresh(&ui, &root, false);
+            if !discover {
+                crate::game::languages::refresh(&ui, &root, false);
+            }
             let current = crate::players::current_dir(&root).ok();
             if read
                 .identity
@@ -538,11 +696,135 @@ fn read_installed(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, dis
             {
                 return;
             }
+            {
+                let mut state = screen.guard();
+                if discover && state.section != Section::Discover {
+                    return;
+                }
+                state.adopt(read);
+                state.paint(&ui);
+            }
+            check_gamebanana(&ui, &screen, false);
+        });
+    });
+}
+
+/// What a read of more results asks for: the builder's next page of the catalog, or GameBanana's.
+enum More {
+    Catalog {
+        command: Vec<OsString>,
+        page: usize,
+        identity: Option<(PathBuf, PathBuf)>,
+    },
+    Online {
+        query: String,
+        page: u32,
+    },
+}
+
+/// The next page of Add mods' results (`online`: GameBanana's), read in the background as the list nears its end: the
+/// page stays usable, and anything the player starts meanwhile wins over it. A failure is said, and no more is read
+/// until the player scrolls again (`more-failed`).
+fn read_more(ui: &MainWindow, root: &Path, screen: &Arc<Mutex<Screen>>, online: bool) {
+    let m = ui.global::<Mods>();
+    if m.get_busy()
+        || m.get_loading()
+        || m.get_loading_more()
+        || m.get_review_open()
+        || crate::busy(ui)
+    {
+        return;
+    }
+    let more = {
+        let state = screen.guard();
+        if online {
+            state
+                .online_next_page()
+                .map(|(query, page)| More::Online { query, page })
+        } else {
+            state.more_request().map(|(command, page)| More::Catalog {
+                command,
+                page,
+                identity: state.identity.clone(),
+            })
+        }
+    };
+    let Some(more) = more else { return };
+    let job = JOBS.load(Ordering::Acquire);
+    m.set_loading_more(true);
+    let root = root.to_owned();
+    let weak = ui.as_weak();
+    let screen = Arc::clone(screen);
+    std::thread::spawn(move || {
+        enum Read {
+            Catalog(usize, Result<Value>),
+            Online(String, u32, Result<online::Listing>),
+        }
+        let read = match more {
+            More::Catalog {
+                command,
+                page,
+                identity,
+            } => {
+                let deadline = std::time::Instant::now() + builder::ACTION_TIMEOUT;
+                let data = builder::run(&root, &command, identity.as_ref(), Some(deadline));
+                Read::Catalog(page, data.map(|(data, _)| data))
+            }
+            More::Online { query, page } => {
+                let listing = online::fetch_page(&query, page);
+                Read::Online(query, page, listing)
+            }
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let m = ui.global::<Mods>();
+            m.set_loading_more(false);
+            // (a job started meanwhile holds the page, and takes its list from the builder again)
+            if JOBS.load(Ordering::Acquire) != job || m.get_busy() {
+                return;
+            }
             let mut state = screen.guard();
-            state.adopt(read);
+            let failed = match read {
+                Read::Catalog(page, data) => state.more_read(page, data),
+                Read::Online(query, page, listing) => state.online_page_read(&query, page, listing),
+            };
+            m.set_more_failed(failed);
             state.paint(&ui);
         });
     });
+}
+
+/// A catalog mod's profile fetched off the window's thread, then shown if the page is free (a job paints it when it
+/// ends, else choosing the mod again shows it).
+fn fetch_profile(ui: &MainWindow, screen: &Arc<Mutex<Screen>>, id: u64) {
+    let (screen, weak) = (Arc::clone(screen), ui.as_weak());
+    std::thread::spawn(move || {
+        let fetched = online::fetch_profile(id);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            // (a job holds the screen's lock until it ends: the window does not wait on it)
+            if ui.global::<Mods>().get_busy() {
+                return;
+            }
+            let mut state = screen.guard();
+            match fetched {
+                Ok(()) => state.sync_online_profile(),
+                Err(error) => state.online_profile_failed(id, &error),
+            }
+            state.paint(&ui);
+        });
+    });
+}
+
+/// The GameBanana mod the selected installed mod came from, read in the background: once it is in, the side card offers
+/// its update. `chosen`: the player chose the mod just now, so a fetch that failed before is tried again (otherwise a
+/// failure waits for that choice, rather than being retried after every job).
+fn check_gamebanana(ui: &MainWindow, screen: &Arc<Mutex<Screen>>, chosen: bool) {
+    let id = screen.guard().gamebanana_to_check();
+    if chosen && let Some(id) = id {
+        online::retry_profile(id);
+    }
+    if let Some(id) = id.filter(|id| online::claim_profile(*id)) {
+        fetch_profile(ui, screen, id);
+    }
 }
 
 /// One of the page's actions off the window's thread, then the page painted again; its failure said on the page.
@@ -558,6 +840,7 @@ fn start(
     }
     JOBS.fetch_add(1, Ordering::AcqRel);
     m.set_loading(false);
+    m.set_more_failed(false);
     m.set_busy(true);
     let game = ui.global::<crate::Game>();
     let during_play = game.get_playing() && game.get_launch_phase() == "running";
@@ -566,16 +849,17 @@ fn start(
     let weak = ui.as_weak();
     let screen = Arc::clone(screen);
     std::thread::spawn(move || {
-        let changed = {
+        let (changed, ok) = {
             let mut state = screen.guard();
             state.words = Words { lang };
             state.changed_switch.clear();
-            state.run_job(|state| work(state, &root));
+            let ok = state.run_job(|state| work(state, &root));
             let keys = std::mem::take(&mut state.changed_switch);
-            state
+            let changed = state
                 .identity
                 .as_ref()
-                .map(|(profile, _)| (keys, profile.clone()))
+                .map(|(profile, _)| (keys, profile.clone()));
+            (changed, ok)
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // (a mod installed, switched on or off, updated or removed: the Game language choices asked again when
@@ -601,8 +885,50 @@ fn start(
                 mods.set_changed_switches(slint::ModelRc::from(changes.as_slice()));
             }
             mods.set_busy(false);
-            screen.lock().unwrap_or_else(|e| e.into_inner()).paint(&ui);
+            {
+                let mut state = screen.guard();
+                // (a profile that came in while the job held the page)
+                state.sync_online_profile();
+                state.paint(&ui);
+            }
+            // (what the header asked for while the job ran, now that the page is free)
+            let after = AFTER_JOB.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((action, section)) = after
+                && ok
+                && mods.get_section().as_str() == section
+            {
+                mods.invoke_action(action.into());
+            }
+            check_gamebanana(&ui, &screen, false);
         });
+    });
+}
+
+thread_local! {
+    static DOWNLOAD_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Follows a GameBanana download in the side card of its mod until the page is no longer busy.
+fn show_download(ui: &MainWindow, row: i32) {
+    let m = ui.global::<Mods>();
+    m.set_download_index(row);
+    m.set_download_fraction(-1.0);
+    let weak = ui.as_weak();
+    DOWNLOAD_TIMER.with(|timer| {
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(100),
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let m = ui.global::<Mods>();
+                if m.get_busy() {
+                    m.set_download_fraction(online::download_fraction());
+                } else {
+                    m.set_download_index(-1);
+                    DOWNLOAD_TIMER.with(slint::Timer::stop);
+                }
+            },
+        );
     });
 }
 
@@ -616,11 +942,13 @@ pub fn refresh(ui: &MainWindow) {
 
 pub fn back(ui: &MainWindow) -> bool {
     let mods = ui.global::<Mods>();
-    let action = if !mods.get_review().is_empty() {
+    let action = if mods.get_review_open() {
         "cancel"
     } else if mods.get_sheet_open() {
         "close-sheet"
-    } else if mods.get_showing_settings() || mods.get_showing_details() {
+    } else if mods.get_choosing_default_sources() {
+        "installed"
+    } else if mods.get_showing_settings() {
         "back-to-list"
     } else if mods.get_section().as_str() != "installed" {
         "installed"
@@ -631,11 +959,18 @@ pub fn back(ui: &MainWindow) -> bool {
     true
 }
 
+fn mod_import_stage(root: &Path) -> Result<tempfile::TempDir> {
+    let settings = crate::home::settings(root)?;
+    let cache = crate::home::work(root, &settings).join("mod-import");
+    std::fs::create_dir_all(&cache)?;
+    Ok(tempfile::tempdir_in(cache)?)
+}
+
 pub fn dropped(ui: &MainWindow, path: &Path) -> Result<()> {
     ensure!(!crate::busy(ui), "Finish the current operation first.");
     let mods = ui.global::<Mods>();
     ensure!(
-        mods.get_review().is_empty(),
+        !mods.get_review_open(),
         "Answer the question on the screen first."
     );
     mods.set_entry(

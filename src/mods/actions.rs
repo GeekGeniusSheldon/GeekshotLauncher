@@ -1,9 +1,9 @@
 //! The page's actions: each asks the builder, and each change is shown first when it needs the player's yes (an add, an
 //! install, an update, a removal, a code warning).
 use super::{
-    Dependency, Part, Review, Screen, Section,
+    CatalogSource, Dependency, Part, Review, Screen, Section,
     builder::{args, field, name, names, sourced, word},
-    pick,
+    mod_import_stage, pick,
     view::{has_code, on, shown_name},
 };
 use crate::{game, players};
@@ -14,12 +14,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) const LONGSHOT_MODS: &str =
+    "https://git.magicbean.dev/MagicBeanDev/LongshotMods/raw/branch/main/longshot-repo.json";
+const LONGSHOT_MODS_KEY: &str = "/2K8LBF+S7sVughrFqXczP4V4mjrL0HWrbEm++dKliU=";
+
 /// install's, add's, enable's or each import's `code`: the next start builds the mod's code into the game.
 fn changes_code(result: &Value) -> bool {
     match result {
         Value::Array(items) => items.iter().any(|i| i["code"] == true),
         other => other["code"] == true,
     }
+}
+
+fn identity(root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let profile = players::current_dir(root)?;
+    let builder = game::mod_command(root)
+        .ok()
+        .map(|cmd| PathBuf::from(cmd.get_program()))
+        .unwrap_or_default();
+    Ok((profile, builder))
 }
 
 impl Screen {
@@ -39,7 +52,7 @@ impl Screen {
                 self.pending_permissions = grants;
                 return Err(error);
             }
-            return self.load(root, Section::Installed);
+            return self.after_grants(root);
         }
         let review = self
             .review
@@ -59,24 +72,87 @@ impl Screen {
                 "{}",
                 pick::Problem::Changed.say(&self.words)
             );
-            if let pick::Found::Import { mods, .. } = &picked.found {
-                self.refuse_existing(&profile, mods, None)?;
+            if let pick::Found::Import { .. } = &picked.found {
+                self.refuse_existing(&profile, &review.imports, None, &review.overwrites)?;
             }
         }
-        if let Some((query, approved)) = review.preview {
+        if let Some((query, approved)) = &review.preview {
             ensure!(
-                self.run(root, &query)?.0 == approved,
+                self.run(root, query)?.0 == *approved,
                 "The mod or its dependencies changed. Review it again before continuing."
             );
         }
+        self.overwriting = !review.overwrites.is_empty();
         self.change(root, &review.args)?;
+        self.note_origin(root, &review);
         if matches!(
             review.args.first().and_then(|arg| arg.to_str()),
             Some("add" | "install" | "update" | "import")
         ) {
             self.review_pending_permissions(root)?;
+            self.accept_shown(root, &review.accepts)?;
         }
         Ok(())
+    }
+
+    /// After a confirmed install or removal: where its mods came from remembered (a GameBanana download), or forgotten (a
+    /// removal, or a mod replaced from a file). (one that cannot be written is no failure of the install: the mod shows
+    /// as one from a file)
+    pub(super) fn note_origin(&mut self, root: &Path, review: &Review) {
+        let Some((profile, _)) = self.identity.clone() else {
+            return;
+        };
+        let written = match (&review.origin, review.args.first().and_then(|a| a.to_str())) {
+            (Some(pending), Some("add" | "import")) => {
+                super::online::keep_picture(root, &pending.origin, pending.picture.as_ref());
+                super::origin::remember(root, &profile, &review.ids, &pending.origin)
+            }
+            (None, Some("add" | "import" | "remove")) => {
+                super::origin::forget(root, &profile, &review.ids)
+            }
+            _ => return,
+        };
+        if let Err(error) = written {
+            eprintln!("could not keep where a mod came from: {error:#}");
+        }
+        self.load_origins(root);
+    }
+
+    /// The code warnings the confirmed review showed, accepted with it (one question per install); any other mod's
+    /// stays asked. A refusal leaves every question that is still open on the screen.
+    fn accept_shown(&mut self, root: &Path, shown: &[super::trust::Shown]) -> Result<()> {
+        let (accepted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_permissions)
+            .into_iter()
+            .partition(|grant| shown.iter().any(|s| grant.shown_in(s)));
+        if accepted.is_empty() {
+            self.pending_permissions = rest;
+            return Ok(());
+        }
+        let (profile, exe) = self
+            .identity
+            .clone()
+            .context("Choose a profile and game first.")?;
+        if let Err(error) = accepted
+            .iter()
+            .try_for_each(|grant| grant.approve(root, &exe, &profile))
+        {
+            // (what is still open is asked as before: the builder's own list, else every question taken)
+            self.pending_permissions = super::trust::pending(root, &exe, &profile)
+                .unwrap_or_else(|_| accepted.into_iter().chain(rest).collect());
+            return Err(error);
+        }
+        self.pending_permissions = rest;
+        self.after_grants(root)
+    }
+
+    /// After a grant: Installed's rows say it (Discover keeps its catalog, with the profile's mods read again).
+    fn after_grants(&mut self, root: &Path) -> Result<()> {
+        if self.section == Section::Discover {
+            let (own, _) = self.run(root, &args(&["installed"]))?;
+            self.profile_mods = own["mods"].as_array().cloned().unwrap_or_default();
+            return Ok(());
+        }
+        self.reload_keeping_selection(root, Section::Installed)
     }
 
     /// A switch the command is about to change: the mod's switch as the page last read it (Installed's rows, or the
@@ -121,8 +197,10 @@ impl Screen {
 
     fn change(&mut self, root: &Path, command: &[OsString]) -> Result<()> {
         let code_pending = std::mem::take(&mut self.code_pending);
+        let overwriting = std::mem::take(&mut self.overwriting);
         let action = command.first().and_then(|arg| arg.to_str());
-        if self.while_playing(command) {
+        // (an import over the profile's own mods replaces folders the game may have open)
+        if !overwriting && self.while_playing(command) {
             // (the builder writes the list under the profile's edit lock, the running game takes it in and loads it at
             // its next start)
         } else if matches!(
@@ -146,25 +224,23 @@ impl Screen {
                 &crate::home::data_folder(root, &settings),
             )?;
         }
-        let (result, mut notes) = self.run(root, command)?;
+        // (the builder's own notes repeat what the review said: the page says only what the player must know)
+        let (result, _) = self.run(root, command)?;
         // (a repository's result is shown as its card, built from the builder's fields, not from its text)
         self.added_source.clear();
-        if action == Some("source") {
-            notes.clear();
-            if command.get(1).and_then(|w| w.to_str()) == Some("add") {
-                let url = command.get(2).and_then(|w| w.to_str()).unwrap_or("");
-                let url = if field(&result, "url").is_empty() {
-                    url
-                } else {
-                    field(&result, "url")
-                };
-                if !field(&result, "key").is_empty() {
-                    self.source_keys
-                        .insert(url.to_owned(), field(&result, "key").to_owned());
-                }
-                if result["added"] == true {
-                    self.added_source = url.to_owned();
-                }
+        if action == Some("source") && command.get(1).and_then(|w| w.to_str()) == Some("add") {
+            let url = command.get(2).and_then(|w| w.to_str()).unwrap_or("");
+            let url = if field(&result, "url").is_empty() {
+                url
+            } else {
+                field(&result, "url")
+            };
+            if !field(&result, "key").is_empty() {
+                self.source_keys
+                    .insert(url.to_owned(), field(&result, "key").to_owned());
+            }
+            if result["added"] == true {
+                self.added_source = url.to_owned();
             }
         }
         if matches!(action, Some("enable" | "disable"))
@@ -176,38 +252,11 @@ impl Screen {
         if code_pending || changes_code(&result) {
             self.code_changed = true;
         }
-        for item in result.as_array().into_iter().flatten() {
-            let left = names(&item["left_out"]);
-            if !left.is_empty() {
-                notes.push('\n');
-                notes.push_str(
-                    &self
-                        .words
-                        .f("{0}: {1} left out", &[field(item, "id"), &left.join(", ")]),
-                );
-            }
-        }
-        if result["grants_dropped"] == true {
-            notes.push('\n');
-            notes.push_str(&self.words.t("What you allowed the installed one is not kept: the game asks again when you turn it on."));
-        }
-        let selected = self
-            .rows
-            .get(self.selection)
-            .and_then(|r| r["id"].as_str())
-            .map(str::to_owned);
         let section = match self.section {
             Section::Sources | Section::Discover => self.section,
             _ => Section::Installed,
         };
-        self.load(root, section)?;
-        if let Some(index) = self
-            .rows
-            .iter()
-            .position(|r| selected.as_deref().is_some_and(|id| r["id"] == id))
-        {
-            self.select(index);
-        }
+        self.reload_keeping_selection(root, section)?;
         if !self.added_source.is_empty()
             && let Some(index) = self
                 .rows
@@ -216,13 +265,16 @@ impl Screen {
         {
             self.select(index);
         }
-        if !notes.trim().is_empty() {
-            // (a failure the reload found stays a failure, and the notes follow it; else the notes are all there is)
+        if result["grants_dropped"] == true {
+            let dropped = self.words.t(
+                "What you allowed the installed one is not kept: the game asks again when you turn it on.",
+            );
+            // (a failure the reload found stays a failure, and this follows it)
             if self.failed && !self.message.is_empty() {
                 self.message.push('\n');
-                self.message.push_str(notes.trim());
+                self.message.push_str(&dropped);
             } else {
-                self.message = notes.trim().to_owned();
+                self.message = dropped;
                 self.failed = false;
             }
         }
@@ -256,12 +308,14 @@ impl Screen {
         Ok(())
     }
 
-    /// An import's mods whose id or folder the profile already has, refused: `import` would write over that mod.
+    /// An import's mods (each one's slug and name) whose id or folder the profile already has, refused: `import` would
+    /// write over that mod (unless it is one an update `overwrites`).
     fn refuse_existing(
         &self,
         profile: &Path,
-        mods: &[pick::Emu],
+        mods: &[(String, String)],
         installed: Option<&Value>,
+        overwrites: &[String],
     ) -> Result<()> {
         let listed = installed
             .and_then(|doc| doc["mods"].as_array())
@@ -273,15 +327,18 @@ impl Screen {
             .chain(&self.profile_mods)
             .chain(listed)
             .collect();
-        for emu in mods {
-            let id = format!("local/{}", emu.slug);
-            let folder = profile.join("mods").join(format!("local~{}", emu.slug));
+        for (slug, name) in mods {
+            let id = format!("local/{slug}");
+            if overwrites.contains(&id) {
+                continue;
+            }
+            let folder = profile.join("mods").join(format!("local~{slug}"));
             let taken = std::fs::symlink_metadata(&folder).is_ok()
                 || known.iter().any(|r| r["id"] == id.as_str());
             ensure!(
                 !taken,
                 "{}",
-                pick::Problem::Exists(emu.name.clone()).say(&self.words)
+                pick::Problem::Exists(name.clone()).say(&self.words)
             );
         }
         Ok(())
@@ -312,16 +369,68 @@ impl Screen {
     fn add(&mut self, root: &Path, path: PathBuf) -> Result<()> {
         ensure!(path.is_absolute(), "Choose a local mod file or folder.");
         self.review = None;
-        let w = self.words.clone();
         let profile = players::current_dir(root)?;
-        let picked = pick::read(&path, &profile).map_err(|p| anyhow!(p.say(&w)))?;
+        self.review_mod_path(root, &profile, &path, &[])
+    }
+
+    /// A download reviewed as a file of the player's is; `replacing`, the installed mods (id and name) it updates.
+    pub(super) fn review_online_download(
+        &mut self,
+        root: &Path,
+        path: PathBuf,
+        download: tempfile::TempDir,
+        replacing: &[(String, String)],
+    ) -> Result<()> {
+        let current = identity(root)?;
+        ensure!(
+            self.identity.as_ref() == Some(&current),
+            "The active profile or game version changed. Select the mod again."
+        );
+        self.review_mod_path(root, &current.0, &path, replacing)?;
+        if let Some(review) = &mut self.review {
+            review.download = Some(download);
+        }
+        Ok(())
+    }
+
+    fn review_mod_path(
+        &mut self,
+        root: &Path,
+        profile: &Path,
+        path: &Path,
+        replacing: &[(String, String)],
+    ) -> Result<()> {
+        let (picked, scratch) = if let Some(archive) = pick::StagedArchive::for_path(path) {
+            let stage = mod_import_stage(root)?;
+            let picked = archive
+                .unpack(path, profile, stage.path())
+                .map_err(|p| anyhow!(p.say(&self.words)))?;
+            (picked, Some(stage))
+        } else {
+            let picked = pick::read(path, profile).map_err(|p| anyhow!(p.say(&self.words)))?;
+            (picked, None)
+        };
+        self.review_pick(root, profile, picked, replacing)?;
+        if let (Some(review), Some(stage)) = (&mut self.review, scratch) {
+            review.scratch = Some(stage);
+        }
+        Ok(())
+    }
+
+    fn review_pick(
+        &mut self,
+        root: &Path,
+        profile: &Path,
+        picked: pick::Picked,
+        replacing: &[(String, String)],
+    ) -> Result<()> {
         match picked.found.clone() {
             pick::Found::Add { path, kind } => self.review_add(root, path, kind, &picked.shown),
             pick::Found::Import { .. } => {
                 if !self.basic {
                     match self.run(root, &args(&["installed"])) {
                         Ok((installed, _)) => {
-                            return self.review_import(&profile, picked, &installed);
+                            return self.review_import(profile, picked, &installed, replacing);
                         }
                         Err(error) if error.is::<super::builder::MissingTools>() => {
                             self.basic = true;
@@ -329,7 +438,7 @@ impl Screen {
                         Err(error) => return Err(error),
                     }
                 }
-                self.review_basic_import(root, &profile, &picked)
+                self.review_basic_import(root, profile, &picked)
             }
         }
     }
@@ -361,13 +470,15 @@ impl Screen {
         let id = word(field(&plan, "id"))?;
         let mut review = Review {
             subject: id.to_owned(),
+            ids: vec![id.to_owned()],
             ..Default::default()
         };
-        let mut text = Vec::new();
-        if plan["replaces"] == true {
+        let mut happens = Vec::new();
+        let replaces = plan["replaces"] == true;
+        if replaces {
             command.push("--replace".into());
             review.title = w.f("Replace {0}?", &[id]);
-            text.push(if plan["same_content"] == true {
+            happens.push(if plan["same_content"] == true {
                 w.f("{0} is installed with the same files.", &[id])
             } else {
                 w.f(
@@ -375,9 +486,9 @@ impl Screen {
                     &[id, field(&plan, "version")],
                 )
             });
-            text.push(w.t("It is not from the mod portal. It would read what the installed one saved (its settings and its data): replace it only if you trust where it came from."));
-            text.push(w.t("What you allowed the installed one is not kept: the game asks again when you turn it on."));
-            text.push(w.t(
+            happens.push(w.t("It is not from the mod portal. It would read what the installed one saved (its settings and its data): replace it only if you trust where it came from."));
+            happens.push(w.t("What you allowed the installed one is not kept: the game asks again when you turn it on."));
+            happens.push(w.t(
                 "It waits for the game to close: the game may have the installed one's files open.",
             ));
             review.keep = w.t("Keep the installed one");
@@ -387,25 +498,19 @@ impl Screen {
             if !field(&plan, "version").is_empty() {
                 review.subtitle = super::words::clean(&format!("v{}", field(&plan, "version")));
             }
-            text.push(w.t("Nothing is installed until you confirm."));
+            happens.push(w.t("Nothing is installed until you confirm."));
             review.go = w.t("Add");
         }
-        if plan["code"] == true {
-            text.push(w.t("It changes the game's code: the next start builds it."));
+        let code = plan["code"] == true;
+        if code {
+            happens.push(w.t("It changes the game's code: the next start builds it."));
         }
         let perms = names(&plan["permissions"]);
         let asks: Vec<String> = perms
             .iter()
             .map(|p| w.permission(p, &self.permissions))
             .collect();
-        let mut happens = text.clone();
-        if !perms.is_empty() {
-            text.push(w.f(
-                "Asks for: {0}.",
-                &[&w.permissions(perms, &self.permissions)],
-            ));
-        } else if plan["replaces"] != true {
-            text.push(w.t("Asks for no permission."));
+        if perms.is_empty() && !replaces {
             happens.push(w.t("Asks for no permission."));
         }
         let what = match kind {
@@ -413,29 +518,57 @@ impl Screen {
             pick::Kind::Folder => w.t("A Longshot mod folder (with mod.toml)."),
             pick::Kind::Zip => w.t("A Longshot mod in a zip (with mod.toml)."),
         };
-        review.parts = self.add_parts(what.clone(), Vec::new(), &happens, asks);
-        text.insert(0, what);
-        review.text = text.join("\n\n");
+        review.parts = self.add_parts(what, Vec::new(), &happens, asks);
+        // (its code accepted with this confirm, the warning said here: never a replacement's, which asks again)
+        if code && !replaces {
+            self.accept_code(&mut review, id, field(&plan, "sha256"), &perms);
+        }
         review.preview = Some((preview, plan));
         review.args = command;
         self.review = Some(review);
         Ok(())
     }
 
+    /// The game's warning for a mod with code of its own in the review that installs it, whose confirm accepts that
+    /// code too (one question per install).
+    fn accept_code(&self, review: &mut Review, id: &str, sha256: &str, permissions: &[&str]) {
+        let w = &self.words;
+        let name = if review.subject.is_empty() {
+            id
+        } else {
+            review.subject.as_str()
+        };
+        let warning = Part::new(
+            w.t("THE GAME'S WARNING"),
+            "text",
+            vec![w.f(
+                "{0} brings code of its own: it changes the game's code, with full access to the running game. Install it only if you trust where it comes from: confirming accepts its code, and the game asks again whenever that code changes.",
+                &[name],
+            )],
+        );
+        review.parts.insert(1.min(review.parts.len()), warning);
+        review.accepts.push(super::trust::Shown {
+            id: id.to_owned(),
+            sha256: sha256.to_owned(),
+            permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
+            imported: false,
+        });
+    }
+
     /// The review of emulator-layout mods: one, or several imported together.
-    fn import_review(&self, mods: &[(String, Vec<&str>, bool)], shown: &str) -> Review {
+    fn import_review(&self, mods: &[Listed], shown: &str) -> Review {
         let w = &self.words;
         let count = mods.len().to_string();
         // (only the folders that are there: most mods have romfs alone)
         let folders = ["romfs", "exefs"]
             .into_iter()
-            .filter(|f| mods.iter().any(|(_, parts, _)| parts.contains(f)))
+            .filter(|f| mods.iter().any(|m| m.parts.contains(f)))
             .collect::<Vec<_>>()
             .join(", ");
         let (title, subject, what) = match mods {
-            [(name, _, _)] => (
-                w.f("Import {0}?", &[name]),
-                name.clone(),
+            [one] => (
+                w.f("Import {0}?", &[&one.name]),
+                one.name.clone(),
                 w.f(
                     "An emulator mod ({0}). It becomes a Longshot mod in this profile.",
                     &[&folders],
@@ -452,16 +585,14 @@ impl Screen {
         };
         let holds: Vec<String> = mods
             .iter()
-            .map(|(name, parts, _)| {
-                super::words::clean(&format!("{name}  ·  {}", parts.join(", ")))
-            })
+            .map(|m| super::words::clean(&format!("{}  ·  {}", m.name, m.parts.join(", "))))
             .collect();
-        let code = mods.iter().any(|(_, parts, _)| parts.contains(&"exefs"));
+        let code = mods.iter().any(|m| m.parts.contains(&"exefs"));
         let mut happens = vec![w.t("Nothing is installed until you confirm.")];
         if code {
             happens.push(w.t("It changes the game's code: the next start builds it."));
         }
-        if mods.iter().any(|(_, _, cheats)| *cheats) {
+        if mods.iter().any(|m| m.cheats) {
             happens.push(w.t("Its cheats are left out: Longshot does not run cheats."));
         }
         let asks = if code {
@@ -470,17 +601,32 @@ impl Screen {
             happens.push(w.t("Asks for no permission."));
             Vec::new()
         };
-        let mut text = vec![what.clone()];
-        text.extend(holds.iter().cloned());
-        text.extend(happens.iter().cloned());
-        if code {
-            text.push(w.f("Asks for: {0}.", &[&asks.join(", ")]));
+        let mut parts = self.add_parts(what, holds, &happens, asks);
+        // (the files the import does not take, said before it, not after: only romfs and exefs become the mod)
+        let left: Vec<String> = mods
+            .iter()
+            .filter(|m| !m.left_out.is_empty())
+            .map(|m| {
+                const SHOWN: usize = 6;
+                let mut names: Vec<String> = m.left_out.iter().take(SHOWN).cloned().collect();
+                if m.left_out.len() > SHOWN {
+                    names.push(w.f("and {0} more", &[&(m.left_out.len() - SHOWN).to_string()]));
+                }
+                let names = names.join(", ");
+                super::words::clean(&if mods.len() == 1 {
+                    names
+                } else {
+                    format!("{}  ·  {names}", m.name)
+                })
+            })
+            .collect();
+        if !left.is_empty() {
+            parts.insert(2.min(parts.len()), Part::new(w.t("LEFT OUT"), "list", left));
         }
         Review {
             title,
             subject,
-            parts: self.add_parts(what, holds, &happens, asks),
-            text: text.join("\n\n"),
+            parts,
             go: w.t("Import"),
             ..Default::default()
         }
@@ -493,22 +639,73 @@ impl Screen {
         profile: &Path,
         picked: pick::Picked,
         installed: &Value,
+        replacing: &[(String, String)],
     ) -> Result<()> {
         let pick::Found::Import { path, mods, .. } = &picked.found else {
             bail!("Choose a mod to add.");
         };
-        self.refuse_existing(profile, mods, Some(installed))?;
+        // (each mod as it is written: its slug and name; an update of one mod keeps the installed one's name, so its id)
+        let mut targets: Vec<(String, String)> = mods
+            .iter()
+            .map(|m| (m.slug.clone(), m.name.clone()))
+            .collect();
+        if let ([target], [(id, name)]) = (targets.as_mut_slice(), replacing) {
+            let slug = super::stable::slug(name);
+            if id.strip_prefix("local/") == Some(slug.as_str()) {
+                *target = (slug, name.clone());
+            }
+        }
+        let overwrites: Vec<String> = targets
+            .iter()
+            .map(|(slug, _)| format!("local/{slug}"))
+            .filter(|id| replacing.iter().any(|(own, _)| own == id))
+            .collect();
+        self.refuse_existing(profile, &targets, Some(installed), &overwrites)?;
         let mut command = args(&["import"]);
         command.push(path.clone().into_os_string());
-        if let [one] = mods.as_slice() {
+        if let [(_, name)] = targets.as_slice() {
             // (the name the player sees: a zip's or the chosen folder's, not a title id's; `=` keeps it one word)
-            command.push(format!("--name={}", one.name).into());
+            command.push(format!("--name={name}").into());
         }
         let listed: Vec<_> = mods
             .iter()
-            .map(|m| (m.name.clone(), emu_parts(m), m.cheats))
+            .zip(&targets)
+            .map(|(emu, (_, name))| Listed {
+                name: name.clone(),
+                ..Listed::of(emu)
+            })
             .collect();
         let mut review = self.import_review(&listed, &picked.shown);
+        // (an emulator mod's exefs is code: its review says so, and its confirm accepts it, one question per import.
+        // Never a replacement's, as with `add`: an update, a GameBanana one too, asks again.
+        // The builder's import reports no content hash, so the grant is matched by its new `local/` id alone: what is
+        // imported is the path read again at confirm and found as reviewed (its stamp), which leaves only the moment
+        // between that reading and the builder's own; for a download that path is the launcher's private staging.)
+        for (_, (slug, _)) in mods
+            .iter()
+            .zip(&targets)
+            .filter(|(m, _)| m.exefs)
+            .filter(|(_, (slug, _))| !overwrites.contains(&format!("local/{slug}")))
+        {
+            self.accept_code(&mut review, &format!("local/{slug}"), "", &["exefs"]);
+            if let Some(shown) = review.accepts.last_mut() {
+                shown.imported = true;
+            }
+        }
+        if !overwrites.is_empty() {
+            let happens = self.words.t("WHAT HAPPENS");
+            if let Some(part) = review.parts.iter_mut().find(|p| p.label == happens) {
+                part.lines.push(self.words.t(
+                    "It waits for the game to close: the game may have the installed one's files open.",
+                ));
+            }
+        }
+        review.ids = targets
+            .iter()
+            .map(|(slug, _)| format!("local/{slug}"))
+            .collect();
+        review.imports = targets;
+        review.overwrites = overwrites;
         review.args = command;
         review.picked = Some((path.clone(), picked.clone()));
         self.review = Some(review);
@@ -527,10 +724,7 @@ impl Screen {
             bail!("Choose a mod to add.");
         };
         let scratch = if *zip {
-            let settings = crate::home::settings(root)?;
-            let base = crate::home::work(root, &settings).join("mod-import");
-            std::fs::create_dir_all(&base)?;
-            let dir = tempfile::tempdir_in(&base)?;
+            let dir = mod_import_stage(root)?;
             pick::unpack(path, dir.path()).map_err(|p| anyhow!(p.say(&w)))?;
             Some(dir)
         } else {
@@ -559,10 +753,7 @@ impl Screen {
             };
             local.push(super::local::review(profile, &source, Some(&emu.name))?);
         }
-        let listed: Vec<_> = mods
-            .iter()
-            .map(|m| (m.name.clone(), emu_parts(m), m.cheats))
-            .collect();
+        let listed: Vec<_> = mods.iter().map(Listed::of).collect();
         let mut review = self.import_review(&listed, &picked.shown);
         review.local = local;
         review.scratch = scratch;
@@ -574,7 +765,12 @@ impl Screen {
     fn review_loose(&mut self, root: &Path, folder: &Path) -> Result<()> {
         let profile = players::current_dir(root)?;
         let import = super::local::review(&profile, folder, None)?;
-        let listed = [(import.name().to_owned(), import.parts(), false)];
+        let listed = [Listed {
+            name: import.name().to_owned(),
+            parts: import.parts(),
+            cheats: false,
+            left_out: Vec::new(),
+        }];
         let mut review = self.import_review(&listed, import.name());
         review.local = vec![import];
         self.review = Some(review);
@@ -650,23 +846,13 @@ impl Screen {
                 line
             })
             .collect();
-        let mut text = if updating {
-            format!(
-                "{} → {version}\n\n{}",
-                field(row, "version"),
-                self.release_details(release)
-            )
-        } else {
-            self.release_details(release)
-        };
         if !installs.is_empty() {
-            text.push_str(&format!("\n\n{}", installs.join("\n")));
             parts.insert(
                 1.min(parts.len()),
                 Part::new(w.t("IT INSTALLS"), "list", installs),
             );
         }
-        self.review = Some(Review {
+        let mut review = Review {
             title: if updating {
                 w.f("Update {0}?", &[name(row)])
             } else {
@@ -678,7 +864,6 @@ impl Screen {
             } else {
                 format!("v{version}")
             }),
-            text,
             parts,
             preview: Some((preview, plan)),
             args: command,
@@ -688,7 +873,18 @@ impl Screen {
                 w.t("Install")
             },
             ..Default::default()
-        });
+        };
+        // (a release whose permissions are of the unsafe tier brings code: its warning is said here, and this confirm
+        // accepts that release's code)
+        if release["unsafe"] == true {
+            self.accept_code(
+                &mut review,
+                field(row, "id"),
+                hash,
+                &names(&release["permissions"]),
+            );
+        }
+        self.review = Some(review);
         Ok(())
     }
 
@@ -710,14 +906,10 @@ impl Screen {
             command.extend(args(&["--accept-key", word(key)?]));
         }
         let mods = names(&found["mods"]);
-        let host = url
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or(url);
+        let host = super::view::host(url);
         self.review = Some(Review {
             title: w.f("Add {0}?", &[name(&found)]),
             subject: name(&found).to_owned(),
-            text: url.to_owned(),
             args: command,
             go: w.t("Add this source"),
             source: Some(super::SourceFound {
@@ -728,6 +920,59 @@ impl Screen {
             ..Default::default()
         });
         Ok(())
+    }
+
+    fn discover(&mut self, root: &Path, first_visit: bool) -> Result<()> {
+        let settings = crate::home::settings(root)?;
+        self.gamebanana_enabled = settings["gameBananaEnabled"] == true;
+        if self.catalog_source == CatalogSource::GameBanana && !self.gamebanana_enabled {
+            self.catalog_source = CatalogSource::All;
+        }
+        self.load(root, Section::Discover)?;
+        self.choosing_default_sources =
+            first_visit && !self.basic && settings["modSourcesChosen"] != true;
+        if self.choosing_default_sources {
+            self.online = None;
+        } else {
+            self.load_online();
+        }
+        Ok(())
+    }
+
+    fn set_default_sources(&mut self, root: &Path, longshot: bool, gamebanana: bool) -> Result<()> {
+        ensure!(
+            self.choosing_default_sources,
+            "Open Add mods to choose the default sources."
+        );
+        let (sources, _) = self.run(root, &args(&["source", "list"]))?;
+        let has_longshot = sources
+            .as_array()
+            .context("The builder returned an unreadable repository list.")?
+            .iter()
+            .any(|source| field(source, "url") == LONGSHOT_MODS);
+        if longshot != has_longshot {
+            let command = if longshot {
+                args(&[
+                    "source",
+                    "add",
+                    LONGSHOT_MODS,
+                    "--yes",
+                    "--accept-key",
+                    LONGSHOT_MODS_KEY,
+                ])
+            } else {
+                args(&["source", "remove", LONGSHOT_MODS])
+            };
+            self.change(root, &command)?;
+        }
+        crate::home::patch_settings(
+            root,
+            &serde_json::json!({
+                "modSourcesChosen": true,
+                "gameBananaEnabled": gamebanana,
+            }),
+        )?;
+        self.discover(root, false)
     }
 
     /// The repositories in a new order, the one at `from` moved to place `to` (the dialog's drag, its keys, or ↑ ↓):
@@ -778,15 +1023,11 @@ impl Screen {
     /// again only from its own repository, one whose files leave the cache stops the build until it is back.
     pub(super) fn review_remove_source(&self, row: &Value, url: &str) -> Review {
         let w = &self.words;
-        let host = url
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next())
-            .unwrap_or(url);
+        let host = super::view::host(url);
         Review {
             title: w.f("Remove {0}?", &[name(row)]),
             subject: name(row).to_owned(),
             subtitle: super::words::clean(host),
-            text: url.to_owned(),
             args: args(&["source", "remove", url]),
             go: w.t("Remove repository"),
             parts: vec![
@@ -826,20 +1067,7 @@ impl Screen {
             .and_then(|h| h.to_str())
             .unwrap_or_default()
             .to_owned();
-        let mut text = format!(
-            "{}\n\nContent SHA-256\n{hash}",
-            super::words::clean(field(row, "warning"))
-        );
         let unsafe_required = names(&row["trust"]["unsafe"]["required"]);
-        if !unsafe_required.is_empty() {
-            text.push_str(&format!(
-                "\n\n{}",
-                w.f(
-                    "Asks for: {0}.",
-                    &[&w.permissions(unsafe_required.iter().copied(), &self.permissions)]
-                )
-            ));
-        }
         let shown = shown_name(row);
         self.review = Some(Review {
             subject: shown.to_owned(),
@@ -877,7 +1105,6 @@ impl Screen {
                 ));
                 parts
             },
-            text,
             args: command,
             keep: w.t("Keep it off"),
             go: w.t("Accept"),
@@ -976,8 +1203,8 @@ impl Screen {
                 "Remove {0}?",
                 &[if id.is_empty() { shown_name(row) } else { id }],
             ),
-            parts: vec![Part::new(w.t("WHAT HAPPENS"), "list", said.clone())],
-            text: said.join(" "),
+            parts: vec![Part::new(w.t("WHAT HAPPENS"), "list", said)],
+            ids: vec![id.to_owned()],
             args: args(&["remove", target]),
             keep: w.t("Keep it"),
             go: w.t("Remove"),
@@ -990,136 +1217,6 @@ impl Screen {
     pub(super) fn act_remove(&mut self, index: usize) -> Result<()> {
         let row = self.rows[index].clone();
         self.review_remove(&row)
-    }
-
-    fn details(&mut self, root: &Path, row: &Value) -> Result<()> {
-        self.showing_details = true;
-        self.details = self.description(row, self.section);
-        if self.section == Section::Discover || !field(row, "source").is_empty() {
-            let (doc, _) = self.run(root, &sourced("details", row)?)?;
-            let w = &self.words;
-            let mut parts = vec![];
-            if !field(&doc, "summary").is_empty() && field(&doc, "summary") != field(row, "summary")
-            {
-                parts.push(field(&doc, "summary").to_owned());
-            }
-            let licences = names(&doc["licences"]);
-            if !licences.is_empty() {
-                parts.push(w.f("Licence: {0}.", &[&licences.join(", ")]));
-            }
-            let vendored: Vec<String> = doc["vendored"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|p| {
-                    format!("{} {}", field(p, "name"), field(p, "version"))
-                        .trim()
-                        .to_owned()
-                })
-                .filter(|p| !p.is_empty())
-                .collect();
-            if !vendored.is_empty() {
-                parts.push(w.f("Brings: {0}.", &[&vendored.join(", ")]));
-            }
-            if let Some(versions) = doc["versions"].as_array() {
-                parts.extend(versions.iter().rev().map(|v| self.release_details(v)));
-            }
-            if let Some(readme) = doc["readme"].as_str() {
-                parts.push(readme.to_owned());
-            }
-            self.details
-                .push_str(&format!("\n\n{}", parts.join("\n\n")));
-            self.detail_parts = self.detail_sections(row, &doc);
-        }
-        Ok(())
-    }
-
-    /// The Details page's sections from `details`: about, the newest release's asks and needs, where it comes from, its
-    /// versions, what it brings and the files it installs, its readme.
-    fn detail_sections(&self, row: &Value, doc: &Value) -> Vec<Part> {
-        let w = &self.words;
-        let mut out = Vec::new();
-        if let Some(about) = super::view::about(&[doc, &doc["manifest"], row]) {
-            out.push(Part::new(w.t("ABOUT"), "text", vec![about]));
-        }
-        let versions: Vec<&Value> = doc["versions"].as_array().into_iter().flatten().collect();
-        let newest = versions
-            .iter()
-            .rev()
-            .find(|v| v["withdrawn"] != true)
-            .copied();
-        if let Some(release) = newest {
-            out.extend(self.release_parts(release));
-        }
-        let mut from = self.discover_parts(row);
-        from.retain(|p| p.label == w.t("FROM"));
-        out.extend(from);
-        if !versions.is_empty() {
-            out.push(Part::new(
-                w.t("VERSIONS"),
-                "chips",
-                versions
-                    .iter()
-                    .rev()
-                    .map(|v| {
-                        let mut t = format!("v{}", field(v, "version"));
-                        if v["prerelease"] == true {
-                            t.push_str(&format!(" · {}", w.t("Pre-release")));
-                        }
-                        t
-                    })
-                    .collect(),
-            ));
-        }
-        let vendored: Vec<String> = doc["vendored"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|p| {
-                format!("{} {}", field(p, "name"), field(p, "version"))
-                    .trim()
-                    .to_owned()
-            })
-            .filter(|p| !p.is_empty())
-            .collect();
-        if !vendored.is_empty() {
-            out.push(Part::new(w.t("IT BRINGS"), "list", vendored));
-        }
-        if let Some(files) = newest.and_then(|r| r["files"].as_array()) {
-            let mut shown: Vec<String> = files
-                .iter()
-                .filter_map(|f| f.as_str().or(f["path"].as_str()).or(f["name"].as_str()))
-                .take(12)
-                .map(str::to_owned)
-                .collect();
-            if files.len() > shown.len() {
-                shown.push(w.f("and {0} more", &[&(files.len() - shown.len()).to_string()]));
-            }
-            if !shown.is_empty() {
-                out.push(Part::new(w.t("FILES IT INSTALLS"), "list", shown));
-            }
-        }
-        // (above the licence, as on the side card)
-        let code = super::view::source_code(doc).or_else(|| super::view::source_code(row));
-        if let Some(link) = self.source_link(code) {
-            let at = out
-                .iter()
-                .position(|p| p.label == w.t("LICENCE"))
-                .unwrap_or(out.len());
-            out.insert(at, link);
-        }
-        let licences = names(&doc["licences"]);
-        if !licences.is_empty() && !out.iter().any(|p| p.label == w.t("LICENCE")) {
-            out.push(Part::new(
-                w.t("LICENCE"),
-                "chips",
-                licences.iter().map(|l| (*l).to_owned()).collect(),
-            ));
-        }
-        if let Some(readme) = doc["readme"].as_str().filter(|r| !r.trim().is_empty()) {
-            out.push(Part::document(w.t("README"), readme));
-        }
-        out
     }
 
     /// Mods switched on by the builder (`enable`), one after another, then the page again.
@@ -1142,11 +1239,7 @@ impl Screen {
             }
         }
         // (the mods already switched on show, whether or not a later one was refused)
-        let selected = field(self.selected(), "id").to_owned();
-        self.load(root, Section::Installed)?;
-        if let Some(i) = self.rows.iter().position(|r| r["id"] == selected.as_str()) {
-            self.select(i);
-        }
+        self.reload_keeping_selection(root, Section::Installed)?;
         failure.map_or(Ok(()), Err)
     }
 
@@ -1162,20 +1255,13 @@ impl Screen {
             self.message.clear();
             self.failed = false;
         }
-        let profile = players::current_dir(root)?;
         if action == "folder" {
-            let dir = profile.join("mods");
+            let dir = players::current_dir(root)?.join("mods");
             std::fs::create_dir_all(&dir)?;
             open::that_detached(dir)?;
             return Ok(());
         }
-        let identity = (
-            profile,
-            game::mod_command(root)
-                .ok()
-                .map(|cmd| PathBuf::from(cmd.get_program()))
-                .unwrap_or_default(),
-        );
+        let identity = identity(root)?;
         if self.identity.as_ref() != Some(&identity) {
             *self = Self {
                 identity: Some(identity),
@@ -1190,13 +1276,7 @@ impl Screen {
                 bail!("The active profile or game version changed. Select the mod again.")
             }
         }
-        if action == "disk-refresh"
-            && (self.review.is_some()
-                || !self.pending_permissions.is_empty()
-                || self.section != Section::Installed
-                || self.showing_details
-                || self.showing_settings)
-        {
+        if action == "disk-refresh" && !self.plain_installed() {
             // (a change on disk must not take a review, a page or a permission question from the player)
             return Ok(());
         }
@@ -1205,44 +1285,81 @@ impl Screen {
             self.review = None;
         }
         match action {
-            "disk-refresh" => {
-                let selected = self
-                    .rows
-                    .get(self.selection)
-                    .map(|r| (r["id"].clone(), r["path"].clone()));
-                self.load(root, Section::Installed)?;
-                if let Some((id, path)) = selected
-                    && let Some(i) = self
-                        .rows
-                        .iter()
-                        .position(|r| r["id"] == id && r["path"] == path)
-                {
-                    self.select(i);
-                }
-                return Ok(());
+            "disk-refresh" => return self.reload_keeping_selection(root, Section::Installed),
+            "installed" => {
+                self.online = None;
+                self.choosing_default_sources = false;
+                return self.load(root, Section::Installed);
             }
-            "installed" => return self.load(root, Section::Installed),
-            "discover" if self.basic => return self.load(root, Section::Installed),
-            "close-sheet" => return self.load(root, Section::Discover),
+            "close-sheet" => {
+                if let CatalogSource::Repository(url) = &self.catalog_source
+                    && self.section == Section::Sources
+                    && !self.rows.iter().any(|row| field(row, "url") == url)
+                {
+                    self.catalog_source = CatalogSource::All;
+                }
+                return self.discover(root, false);
+            }
             "discover" | "search" => {
                 self.query = if action == "search" {
                     entry.to_owned()
                 } else {
+                    self.catalog_source = CatalogSource::All;
                     String::new()
                 };
-                return self.load(root, Section::Discover);
+                return self.discover(root, action == "discover");
+            }
+            "default-sources" => {
+                return self.set_default_sources(
+                    root,
+                    matches!(entry, "both" | "longshot"),
+                    matches!(entry, "both" | "gamebanana"),
+                );
+            }
+            "browse-source" => {
+                ensure!(self.section == Section::Discover, "Open Add mods first.");
+                let index: usize = entry.parse()?;
+                self.catalog_source = self
+                    .catalog_sources()
+                    .into_iter()
+                    .nth(index)
+                    .context("Choose a mod source first.")?
+                    .0;
+                return self.discover(root, false);
+            }
+            "gamebanana-enable" | "gamebanana-disable" => {
+                ensure!(
+                    self.section == Section::Sources,
+                    "Open Manage repositories to change GameBanana."
+                );
+                let enabled = action == "gamebanana-enable";
+                crate::home::patch_settings(
+                    root,
+                    &serde_json::json!({"gameBananaEnabled": enabled}),
+                )?;
+                self.gamebanana_enabled = enabled;
+                if !enabled {
+                    self.online = None;
+                }
+                return Ok(());
             }
             "sources" => return self.load(root, Section::Sources),
-            "more" => return self.load_more(root),
-            "confirm" => return self.confirm(root),
+            "confirm" => {
+                let downloaded = self.review.as_ref().is_some_and(|r| r.download.is_some());
+                self.confirm(root)?;
+                if downloaded && self.message.is_empty() {
+                    self.message = self.words.t("Installed");
+                }
+                return Ok(());
+            }
             "cancel" => return Ok(()),
             "back-to-list" => {
-                self.showing_details = false;
                 self.showing_settings = false;
                 return Ok(());
             }
             "add" => return self.add(root, path.context("Choose a mod to add.")?),
             "add-source" => return self.add_source(root, entry),
+            _ if action.starts_with("online-") => return self.online_action(root, action, entry),
             _ => (),
         }
         let row = self
@@ -1272,7 +1389,6 @@ impl Screen {
                     }
                     return Ok(());
                 }
-                "details" => return self.details(root, &row),
                 _ => bail!("This action needs the builder's full mod tools."),
             }
         }
@@ -1325,6 +1441,10 @@ impl Screen {
             }
             "remove" if self.section == Section::Discover => return self.uninstall(root, id),
             "remove" => self.review_remove(&row)?,
+            // (a mod from GameBanana: its update is GameBanana's, unless a repository has one)
+            "update" if !row["update"]["version"].is_string() && self.origins.contains_key(id) => {
+                return self.update_from_gamebanana(root, id);
+            }
             "install" | "update" => return self.install(root, &row, action == "update"),
             "unpin" => return self.change(root, &args(&["unpin", id])),
             "settings" => {
@@ -1347,22 +1467,36 @@ impl Screen {
                     }
                 }
             }
+            // (a mod that is on but whose code waits for its warning again)
             "allow" => return self.review_code(root, &row),
-            "details" => return self.details(root, &row),
             _ => bail!("Unrecognized mod action."),
         }
         Ok(())
     }
 }
 
-/// An emulator mod's parts, as the review lists them.
-fn emu_parts(emu: &pick::Emu) -> Vec<&'static str> {
-    let mut parts = Vec::new();
-    if emu.romfs {
-        parts.push("romfs");
+/// An emulator mod as its review lists it: its name, its parts, whether it has cheats, and what it leaves out.
+struct Listed {
+    name: String,
+    parts: Vec<&'static str>,
+    cheats: bool,
+    left_out: Vec<String>,
+}
+
+impl Listed {
+    fn of(emu: &pick::Emu) -> Self {
+        let mut parts = Vec::new();
+        if emu.romfs {
+            parts.push("romfs");
+        }
+        if emu.exefs {
+            parts.push("exefs");
+        }
+        Self {
+            name: emu.name.clone(),
+            parts,
+            cheats: emu.cheats,
+            left_out: emu.left_out.clone(),
+        }
     }
-    if emu.exefs {
-        parts.push("exefs");
-    }
-    parts
 }

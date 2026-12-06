@@ -13,7 +13,7 @@ export component RowMenu inherits Rectangle {
     private property <bool> for-save: Shell.row-kind == "save";
     private property <bool> for-mod: Shell.row-kind == "mod";
     private property <bool> update: root.for-version && Game.inspected-index >= 0 && Game.version-rows[Game.inspected-index].update != "";
-    private property <bool> mod-free: !Mods.busy && Mods.review == "";
+    private property <bool> mod-free: Mods.free;
     private property <[Entry]> entries: [
         // (first, and left out for the version or save already selected)
         {
@@ -43,7 +43,6 @@ export component RowMenu inherits Rectangle {
             danger: false
         },
         { command: "export-slot", label: Locale.t("Export"), shown: root.for-save, enabled: !Players.busy, danger: false },
-        { command: "details", label: Locale.t("Details"), shown: root.for-mod, enabled: root.mod-free, danger: false },
         {
             command: "settings",
             label: Locale.t("Settings"),

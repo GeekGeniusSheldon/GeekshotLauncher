@@ -16,7 +16,7 @@ import {
     SidePanel,
     Note,
     Label,
-    Rule,
+    SideFooter,
     ListCard,
     EmptyKind,
 } from "game-controls.slint";
@@ -122,7 +122,8 @@ component SaveItem inherits ListCard {
     // (after the card's Pressable, so they take their own clicks)
     actions := HorizontalLayout {
         x: root.width - self.width - 9px;
-        y: 9px;
+        // (level with the save's name and date, not tucked into the card's corner)
+        y: 18px;
         width: self.preferred-width;
         height: 36px;
         spacing: 5px;
@@ -298,7 +299,8 @@ export component SavePage inherits HorizontalLayout {
                 VerticalLayout {
                     alignment: start;
                     padding-top: Ink.panel-inset(Ink.detail-width(root.width));
-                    padding-bottom: self.padding-top;
+                    // (as far above the footer's line as on Versions; the details have no footer)
+                    padding-bottom: root.details ? self.padding-top : 10px;
                     spacing: 9px;
                     if !root.details && root.has-save: SavePicture {
                         height: root.height < 540px ? 76px : 164px;
@@ -388,13 +390,10 @@ export component SavePage inherits HorizontalLayout {
                 }
             }
 
-            if !root.details && root.has-save: Rule { }
-            if !root.details: VerticalLayout {
-                padding: Ink.panel-inset(Ink.detail-width(root.width));
-                padding-top: root.has-save ? self.padding : 0px;
-                spacing: root.has-save ? 8px : 18px;
-
-                if !root.has-save: Rule { }
+            if !root.details: SideFooter {
+                padding-left: Ink.panel-inset(Ink.detail-width(root.width));
+                padding-right: self.padding-left;
+                padding-bottom: self.padding-left;
 
                 GameAction {
                     text: root.has-save ? Locale.t("Continue from here") : Locale.t("Select new save");

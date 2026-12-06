@@ -16,6 +16,7 @@ import {
     Kicker,
     Label,
     Rule,
+    SideFooter,
     SidePanel,
     Fact,
     PullCard,
@@ -171,6 +172,8 @@ export component VersionsPage inherits Rectangle {
                 PageActionHeader {
                     page-width: root.width;
                     text: Locale.t("Versions");
+                    value: Game.version-rows.length > 0 ? Game.version-rows.length : "";
+                    value-label: self.value + " " + Locale.t("versions");
 
                     add-button := GameAction {
                         private property <int> restore: Shell.restore-focus;
@@ -338,11 +341,7 @@ export component VersionsPage inherits Rectangle {
                     }
                 }
 
-                Rule { }
-
-                VerticalLayout {
-                    padding-top: 8px;
-                    spacing: 10px;
+                SideFooter {
                     GameAction {
                         text: root.has-update ? Locale.t("Update and play") : root.inspected >= 0 ? Locale.t("Play") + " " + root.entry.title : Locale.t("Build Longshot");
                         primary: true;

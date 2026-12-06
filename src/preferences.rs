@@ -208,9 +208,9 @@ fn save(ui: &MainWindow, root: &Path, patch: Value) {
     );
 }
 
-/// Settings › Launcher › View licences: each document, in the order of its list (`ui/settings.slint`). The last two are
-/// OptiScaler's, which Longshot's builder ships with the game (the legal copies go beside its files there): shown here too,
-/// so players can read them
+/// Settings › Launcher › View licences: each document, in the order of its list (`ui/settings.slint`). OptiScaler's two
+/// are the ones Longshot's builder ships with the game (the legal copies go beside its files there): shown here too, so
+/// players can read them. The archive readers' are the launcher's own, for the RAR and 7z mods it unpacks.
 fn bundled_license(index: i32) -> &'static str {
     match index {
         0 => include_str!("../LICENSE"),
@@ -234,6 +234,8 @@ fn bundled_license(index: i32) -> &'static str {
             "this licence is with the game, in its data/licenses/optiscaler folder.\n\n",
             include_str!("../assets/licenses/fakenvapi-MIT.txt"),
         ),
+        7 => include_str!("../assets/licenses/rar-reader-BSD-2-Clause.txt"),
+        8 => include_str!("../assets/licenses/sevenz-rust2-licenses.txt"),
         _ => "",
     }
 }
@@ -483,7 +485,7 @@ mod tests {
             .find(|line| line.contains("\"Longshot Launcher · GPL-3.0-or-later\""))
             .expect("the licence list");
         let listed = list.matches(" · ").count() as i32;
-        assert_eq!(listed, 7);
+        assert_eq!(listed, 9);
         for index in 0..listed {
             assert!(!bundled_license(index).is_empty(), "{index}");
         }

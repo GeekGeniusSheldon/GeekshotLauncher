@@ -142,6 +142,20 @@ export component Rule inherits Rectangle {
     background: Ink.line;
 }
 
+// A side card's footer: a line as wide as its buttons, then the buttons, one under the other. The card's own
+// padding insets both; every side card's footer spaces the same.
+export component SideFooter inherits VerticalLayout {
+    spacing: 8px;
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        padding-bottom: 8px;
+        Rule { }
+    }
+
+    @children
+}
+
 export { SidePanel } from "widgets.slint";
 
 export component Fact inherits Rectangle {

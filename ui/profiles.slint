@@ -17,6 +17,7 @@ import {
     Note,
     Label,
     Rule,
+    SideFooter,
 } from "game-controls.slint";
 
 component ProfileLink inherits Fact {
@@ -236,7 +237,8 @@ export component ProfilePage inherits HorizontalLayout {
                 horizontal-inset: Ink.panel-inset(Ink.detail-width(root.width));
                 VerticalLayout {
                     padding-top: Ink.panel-inset(Ink.detail-width(root.width));
-                    padding-bottom: self.padding-top;
+                    // (as far above the footer's line as on Versions)
+                    padding-bottom: 10px;
                     alignment: start;
                     spacing: 5px;
 
@@ -322,11 +324,10 @@ export component ProfilePage inherits HorizontalLayout {
                 }
             }
 
-            Rule { }
-
-            VerticalLayout {
-                padding: Ink.panel-inset(Ink.detail-width(root.width));
-                spacing: 8px;
+            SideFooter {
+                padding-left: Ink.panel-inset(Ink.detail-width(root.width));
+                padding-right: self.padding-left;
+                padding-bottom: self.padding-left;
 
                 GameAction {
                     constrain-width: true;
@@ -338,7 +339,7 @@ export component ProfilePage inherits HorizontalLayout {
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 8px;
 
                     FooterAction {
                         text: Locale.t("Duplicate");

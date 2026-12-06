@@ -130,20 +130,6 @@ impl Words {
         };
         self.t(key)
     }
-
-    /// Permissions as a confirmation says them, the servers first.
-    pub(super) fn permissions<'a>(
-        &self,
-        list: impl IntoIterator<Item = &'a str>,
-        table: &Permissions,
-    ) -> String {
-        let mut all: Vec<&str> = list.into_iter().collect();
-        all.sort_by_key(|p| !p.starts_with("net"));
-        all.iter()
-            .map(|p| self.permission(p, table))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
 }
 
 fn fill(text: String, args: &[&str]) -> String {

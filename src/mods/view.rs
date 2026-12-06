@@ -1,11 +1,11 @@
 //! What the page shows of the builder's documents: each row, the selected mod's lines, and the list's notes. Every fact is
 //! the builder's (`installed`, `resolve`, `search`, `details`, `permissions`); only the words are the launcher's.
 use super::{
-    Dependency, Part, Screen, Section,
+    CatalogSource, Dependency, Part, Screen, Section,
     builder::{args, field, name, names, word},
 };
 use crate::{MainWindow, ModRow, Mods, RepoCard};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc};
 use std::{ffi::OsString, path::Path};
@@ -161,40 +161,29 @@ impl Screen {
                 .is_some_and(|other| !builtin(other) && loads_last(other) == loads_last(row))
     }
 
-    /// Its safety tag: Built in (Longshot's own), Unsafe (the unsafe tier, hook sites, native code), Review… (its code
-    /// waits for its warning), else none.
+    /// Its safety tag: Built in (Longshot's own), Unsafe (the unsafe tier, hook sites, native code), else none.
     fn safety(&self, row: &Value) -> String {
         let w = &self.words;
         if builtin(row) {
             w.t("Built in")
         } else if unsafe_tier(row) {
             w.t("Unsafe")
-        } else if row["trust"]["asks"] == true {
-            w.t("Review…")
         } else {
             String::new()
         }
     }
 
-    /// What needs the player's eye: the unsafe tier, code waiting for its warning, a refused mod.json, a patch that cannot
-    /// be applied, why the game does not load it (the builder's `why`).
-    fn caution(&self, row: &Value) -> Vec<String> {
+    /// What the player has to act on about an installed mod, a short line each (none: nothing to do): why it will not
+    /// load or does not work, and what it waits for. The side card's status, and the row's problem.
+    pub(super) fn status(&self, row: &Value) -> Vec<String> {
         let w = &self.words;
-        let mut notes = Vec::new();
-        if native(row) {
-            notes.push(w.t("Unsafe, native code: runs as you, with full access to your PC, only for mods whose source you trust."));
-        } else if !builtin(row) && is_sites(&row["manifest"]["sites"]) {
-            notes.push(w.t("Unsafe: full access to the running game, only for mods you trust. Its own hook sites (sites.toml), built into the game."));
-        }
-        let missing = names(&row["trust"]["unsafe"]["missing"]);
-        if !missing.is_empty() {
-            notes.push(w.f(
-                "It needs what you have not granted: {0}.",
-                &[&missing.join(", ")],
-            ));
-        }
-        if row["trust"]["asks"] == true {
-            notes.push(w.t("Changes the game's code. Off until you accept its warning."));
+        let mut lines = Vec::new();
+        let id = field(row, "id");
+        let state = field(row, "state");
+        if state == "missing" {
+            lines.push(
+                w.t("Its files are not there: install it again, or remove it from this profile."),
+            );
         }
         let problem = &row["manifest_problem"];
         if let Some(bad) = problem["text"].as_str() {
@@ -204,100 +193,89 @@ impl Screen {
             } else {
                 format!("{at}: {bad}")
             };
-            notes.push(w.f(
+            lines.push(w.f(
                 "Its mod.json cannot be read ({0}), so it is a local mod by its folder's name.",
                 &[&said],
             ));
         }
+        if row["trust"]["asks"] == true {
+            lines.push(w.t("Off until you accept its warning."));
+        }
+        let missing = names(&row["trust"]["unsafe"]["missing"]);
+        if !missing.is_empty() {
+            lines.push(w.f(
+                "It needs what you have not granted: {0}.",
+                &[&missing.join(", ")],
+            ));
+        }
         let build = &row["build"];
         if count(&build["exefs"]["bad"]) > 0 {
-            notes.push(
+            lines.push(
                 build["exefs"]["note"]
                     .as_str()
                     .map_or_else(|| w.t("A code patch cannot be applied."), str::to_owned),
             );
         }
-        if field(row, "state") == "broken" && problem["text"].is_null() {
-            let why = field(row, "why");
-            if !why.is_empty() {
-                notes.push(why.to_owned());
-            }
+        if state == "broken" && problem["text"].is_null() && !field(row, "why").is_empty() {
+            lines.push(field(row, "why").to_owned());
         }
-        if field(row, "state") == "missing" {
-            notes.push(
-                w.t("Its files are not there: install it again, or remove it from this profile."),
-            );
-        }
-        notes
-    }
-
-    /// How its code stands against the build (`build`: what the last build put in).
-    fn build_note(&self, row: &Value) -> Vec<String> {
-        let w = &self.words;
-        let mut notes = Vec::new();
-        if has_code(row) {
-            notes.push(w.t("Built into the game: takes effect after the next build."));
-        }
-        let b = &row["build"];
-        if b.is_object() {
-            let is_on = row["on"] == true;
-            let waiting = count(&b["exefs"]["waiting"]) as usize;
-            if is_on && waiting > 0 {
-                notes.push(w.p(
-                    waiting,
-                    "1 code patch is not in the game yet: build this version again to apply it.",
-                    "{0} code patches are not in the game yet: build this version again to apply them.",
-                    &[],
-                ));
-            } else if !is_on && waiting > 0 {
-                notes.push(w.t("Its code patches are not applied while it is off."));
+        if on(row) {
+            // (code that waits for a build is said as what applies it, not as the resolver's reason)
+            let waits = build["needs_build"] == true || count(&build["exefs"]["waiting"]) > 0;
+            if waits {
+                lines.push(w.t("Waiting for a rebuild: Update on the home page applies it."));
+            } else if let Some(off) = self.off_of(id) {
+                lines.push(w.f("It will not load: {0}", &[field(off, "text")]));
             }
-            if !is_on && count(&b["exefs"]["built"]) > 0 {
-                notes.push(w.t("Its code stays in the game until it is built again."));
+            for need in self.needs_of(id) {
+                let dep = &need["dep"];
+                if field(dep, "id").starts_with("system/")
+                    && !required(dep)
+                    && field(need, "state") != "loads"
+                {
+                    lines.push(w.f(
+                        "It runs without {0}, which does not run: its calls to it are refused (not-running).",
+                        &[field(dep, "id")],
+                    ));
+                }
             }
-            if is_on && field(b, "code") == "built" && b["needs_build"] != true {
-                notes.push(w.t("Its code patches are in this build."));
-            }
-            let other = count(&b["exefs"]["other"]) as usize;
-            if other > 0 {
-                notes.push(w.p(
-                    other,
-                    "1 code patch is for another version of the game.",
-                    "{0} code patches are for another version of the game.",
-                    &[],
-                ));
-            }
-            if field(b, "code") == "left" && !field(b, "held").is_empty() {
-                notes.push(field(b, "held").to_owned());
-            }
+        } else if row["trust"]["asks"] != true && count(&build["exefs"]["built"]) > 0 {
+            lines.push(w.t("Its code stays in the game until it is built again."));
         }
-        notes
-    }
-
-    /// Why it will not load at the next start, and the system mods it runs without (`resolve`).
-    fn deps_note(&self, row: &Value) -> Vec<String> {
-        let w = &self.words;
-        let mut notes = Vec::new();
-        if !on(row) {
-            return notes;
+        let other = count(&build["exefs"]["other"]) as usize;
+        if other > 0 {
+            lines.push(w.p(
+                other,
+                "1 code patch is for another version of the game.",
+                "{0} code patches are for another version of the game.",
+                &[],
+            ));
         }
-        let id = field(row, "id");
-        if let Some(off) = self.off_of(id) {
-            notes.push(w.f("It will not load: {0}", &[field(off, "text")]));
+        if field(build, "code") == "left" && !field(build, "held").is_empty() {
+            lines.push(field(build, "held").to_owned());
         }
-        for need in self.needs_of(id) {
-            let dep = &need["dep"];
-            if field(dep, "id").starts_with("system/")
-                && !required(dep)
-                && field(need, "state") != "loads"
-            {
-                notes.push(w.f(
-                    "It runs without {0}, which does not run: its calls to it are refused (not-running).",
-                    &[field(dep, "id")],
+        if builtin(row) && !always_on(row) && row["on"] != true {
+            let by: Vec<&str> = self.resolution["needs"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, needs)| {
+                    needs
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|n| n["dep"]["id"] == id && required(&n["dep"]))
+                })
+                .map(|(k, _)| k.as_str())
+                .collect();
+            if !by.is_empty() {
+                lines.push(w.f(
+                    "Needed by {0}, which will not load while it is off.",
+                    &[&by.join(", ")],
                 ));
             }
         }
-        notes
+        lines
     }
 
     pub(super) fn off_of(&self, id: &str) -> Option<&Value> {
@@ -314,72 +292,6 @@ impl Screen {
             .into_iter()
             .flatten()
             .collect()
-    }
-
-    /// An installed mod's lines for the side card.
-    pub(super) fn installed_detail(&self, row: &Value) -> String {
-        let w = &self.words;
-        let mut lines = vec![self.describe(row)];
-        if row["system"] == true {
-            lines.push(if always_on(row) {
-                w.t("Required: always on.")
-            } else {
-                field(row, "why").to_owned()
-            });
-            let id = field(row, "id");
-            if row["on"] != true {
-                let by: Vec<&str> = self.resolution["needs"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, needs)| {
-                        needs
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .any(|n| n["dep"]["id"] == id && required(&n["dep"]))
-                    })
-                    .map(|(k, _)| k.as_str())
-                    .collect();
-                if !by.is_empty() {
-                    lines.push(w.f(
-                        "Needed by {0}, which will not load while it is off.",
-                        &[&by.join(", ")],
-                    ));
-                }
-            }
-        }
-        lines.push(self.caution(row).join(" "));
-        if row["trust"]["asks"] != true {
-            lines.push(self.build_note(row).join(" "));
-        }
-        lines.push(self.deps_note(row).join(" "));
-        let reads = names(&row["manifest"]["reads"]);
-        if !reads.is_empty() {
-            let reads: Vec<String> = reads.iter().map(|r| r.replace(':', " › ")).collect();
-            lines.push(w.f(
-                "Reads, never changes, these settings of other mods: {0}.",
-                &[&reads.join(", ")],
-            ));
-        }
-        let asks = names(&row["manifest"]["permissions"]["required"]);
-        if !asks.is_empty() {
-            lines.push(w.f("Asks for: {0}.", &[&w.permissions(asks, &self.permissions)]));
-        }
-        if let Some(version) = row["update"]["version"].as_str() {
-            let from = field(row, "source");
-            let update = w.f("Update to {0}", &[version]);
-            lines.push(if from.is_empty() {
-                update
-            } else {
-                format!("{update}. {}", w.f("From {0}.", &[from]))
-            });
-        }
-        if let Some(pinned) = row["pinned"].as_str() {
-            lines.push(w.f("Pinned to {0} in this profile.", &[pinned]));
-        }
-        lines.retain(|l| !l.trim().is_empty());
-        lines.join("\n\n")
     }
 
     /// A row of Discover.
@@ -515,21 +427,57 @@ impl Screen {
         parts
     }
 
-    /// An installed mod's side card: what it is (its manifest's description), the page's lines about it, where its
-    /// source is, its licence.
+    /// An installed mod's side card under its name: what to act on (a short status), what it is (its own description, else
+    /// its GameBanana page's), what it asks for, then a muted note of the rest, where its source is and its licence.
     pub(super) fn installed_parts(&self, row: &Value) -> Vec<Part> {
         let w = &self.words;
         let mut parts = Vec::new();
+        let status = self.status(row);
+        if !status.is_empty() {
+            parts.push(Part::new(String::new(), "status", status));
+        }
+        let origin = self.origin_of(row);
         if let Some(about) = about(&[&row["manifest"], row]) {
             parts.push(Part::new(w.t("ABOUT"), "text", vec![about]));
+        } else if let Some(origin) = origin.filter(|o| !o.description.is_empty()) {
+            parts.push(Part::document(w.t("ABOUT"), &origin.description));
         }
-        let detail = self.installed_detail(row);
-        parts.push(Part::new(
-            String::new(),
-            "text",
-            detail.split("\n\n").map(str::to_owned).collect(),
-        ));
-        parts.extend(self.source_link(source_code(row)));
+        let mut asks = names(&row["manifest"]["permissions"]["required"]);
+        if !asks.is_empty() {
+            asks.sort_by_key(|p| !p.starts_with("net"));
+            // (each as a chip: its first sentence; a risk it states is the Unsafe tag's)
+            let chips = asks
+                .iter()
+                .map(|p| {
+                    let said = w.permission(p, &self.permissions);
+                    upper_first(said.split(". ").next().unwrap_or(&said))
+                })
+                .collect();
+            parts.push(Part::new(w.t("IT ASKS FOR"), "tags", chips));
+        }
+        let mut notes = Vec::new();
+        if always_on(row) {
+            notes.push(w.t("Required: always on."));
+        } else if builtin(row) && field(row, "state") != "broken" && !field(row, "why").is_empty() {
+            notes.push(field(row, "why").to_owned());
+        }
+        let reads = names(&row["manifest"]["reads"]);
+        if !reads.is_empty() {
+            let reads: Vec<String> = reads.iter().map(|r| r.replace(':', " › ")).collect();
+            notes.push(w.f(
+                "Reads, never changes, these settings of other mods: {0}.",
+                &[&reads.join(", ")],
+            ));
+        }
+        if let Some(pinned) = row["pinned"].as_str() {
+            notes.push(w.f("Pinned to {0} in this profile.", &[pinned]));
+        }
+        if !notes.is_empty() {
+            parts.push(Part::new(String::new(), "note", notes));
+        }
+        if origin.is_none() {
+            parts.extend(self.source_link(source_code(row)));
+        }
         if let Some(licence) = row["manifest"]["licence"]
             .as_str()
             .or(row["licence"].as_str())
@@ -537,6 +485,46 @@ impl Screen {
             parts.push(Part::new(w.t("LICENCE"), "chips", vec![licence.to_owned()]));
         }
         parts
+    }
+
+    /// Where an installed mod came from, when it is a GameBanana download (Installed's rows only).
+    pub(super) fn origin_of(&self, row: &Value) -> Option<&super::origin::Origin> {
+        if self.section != Section::Installed {
+            return None;
+        }
+        self.origins.get(field(row, "id"))
+    }
+
+    /// This profile's GameBanana origins read again, with the pictures the cache has; and whether GameBanana is on.
+    pub(super) fn load_origins(&mut self, root: &Path) {
+        if let Ok(settings) = crate::home::settings(root) {
+            self.gamebanana_enabled = settings["gameBananaEnabled"] == true;
+        }
+        let profile = match &self.identity {
+            Some((profile, _)) => Some(profile.clone()),
+            None => crate::players::current_dir(root).ok(),
+        };
+        self.origins = profile.map_or_else(Default::default, |p| super::origin::read(root, &p));
+        for id in self.origins.values().map(|o| o.gamebanana) {
+            if !self.origin_pictures.contains_key(&id)
+                && let Some(pixels) = super::origin::picture(root, id)
+            {
+                self.origin_pictures.insert(id, pixels);
+            }
+        }
+    }
+
+    /// Where the side card says a mod is from: GameBanana, its repository, or a file (a built-in mod says nothing).
+    fn source_name(&self, row: &Value) -> String {
+        if builtin(row) {
+            String::new()
+        } else if self.origin_of(row).is_some() {
+            "GameBanana".to_owned()
+        } else if !field(row, "source").is_empty() {
+            self.source_label(field(row, "source"))
+        } else {
+            self.words.t("Added from a file")
+        }
     }
 
     /// The SOURCE CODE section: a link the player opens in the browser, when the mod gives an https:// address.
@@ -549,96 +537,32 @@ impl Screen {
         ))
     }
 
-    /// One release of `mod details`: its version, what it asks for in the permissions' words, its fit, where it comes from.
-    pub(super) fn release_details(&self, release: &Value) -> String {
-        let w = &self.words;
-        let mut title = field(release, "version").to_owned();
-        if release["prerelease"] == true {
-            title.push_str(&format!(" · {}", w.t("Pre-release")));
-        }
-        if release["unsafe"] == true {
-            title.push_str(&format!(" · {}", w.t("Unsafe")));
-        } else if release["replaces_game_files"] == true {
-            title.push_str(&format!(" · {}", w.t("Replaces game files")));
-        }
-        let mut lines = vec![title];
-        let permissions = names(&release["permissions"]);
-        lines.push(if permissions.is_empty() {
-            w.t("Asks for no permission.")
-        } else {
-            w.f(
-                "Asks for: {0}.",
-                &[&w.permissions(permissions, &self.permissions)],
-            )
-        });
-        let dependencies = names(&release["dependencies"]);
-        if !dependencies.is_empty() {
-            lines.push(w.f("Needs: {0}.", &[&dependencies.join(", ")]));
-        }
-        if release["fits"] == false {
-            lines.push(w.t("Does not run on this version of the game."));
-        }
-        if release["withdrawn"] == true {
-            lines.push(w.t("Withdrawn: never installed, updated to or taken as a dependency."));
-        }
-        if let Some(licence) = release["licence"].as_str() {
-            lines.push(licence.to_owned());
-        }
-        lines.join("\n")
-    }
-
-    /// Under the list: the list file's state, the folders left out by name, the load order, what will not load, the build.
+    /// Under the list: what will not load, and whether the build must run again.
     pub(super) fn page_notes(&self) -> String {
         let w = &self.words;
         if self.section != Section::Installed {
             return String::new();
         }
+        // (only what the player acts on: a mod that will not load says why on its own row)
         let mut notes = Vec::new();
-        let list = &self.installed["list"];
-        if field(list, "state") == "not-a-list" {
-            notes.push(w.t("This profile's list cannot be read as a list of mods, so every mod is on. The next change writes a new list."));
-        }
-        let old: Vec<&str> = names(&list["old_lists"])
-            .into_iter()
-            .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p))
-            .collect();
-        if !old.is_empty() {
-            notes.push(w.f(
-                "The game folder still has lists from before profiles ({0}): neither the game nor the build reads them.",
-                &[&old.join(", ")],
-            ));
-        }
-        let skipped: Vec<&str> = self.installed["skipped"]
+        // (one only waiting for a build is not counted: the rebuild line below says it)
+        let off = self.resolution["off"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|s| {
-                let p = field(s, "path").trim_end_matches(['/', '\\']);
-                p.rsplit(['/', '\\']).next().unwrap_or(p)
+            .filter(|o| {
+                !self
+                    .rows
+                    .iter()
+                    .any(|r| r["id"] == o["id"] && r["build"]["needs_build"] == true)
             })
-            .collect();
-        if !skipped.is_empty() {
-            notes.push(w.f(
-                "Left out by their names (starting with - or _): {0}.",
-                &[&skipped.join(", ")],
-            ));
-        }
-        let off: Vec<&str> = self.resolution["off"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|o| field(o, "text"))
-            .collect();
-        if !off.is_empty() {
-            notes.push(format!(
-                "{} {}",
-                w.p(
-                    off.len(),
-                    "1 mod that is on will not load: the game starts without it.",
-                    "{0} mods that are on will not load: the game starts without them.",
-                    &[],
-                ),
-                off.join(" ")
+            .count();
+        if off > 0 {
+            notes.push(w.p(
+                off,
+                "1 mod that is on will not load.",
+                "{0} mods that are on will not load.",
+                &[],
             ));
         }
         if self.code_changed
@@ -647,7 +571,9 @@ impl Screen {
                 .iter()
                 .any(|m| m["on"] == true && m["build"]["needs_build"] == true)
         {
-            notes.push(w.t("A mod that changes the game's code was added, switched or moved. Its code is built into the game: build this version again (Update, or Build another version, on the home page) for it to take effect."));
+            notes.push(w.t(
+                "Code mods changed: rebuild this version (Update on the home page) to apply them.",
+            ));
         }
         notes.join("\n")
     }
@@ -656,11 +582,8 @@ impl Screen {
         self.selection = index;
         self.review = None;
         self.pending_permissions.clear();
-        self.details.clear();
-        self.showing_details = false;
         self.showing_settings = false;
         self.settings.clear();
-        self.detail_parts.clear();
         let id = field(self.selected(), "id").to_owned();
         self.dependency = self
             .switch_on
@@ -684,6 +607,32 @@ impl Screen {
                     && !field(&n["dep"], "id").starts_with("system/")
             })
             .map(|n| field(&n["dep"], "id").to_owned())
+    }
+
+    /// The section read again, and the mod that was selected selected again (by its id and path).
+    pub(super) fn reload_keeping_selection(&mut self, root: &Path, section: Section) -> Result<()> {
+        let selected = self.selected_key();
+        self.load(root, section)?;
+        self.reselect(selected);
+        Ok(())
+    }
+
+    /// The selected row's id and path, to find it again after a reload.
+    pub(super) fn selected_key(&self) -> Option<(Value, Value)> {
+        self.rows
+            .get(self.selection)
+            .map(|r| (r["id"].clone(), r["path"].clone()))
+    }
+
+    pub(super) fn reselect(&mut self, key: Option<(Value, Value)>) {
+        if let Some((id, path)) = key
+            && let Some(i) = self
+                .rows
+                .iter()
+                .position(|r| r["id"] == id && r["path"] == path)
+        {
+            self.select(i);
+        }
     }
 
     pub(super) fn category(&mut self, index: usize) {
@@ -711,6 +660,9 @@ impl Screen {
     fn search_command(&self, page: usize) -> Vec<OsString> {
         let mut cmd = args(&["search", "--fits", "--per-page", "100", "--page"]);
         cmd.push(page.to_string().into());
+        if let CatalogSource::Repository(url) = &self.catalog_source {
+            cmd.extend(args(&["--source", url]));
+        }
         let words: Vec<&str> = self
             .query
             .split_whitespace()
@@ -723,14 +675,41 @@ impl Screen {
         cmd
     }
 
-    /// The next page of Discover's results, added to the ones shown (the category and the selection kept).
-    pub(super) fn load_more(&mut self, root: &Path) -> Result<()> {
-        ensure!(
-            self.section == Section::Discover && self.catalog.len() < self.total,
-            "There are no more mods to show."
-        );
+    /// What the next page of Discover's results asks the builder, and its page, when there are more.
+    pub(super) fn more_request(&self) -> Option<(Vec<OsString>, usize)> {
         let next = self.page + 1;
-        let (data, _) = self.run(root, &self.search_command(next))?;
+        (self.section == Section::Discover && self.catalog.len() < self.total)
+            .then(|| (self.search_command(next), next))
+    }
+
+    /// The next page of Discover's results, read here (the page waits for it).
+    #[cfg(test)]
+    pub(super) fn load_more(&mut self, root: &Path) -> Result<()> {
+        let (command, next) = self
+            .more_request()
+            .context("There are no more mods to show.")?;
+        let (data, _) = self.run(root, &command)?;
+        self.take_more(next, &data)
+    }
+
+    /// A next page read in the background ([`Screen::more_request`]): added, or its failure said. Whether it failed.
+    pub(super) fn more_read(&mut self, page: usize, data: Result<Value>) -> bool {
+        // (the catalog was read again meanwhile)
+        if self.section != Section::Discover || self.page + 1 != page {
+            return false;
+        }
+        match data.and_then(|data| self.take_more(page, &data)) {
+            Ok(()) => false,
+            Err(error) => {
+                self.message = self.say(&error);
+                self.failed = true;
+                true
+            }
+        }
+    }
+
+    /// Discover's next page, added to the results shown (the category and the selection kept).
+    fn take_more(&mut self, next: usize, data: &Value) -> Result<()> {
         let more = data["mods"]
             .as_array()
             .context("The builder returned an unreadable mod list.")?;
@@ -742,6 +721,7 @@ impl Screen {
         self.page = next;
         self.total = data["total"].as_u64().map_or(self.total, |t| t as usize);
         self.catalog.extend(more.iter().cloned());
+        self.load_catalog_icons();
         let (selection, category) = (self.selection, self.category);
         self.category(category);
         self.select(selection.min(self.rows.len().saturating_sub(1)));
@@ -752,6 +732,7 @@ impl Screen {
         self.section = section;
         self.rows.clear();
         self.catalog.clear();
+        self.catalog_icons.clear();
         self.categories.clear();
         self.category = 0;
         self.switch_on.clear();
@@ -763,22 +744,31 @@ impl Screen {
         {
             self.permissions = super::words::Permissions::parse(&table);
         }
+        if section != Section::Sources {
+            self.load_origins(root);
+        }
         let cmd = match section {
             Section::Installed => args(&["installed"]),
             Section::Discover => self.search_command(0),
             Section::Sources => args(&["source", "list"]),
         };
-        let (data, notes) = match self.run(root, &cmd) {
+        let response =
+            if section == Section::Discover && self.catalog_source == CatalogSource::GameBanana {
+                Ok((serde_json::json!({"mods": []}), String::new()))
+            } else {
+                self.run(root, &cmd)
+            };
+        let (data, notes) = match response {
             Ok(reply) => {
                 self.basic = false;
                 reply
             }
             Err(e) if e.is::<super::builder::MissingTools>() => {
                 self.basic = true;
-                if section == Section::Installed {
-                    self.rows = super::local::installed_rows(&crate::players::current_dir(root)?)?;
-                } else {
+                if section == Section::Sources {
                     self.section = Section::Installed;
+                }
+                if self.section == Section::Installed {
                     self.rows = super::local::installed_rows(&crate::players::current_dir(root)?)?;
                 }
                 return Ok(());
@@ -801,14 +791,13 @@ impl Screen {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| (field(s, "url").to_owned(), name(s).to_owned()))
+                .map(|s| (field(s, "url").to_owned(), field(s, "name").to_owned()))
                 .collect();
         }
         // (the builder's notes repeat its rows as text: the page shows the rows)
         let _ = notes;
         match section {
             Section::Installed => {
-                self.installed = data;
                 self.profile_mods = self.rows.clone();
                 // (once the builder says what needs a build, the page says no more than it does)
                 if self
@@ -839,9 +828,16 @@ impl Screen {
                     self.profile_mods = own["mods"].as_array().cloned().unwrap_or_default();
                 }
                 self.catalog = self.rows.clone();
+                self.load_catalog_icons();
                 self.categories.push(self.words.t("All categories"));
                 let mut available = std::collections::BTreeSet::new();
-                if let Ok((tags, _)) = self.run(root, &args(&["tags"])) {
+                let mut tags_command = args(&["tags"]);
+                if let CatalogSource::Repository(url) = &self.catalog_source {
+                    tags_command.extend(args(&["--source", url]));
+                }
+                if self.catalog_source != CatalogSource::GameBanana
+                    && let Ok((tags, _)) = self.run(root, &tags_command)
+                {
                     for key in ["categories", "tags"] {
                         for t in tags[key].as_array().into_iter().flatten() {
                             available.insert(field(t, "name").to_owned());
@@ -923,6 +919,8 @@ impl Screen {
     pub(super) fn paint(&self, ui: &MainWindow) {
         let w = &self.words;
         let m = ui.global::<Mods>();
+        self.paint_online(ui);
+        m.set_choosing_default_sources(self.choosing_default_sources);
         m.set_basic(self.basic);
         // (the repositories are a sheet over Discover: the page under it keeps what it showed)
         m.set_sheet_open(self.section == Section::Sources);
@@ -942,6 +940,19 @@ impl Screen {
         }
         m.set_section(self.section.name().into());
         m.set_has_sources(!self.source_names.is_empty());
+        let sources = self.catalog_sources();
+        let index = sources
+            .iter()
+            .position(|(source, _)| source == &self.catalog_source)
+            .unwrap_or_default();
+        m.set_source_options(ModelRc::from(
+            sources
+                .into_iter()
+                .map(|(_, label)| slint::SharedString::from(label))
+                .collect::<Vec<_>>()
+                .as_slice(),
+        ));
+        m.set_source_index(index as i32);
         m.set_can_load_more(self.section == Section::Discover && self.catalog.len() < self.total);
         m.set_categories(ModelRc::from(
             self.categories
@@ -978,7 +989,28 @@ impl Screen {
             }
             .into(),
         );
-        m.set_selected_author(field(&row["manifest"], "author").into());
+        let origin = self.origin_of(row);
+        m.set_selected_byline(
+            byline(
+                w,
+                Some(field(&row["manifest"], "author"))
+                    .filter(|a| !a.is_empty())
+                    .or(origin.map(|o| o.author.as_str()))
+                    .unwrap_or(""),
+                origin
+                    .map(|o| o.version.as_str())
+                    .filter(|v| !v.is_empty())
+                    .or(row["version"].as_str())
+                    .or(row["latest"]["version"].as_str())
+                    .unwrap_or(""),
+                &if self.section == Section::Installed && !row.is_null() {
+                    self.source_name(row)
+                } else {
+                    String::new()
+                },
+            )
+            .into(),
+        );
         m.set_selected_system(row["system"] == true);
         m.set_selected_tags(ModelRc::from(
             match self.section {
@@ -1022,7 +1054,6 @@ impl Screen {
                 .position(loads_last)
                 .unwrap_or(own) as i32,
         );
-        m.set_any_last(self.section == Section::Installed && self.rows.iter().any(loads_last));
         m.set_own_place(if builtin(row) {
             0
         } else {
@@ -1031,36 +1062,20 @@ impl Screen {
         m.set_can_earlier(self.can_move(self.selection.checked_sub(1)));
         m.set_can_later(self.can_move(self.selection.checked_add(1)));
         m.set_selected_pinned(row["pinned"].is_string());
-        let needs = row["manifest"]["dependencies"].as_array().map(|deps| {
-            deps.iter()
-                .filter(|d| required(d))
-                .map(|d| field(d, "id"))
-                .collect::<Vec<_>>()
-        });
-        m.set_selected_needs(
-            needs
-                .map_or_else(String::new, |ids| {
-                    if ids.is_empty() {
-                        w.t("Nothing else")
-                    } else {
-                        ids.join(", ")
-                    }
-                })
-                .into(),
-        );
+        // (only what it needs: a mod that needs nothing else says nothing)
+        let needs: Vec<&str> = row["manifest"]["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| required(d))
+            .map(|d| field(d, "id"))
+            .collect();
+        m.set_selected_needs(needs.join(", ").into());
         m.set_needs_import(row["loose"] == true);
-        m.set_selected_version(
-            row["version"]
-                .as_str()
-                .or(row["latest"]["version"].as_str())
-                .unwrap_or("")
-                .into(),
-        );
-        m.set_update_version(field(&row["update"], "version").into());
-        m.set_can_allow(
-            row["trust"]["asks"] == true
-                && !field(row, "code_hash").is_empty()
-                && row["warning"].is_string(),
+        m.set_update_version(shown_version(&self.update_of(row)).into());
+        // (a mod that is on but whose code waits for its warning again: its side card's button says Allow)
+        m.set_asks_again(
+            mine.is_some_and(|r| on(r) && r["trust"]["asks"] == true && r["warning"].is_string()),
         );
         let settings = mine
             .and_then(|r| r["manifest"]["settings"].as_array())
@@ -1083,21 +1098,19 @@ impl Screen {
             }
             .into(),
         );
-        m.set_showing_details(self.showing_details);
         m.set_showing_settings(self.showing_settings);
         m.set_settings(ModelRc::from(self.setting_rows().as_slice()));
-        m.set_full_detail(self.details.as_str().into());
         let text = if row.is_null() {
             match self.section {
                 Section::Installed if self.basic => w.t("Add an extracted folder containing romfs or exefs. Before building with an ExeFS patch, the launcher asks for your approval."),
-                Section::Installed => w.t("Discover mods from the repositories you follow, or add a .zip, .lsmod or mod folder from your computer."),
+                Section::Installed => w.t("Discover mods from the repositories you follow, or add a .zip, .rar, .7z, .lsmod or mod folder from your computer."),
                 Section::Sources => {
                     w.t("Add the address of a mod repository to inspect its contents and signing key.")
                 }
                 _ => w.t("Choose a mod to see its details."),
             }
         } else if self.section == Section::Installed {
-            self.installed_detail(row)
+            String::new()
         } else {
             self.description(row, self.section)
         };
@@ -1111,11 +1124,25 @@ impl Screen {
         } else {
             Vec::new()
         }));
-        m.set_detail_parts(parts_model(&self.detail_parts));
+        self.paint_online_selection(ui);
         m.set_notes(self.page_notes().into());
         self.paint_review(ui);
         m.set_status(self.message.as_str().into());
         m.set_status_error(self.failed && !self.message.is_empty());
+    }
+
+    pub(super) fn catalog_sources(&self) -> Vec<(CatalogSource, String)> {
+        let mut sources = vec![(CatalogSource::All, self.words.t("All repositories"))];
+        sources.extend(self.source_names.iter().map(|(url, _)| {
+            (
+                CatalogSource::Repository(url.clone()),
+                self.source_label(url),
+            )
+        }));
+        if self.gamebanana_enabled {
+            sources.push((CatalogSource::GameBanana, "GameBanana".to_owned()));
+        }
+        sources
     }
 
     fn paint_review(&self, ui: &MainWindow) {
@@ -1123,12 +1150,7 @@ impl Screen {
         let m = ui.global::<Mods>();
         let review = self.review.as_ref();
         let permissions = !self.pending_permissions.is_empty();
-        let text = if permissions {
-            super::trust::descriptions(&self.pending_permissions)
-        } else {
-            review.map_or_else(String::new, |r| r.text.clone())
-        };
-        m.set_review(text.as_str().into());
+        m.set_review_open(permissions || review.is_some());
         let review = review.filter(|_| !permissions);
         m.set_review_title(if permissions {
             w.t("Allow mod permissions?").into()
@@ -1165,16 +1187,39 @@ impl Screen {
                 }
                 parts
             }
-            Some(r) if !r.parts.is_empty() => r.parts.clone(),
-            _ => vec![Part::new(
-                String::new(),
-                "text",
-                text.split("\n\n")
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-            )],
+            Some(r) => r.parts.clone(),
+            // (each mod: what it is, one plain sentence, the permissions as chips, its content's hash small at the end)
+            None => {
+                let mut parts = vec![Part::new(
+                    String::new(),
+                    "text",
+                    vec![w.p(
+                        self.pending_permissions.len(),
+                        "This mod brings its own code, with full access to the running game. Allow it only if you trust where it came from: you are asked again whenever its code changes.",
+                        "These mods bring their own code, with full access to the running game. Allow them only if you trust where they came from: you are asked again whenever their code changes.",
+                        &[],
+                    )],
+                )];
+                for grant in &self.pending_permissions {
+                    let (id, permissions, hash) = grant.facts();
+                    let label = format!("{}   ·   {}", super::words::clean(grant.name()), id);
+                    parts.push(Part::new(
+                        label,
+                        "chips",
+                        permissions
+                            .iter()
+                            .map(|p| w.permission(p, &self.permissions))
+                            .collect(),
+                    ));
+                    let short: String = hash.chars().take(16).collect();
+                    parts.push(Part::new(
+                        String::new(),
+                        "note",
+                        vec![format!("SHA-256 {short}…")],
+                    ));
+                }
+                parts
+            }
         };
         m.set_review_parts(parts_model(&parts));
         m.set_review_subtitle(
@@ -1203,23 +1248,25 @@ impl Screen {
         });
     }
 
+    /// A repository as the page names it: Longshot's own always "Longshot Mods", another by the name `source list`
+    /// gave it, else by its host.
+    pub(super) fn source_label(&self, url: &str) -> String {
+        if url == super::actions::LONGSHOT_MODS {
+            return LONGSHOT_MODS_NAME.to_owned();
+        }
+        self.source_names
+            .iter()
+            .find(|(u, name)| u == url && !name.is_empty())
+            .map_or_else(
+                || host(url).to_owned(),
+                |(_, name)| super::words::clean(name),
+            )
+    }
+
     /// A row's small line above its name: its version and where it comes from.
     fn meta(&self, r: &Value) -> String {
         let w = &self.words;
-        let source_name = |url: &str| {
-            self.source_names
-                .iter()
-                .find(|(u, _)| u == url)
-                .map_or_else(
-                    || {
-                        url.strip_prefix("https://")
-                            .and_then(|u| u.split('/').next())
-                            .unwrap_or(url)
-                            .to_owned()
-                    },
-                    |(_, n)| n.clone(),
-                )
-        };
+        let source_name = |url: &str| self.source_label(url);
         let version = |v: &str| {
             if v.is_empty() {
                 String::new()
@@ -1227,32 +1274,44 @@ impl Screen {
                 format!("v{v}")
             }
         };
+        let origin = self.origin_of(r);
         let parts: Vec<String> = match self.section {
+            // (a GameBanana download as GameBanana's rows say it: from where, by whom, its version there)
+            Section::Installed if origin.is_some() => origin.map_or_else(Vec::new, |o| {
+                vec![
+                    "GameBanana".to_owned(),
+                    o.author.clone(),
+                    shown_version(&o.version),
+                ]
+            }),
+            // (its version and the repository it came from; a mod added from a file needs no more)
             Section::Installed => vec![
                 version(field(r, "version")),
-                if builtin(r) {
+                if builtin(r) || field(r, "source").is_empty() {
                     String::new()
                 } else {
-                    field(r, "id").to_owned()
-                },
-                if builtin(r) {
-                    w.t("Built in")
-                } else if !field(r, "source").is_empty() {
                     source_name(field(r, "source"))
-                } else {
-                    w.t("Your own")
                 },
             ],
+            // (where it comes from, who made it, then its version: as GameBanana's rows)
             Section::Discover => vec![
-                version(field(&r["latest"], "version")),
-                field(r, "id").to_owned(),
                 source_name(field(r, "source")),
+                [
+                    &r["author"],
+                    &r["latest"]["author"],
+                    &r["latest"]["manifest"]["author"],
+                ]
+                .into_iter()
+                .find_map(|a| a.as_str().filter(|a| !a.is_empty()))
+                .or_else(|| field(r, "id").split_once('/').map(|(owner, _)| owner))
+                .unwrap_or("")
+                .to_owned(),
+                version(field(&r["latest"], "version")),
             ],
             Section::Sources => vec![
                 field(r, "url")
                     .strip_prefix("https://")
-                    .and_then(|u| u.split('/').next())
-                    .unwrap_or("")
+                    .map_or("", host)
                     .to_owned(),
                 r["mods"]
                     .as_u64()
@@ -1288,7 +1347,7 @@ impl Screen {
             key.to_owned()
         };
         RepoCard {
-            name: name(r).into(),
+            name: repository_name(r).into(),
             host: if owner.is_empty() {
                 host.into()
             } else {
@@ -1307,10 +1366,16 @@ impl Screen {
         }
     }
 
-    fn row(&self, r: &Value) -> ModRow {
+    pub(super) fn row(&self, r: &Value) -> ModRow {
         let w = &self.words;
         let installed = self.section == Section::Installed;
-        let title = if installed { shown_name(r) } else { name(r) };
+        let title = if installed {
+            shown_name(r)
+        } else if self.section == Section::Sources {
+            repository_name(r)
+        } else {
+            name(r)
+        };
         let initials = initials(title);
         let detail = if installed {
             self.describe(r)
@@ -1323,7 +1388,6 @@ impl Screen {
         };
         let badge = match self.section {
             Section::Installed if r["loose"] == true => w.t("Needs import"),
-            Section::Installed if r["trust"]["asks"] == true => w.t("Review…"),
             Section::Installed if always_on(r) => w.t("Always on"),
             Section::Installed if on(r) => w.t("On"),
             Section::Installed => w.t("Off"),
@@ -1331,20 +1395,29 @@ impl Screen {
             _ => String::new(),
         };
         let id = field(r, "id");
-        let problem = if installed
-            && (r["trust"]["asks"] == true
-                || field(r, "state") == "missing"
-                || (on(r) && self.off_of(id).is_some()))
-        {
-            self.caution(r)
-                .into_iter()
-                .chain(self.deps_note(r))
-                .next()
-                .unwrap_or_default()
+        let problem = if installed {
+            self.status(r).into_iter().next().unwrap_or_default()
         } else {
             String::new()
         };
+        let origin = self.origin_of(r);
         ModRow {
+            preview: origin
+                .and_then(|o| self.origin_pictures.get(&o.gamebanana))
+                .or_else(|| self.catalog_icons.get(field(r, "icon")))
+                .cloned()
+                .map_or_else(slint::Image::default, slint::Image::from_rgba8),
+            // (its page on the web: GameBanana's for a download from there, else where its source is)
+            browser_url: if let Some(origin) = origin.filter(|o| link_ok(&o.url)) {
+                origin.url.as_str().into()
+            } else if self.section != Section::Sources {
+                source_code(r)
+                    .filter(|url| link_ok(url))
+                    .unwrap_or_default()
+                    .into()
+            } else {
+                slint::SharedString::default()
+            },
             installed: self.section == Section::Discover && r["installed"].is_string(),
             name: title.into(),
             detail: detail.into(),
@@ -1357,7 +1430,12 @@ impl Screen {
                     acc.wrapping_mul(31).wrapping_add(u32::from(byte))
                 })
                 .rem_euclid(5) as i32,
-            update: field(&r["update"], "version").into(),
+            update: if installed {
+                shown_version(&self.update_of(r))
+            } else {
+                field(&r["update"], "version").to_owned()
+            }
+            .into(),
             kind: if installed {
                 self.chips(r).join(" · ")
             } else {
@@ -1381,6 +1459,46 @@ impl Screen {
             },
         }
     }
+
+    /// The version an installed mod can update to: its repository's, else GameBanana's (empty: none).
+    fn update_of(&self, row: &Value) -> String {
+        let update = field(&row["update"], "version");
+        if !update.is_empty() {
+            return update.to_owned();
+        }
+        self.origin_of(row)
+            .and_then(|o| self.gamebanana_update(o))
+            .unwrap_or_default()
+    }
+
+    fn load_catalog_icons(&mut self) {
+        for path in self.catalog.iter().filter_map(|row| row["icon"].as_str()) {
+            if !self.catalog_icons.contains_key(path)
+                && let Some(pixels) = super::online::cached_icon(Path::new(path))
+            {
+                self.catalog_icons.insert(path.to_owned(), pixels);
+            }
+        }
+    }
+}
+
+/// A version as the page writes it: `v1.2` (one that does not start with a digit, as it is).
+pub(super) fn shown_version(version: &str) -> String {
+    if version.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("v{version}")
+    } else {
+        version.to_owned()
+    }
+}
+
+/// The side card's line under a mod's name: who made it, its version, where it is from.
+pub(super) fn byline(w: &super::words::Words, author: &str, version: &str, source: &str) -> String {
+    let by = (!author.is_empty()).then(|| format!("{} {author}", w.t("by")));
+    by.into_iter()
+        .chain([shown_version(version), source.to_owned()])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ")
 }
 
 fn upper_first(text: &str) -> String {
@@ -1405,7 +1523,9 @@ pub(super) fn parts_model(parts: &[Part]) -> ModelRc<crate::ReviewPart> {
         parts
             .iter()
             .map(|p| {
-                let (label, chips) = if p.style == "chips" {
+                let (label, chips) = if p.style == "tags" {
+                    (p.label.clone(), pack(&p.lines))
+                } else if p.style == "chips" {
                     let (prefix, lines) = chip_lines(&p.lines);
                     let label = if prefix.is_empty() {
                         p.label.clone()
@@ -1448,24 +1568,35 @@ pub(super) fn chip_lines(ids: &[String]) -> (String, Vec<Vec<String>>) {
         }
         _ => String::new(),
     };
+    let shown: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            if prefix.is_empty() {
+                id.clone()
+            } else {
+                id[prefix.len() + 1..].to_owned()
+            }
+        })
+        .collect();
+    let lines = pack(&shown);
+    (prefix, lines)
+}
+
+/// Chips in lines, in reading order, each line filled to about the dialog's width.
+fn pack(items: &[String]) -> Vec<Vec<String>> {
     let mut lines: Vec<Vec<String>> = Vec::new();
     let mut used = 0usize;
     const LINE: usize = 70;
-    for id in ids {
-        let shown = if prefix.is_empty() {
-            id.clone()
-        } else {
-            id[prefix.len() + 1..].to_owned()
-        };
-        let cost = shown.chars().count() + 4;
+    for item in items {
+        let cost = item.chars().count() + 4;
         if lines.is_empty() || used + cost > LINE {
             lines.push(Vec::new());
             used = 0;
         }
         used += cost;
-        lines.last_mut().unwrap().push(shown);
+        lines.last_mut().unwrap().push(item.clone());
     }
-    (prefix, lines)
+    lines
 }
 
 /// `resolve --on ID...`: as if those mods were switched on (a preview: nothing is written).
@@ -1519,4 +1650,58 @@ pub(crate) fn link_ok(url: &str) -> bool {
                 && !rest.starts_with('/')
                 && !url.chars().any(|c| c.is_whitespace() || c.is_control())
         })
+}
+
+/// Longshot's own repository as the page names it, whatever its file says.
+pub(super) const LONGSHOT_MODS_NAME: &str = "Longshot Mods";
+
+/// A repository's name as the launcher shows it: Longshot's own always as "Longshot Mods", whatever its file says.
+fn repository_name(r: &Value) -> &str {
+    if field(r, "url") == super::actions::LONGSHOT_MODS {
+        LONGSHOT_MODS_NAME
+    } else {
+        name(r)
+    }
+}
+
+/// An address's host: `https://git.example/a/b` is `git.example` (a bare host is itself).
+pub(super) fn host(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    rest.split('/').next().unwrap_or(rest)
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn new_repositories_show_icons_and_browser_links_when_provided() -> Result<()> {
+        use image::{ExtendedColorType, ImageEncoder as _, codecs::png::PngEncoder};
+        let home = tempfile::tempdir()?;
+        let media = home.path().join("mods/media");
+        std::fs::create_dir_all(&media)?;
+        let icon = media.join("example.png");
+        PngEncoder::new(std::fs::File::create(&icon)?).write_image(
+            &[255, 0, 0, 255],
+            1,
+            1,
+            ExtendedColorType::Rgba8,
+        )?;
+        let row = serde_json::json!({"id":"a/example", "name":"Example", "icon":icon, "source_code":"https://example.org/mods/example"});
+        let mut screen = Screen {
+            section: Section::Discover,
+            catalog: vec![row.clone()],
+            ..Default::default()
+        };
+        screen.load_catalog_icons();
+        let shown = screen.row(&row);
+        assert_eq!(shown.preview.size().width, 1);
+        assert_eq!(shown.browser_url, "https://example.org/mods/example");
+        let fallback =
+            screen.row(&serde_json::json!({"name":"Example", "source_code":"file:///example"}));
+        assert_eq!(fallback.preview.size().width, 0);
+        assert_eq!(fallback.initials, "E");
+        assert!(fallback.browser_url.is_empty());
+        Ok(())
+    }
 }

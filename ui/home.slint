@@ -10,7 +10,7 @@ import {
     SideCard,
     StateTitle,
 } from "widgets.slint";
-import { PanelTitle } from "game-controls.slint";
+import { PanelTitle, Rule } from "game-controls.slint";
 import { Game } from "game.slint";
 import { Players } from "players.slint";
 import { SavePicture } from "saves.slint";
@@ -492,10 +492,7 @@ export component HomePage inherits Rectangle {
             }
         }
 
-        Rectangle {
-            height: 1px;
-            background: Ink.line;
-        }
+        Rule { }
 
         news-feed := ScrollView {
             VerticalLayout {

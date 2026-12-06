@@ -11,6 +11,16 @@ use serde_json::json;
 #[cfg(unix)]
 use std::fs;
 
+/// What a review says: its sections' lines, in order.
+fn says(review: &super::Review) -> String {
+    review
+        .parts
+        .iter()
+        .flat_map(|part| part.lines.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn screen(rows: serde_json::Value, resolution: serde_json::Value) -> Screen {
     Screen {
         section: Section::Installed,
@@ -32,19 +42,64 @@ fn installed_lines_come_from_the_builder_documents() {
         json!({"order":[],"off":[{"id":"quick","reason":"dependency-disabled","text":"Text Core is off."}],
                "needs":{"quick":[{"dep":{"kind":"required","id":"text-core","range":">= 2.0"},"state":"off","have":"2.1"}]}}),
     );
-    let text = s.installed_detail(&s.rows[0]);
-    for part in [
-        "A script the game runs",
-        "It needs what you have not granted: hooks.unsafe.",
-        "Off until you accept its warning",
-        "Reads, never changes, these settings of other mods: text-core › size.",
-        "Asks for: talk to wss://tiles.example.org, see the settings of other mods it names.",
-    ] {
-        assert!(text.contains(part), "{part} in {text}");
-    }
-    // (asks: it is not on at the next start, so the resolver's line is not its own)
-    assert!(!text.contains("It will not load"));
+    // (what to act on, a short line each: never the builder's sentences about the build)
+    let status = s.status(&s.rows[0]);
+    assert_eq!(
+        status,
+        [
+            "Off until you accept its warning.",
+            "It needs what you have not granted: hooks.unsafe.",
+        ]
+    );
+    let parts = s.installed_parts(&s.rows[0]);
+    let labels: Vec<&str> = parts.iter().map(|p| p.label.as_str()).collect();
+    assert_eq!(labels, ["", "IT ASKS FOR", ""]);
+    assert_eq!(
+        (parts[0].style, parts[1].style, parts[2].style),
+        ("status", "tags", "note")
+    );
+    // (the permissions as chips, the servers first)
+    assert_eq!(
+        parts[1].lines,
+        [
+            "Talk to wss://tiles.example.org",
+            "See the settings of other mods it names"
+        ]
+    );
+    assert_eq!(
+        parts[2].lines,
+        ["Reads, never changes, these settings of other mods: text-core › size."]
+    );
     assert!(word("--yes").is_err());
+}
+
+#[test]
+fn a_code_mod_waiting_for_a_build_says_only_what_applies_it() {
+    let s = screen(
+        json!([{"id":"local/l3-sprint-toggle","on":true,"state":"held","code_hash":"abc",
+            "trust":{"asks":false,"unsafe":{"required":["exefs"]}},
+            "content":{"exefs_patches":1},
+            "build":{"code":"waiting","needs_build":true,"exefs":{"waiting":1}},
+            "manifest":{"name":"L3 Sprint Toggle","permissions":{"required":["exefs"]}}}]),
+        json!({"order":[],"off":[{"id":"local/l3-sprint-toggle","reason":"held",
+            "text":"it waits for a build: its code goes into the game when the game is built again"}],"needs":{}}),
+    );
+    assert_eq!(
+        s.status(&s.rows[0]),
+        ["Waiting for a rebuild: Update on the home page applies it."]
+    );
+    let parts = s.installed_parts(&s.rows[0]);
+    assert_eq!(parts[1].lines, ["Change the game's own code"]);
+    assert!(!says_parts(&parts).contains("Built into the game"));
+    assert!(!says_parts(&parts).contains("It will not load"));
+}
+
+fn says_parts(parts: &[super::Part]) -> String {
+    parts
+        .iter()
+        .flat_map(|part| part.lines.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -84,9 +139,9 @@ fn a_mod_says_what_it_does_and_links_to_its_source_above_its_licence() {
         "manifest":{"description":"From the manifest.","sourceCode":"https://git.example/a/hud","licence":"GPL-3.0-or-later"}});
     let parts = s.installed_parts(&installed);
     let labels: Vec<&str> = parts.iter().map(|p| p.label.as_str()).collect();
-    assert_eq!(labels, ["ABOUT", "", "SOURCE CODE", "LICENCE"]);
+    assert_eq!(labels, ["ABOUT", "SOURCE CODE", "LICENCE"]);
     assert_eq!(parts[0].lines, ["From the manifest."]);
-    assert_eq!(parts[3].lines, ["GPL-3.0-or-later"]);
+    assert_eq!(parts[2].lines, ["GPL-3.0-or-later"]);
     // (only an https:// address is a link)
     for bad in [
         "http://git.example/a",
@@ -114,9 +169,9 @@ fn a_mod_that_will_not_load_offers_what_the_resolver_previews() {
     s.switch_on = vec![("quick".into(), vec!["text-core".into()])];
     s.select(0);
     assert!(matches!(&s.dependency, Some(super::Dependency::Enable(ids)) if ids == &["text-core"]));
-    assert!(
-        s.installed_detail(&s.rows[0])
-            .contains("It will not load: Text Core is off.")
+    assert_eq!(
+        s.status(&s.rows[0]),
+        ["It will not load: Text Core is off."]
     );
     assert!(s.page_notes().contains("1 mod that is on will not load"));
     assert_eq!(
@@ -215,7 +270,7 @@ fn remove_says_what_it_does_first() {
         "These mods need it and will not load without it: quick.",
         "These mods use it when it is there and run without it: extra.",
     ] {
-        assert!(review.text.contains(part), "{part}");
+        assert!(says(review).contains(part), "{part}");
     }
     s.act_remove(3).unwrap();
     assert_eq!(
@@ -285,7 +340,7 @@ case "$1" in
    elif test "$3" = --plan; then
      echo 'Starting the mod tools'
      echo '{"ok":true,"result":{"id":"demo","version":"1.0","replaces":true,"code":true,"permissions":["settings.read"]}}'
-   elif test "$3" = --replace; then
+   elif test "$3" = --replace || test -z "$3"; then
      printf '%s' "$2" > "$profile/added"
      echo '{"ok":true,"result":{"id":"demo"},"notes":["Added demo"]}'
    else exit 2; fi ;;
@@ -326,15 +381,12 @@ fn manual_add_requires_review_and_cannot_cross_profiles() {
     let mut screen = Screen::default();
     screen.act(home, "installed", "", None).unwrap();
     assert_eq!(name(&screen.rows[0]), "Example");
-    assert!(screen.page_notes().contains("mods.json") && screen.page_notes().contains("_old"));
+    // (the notes say only what the player acts on: not the old lists or skipped folders the builder read past)
+    assert!(!screen.page_notes().contains("mods.json") && !screen.page_notes().contains("_old"));
     screen.act(home, "add", "", Some(file.clone())).unwrap();
     let review = screen.review.as_ref().unwrap();
     assert_eq!(review.title, "Replace demo?");
-    assert!(
-        review
-            .text
-            .contains("see the settings of other mods it names")
-    );
+    assert!(says(review).contains("see the settings of other mods it names"));
     assert!(!home.join("profiles/default/added").exists());
     crate::home::patch_settings(home, &json!({"currentProfile":"p-aabbccdd"})).unwrap();
     assert!(screen.act(home, "confirm", "", None).is_err());
@@ -368,12 +420,8 @@ fn an_install_reaches_the_profile_only_through_confirm() {
     screen.act(home, "install", "", None).unwrap();
     let review = screen.review.as_ref().unwrap();
     assert_eq!(review.title, "Install New?");
-    assert!(
-        review
-            .text
-            .contains("see the settings of other mods it names")
-    );
-    assert!(review.text.contains("dependency  v1.2"));
+    assert!(says(review).contains("See the settings of other mods it names"));
+    assert!(says(review).contains("dependency  v1.2"));
     assert!(review.preview.is_some());
     assert_eq!(
         review.args,
@@ -401,13 +449,88 @@ fn a_new_mod_from_a_file_is_reviewed_before_it_is_added() {
     screen.act(home, "add", "", Some(file)).unwrap();
     let review = screen.review.as_ref().unwrap();
     assert_eq!(review.title, "Add a/new?");
-    assert!(
-        review
-            .text
-            .contains("see the settings of other mods it names")
-    );
+    assert!(says(review).contains("see the settings of other mods it names"));
     assert!(!review.args.contains(&"--replace".into()));
     assert!(!home.join("profiles/default/added").exists());
+}
+
+/// A code mod added from a file and confirmed: its plan (`replaces`, the permissions it lists) and what the builder then
+/// asks for it (`required`). Gives back the home, the screen, and its review's section labels.
+#[cfg(unix)]
+fn add_code_mod(
+    replaces: bool,
+    required: &[&str],
+) -> anyhow::Result<(tempfile::TempDir, Screen, Vec<String>)> {
+    let tmp = fixture();
+    let home = tmp.path();
+    let profile = home.join("profiles/default");
+    let hash = "cd".repeat(32);
+    fs::write(
+        profile.join("plan.json"),
+        json!({"ok":true,"result":{"id":"a/code","version":"1.0","sha256":hash,"replaces":replaces,
+            "same_content":false,"code":true,"permissions":["settings.read"]}})
+        .to_string(),
+    )?;
+    fs::write(
+        profile.join("installed.json"),
+        json!({"ok":true,"result":{"format":1,"game":null,"mods":[{"id":"a/code","name":"Code","version":"1.0",
+            "on":true,"in_profile":true,"sha256":hash,"code_hash":"abc","warning":"Review this code.",
+            "trust":{"asks":true,"unsafe":{"required":required}}}]}})
+        .to_string(),
+    )?;
+    let file = home.join("code.lsmod");
+    fs::write(&file, [])?;
+    let mut screen = Screen::default();
+    screen.act(home, "add", "", Some(file))?;
+    let labels = screen
+        .review
+        .as_ref()
+        .unwrap()
+        .parts
+        .iter()
+        .map(|part| part.label.clone())
+        .collect();
+    screen.act(home, "confirm", "", None)?;
+    assert!(profile.join("added").exists());
+    Ok((tmp, screen, labels))
+}
+
+#[cfg(unix)]
+#[test]
+fn an_added_code_mod_s_warning_is_accepted_with_its_review() -> anyhow::Result<()> {
+    let (tmp, screen, labels) = add_code_mod(false, &["settings.read"])?;
+    assert!(labels.iter().any(|label| label == "THE GAME'S WARNING"));
+    // (one question: the review's confirm allowed what it showed)
+    assert!(screen.pending_permissions.is_empty() && screen.review.is_none());
+    let granted = fs::read_to_string(tmp.path().join("profiles/default/granted"))?;
+    assert_eq!(
+        granted,
+        format!(
+            "allow\na/code\n--yes\n--sha256\n{}\n--permissions\nsettings.read\n",
+            "cd".repeat(32)
+        )
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_code_mod_is_asked_about_again() -> anyhow::Result<()> {
+    let (tmp, screen, labels) = add_code_mod(true, &["settings.read"])?;
+    // (its review said the game asks again: it does)
+    assert!(!labels.iter().any(|label| label == "THE GAME'S WARNING"));
+    assert_eq!(screen.pending_permissions.len(), 1);
+    assert!(!tmp.path().join("profiles/default/granted").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permission_the_review_did_not_list_is_asked_about() -> anyhow::Result<()> {
+    let (tmp, screen, _) = add_code_mod(false, &["settings.read", "memory.read"])?;
+    assert_eq!(screen.pending_permissions.len(), 1);
+    assert!(!tmp.path().join("profiles/default/granted").exists());
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -419,12 +542,8 @@ fn update_pins_the_reviewed_release_and_code_grants_pin_the_reviewed_hash() {
     screen.act(home, "installed", "", None).unwrap();
     screen.act(home, "update", "", None).unwrap();
     let update = screen.review.as_ref().unwrap();
-    assert!(
-        update
-            .text
-            .contains("see the settings of other mods it names")
-    );
-    assert!(update.text.contains("dependency  v1.2"));
+    assert!(says(update).contains("See the settings of other mods it names"));
+    assert!(says(update).contains("dependency  v1.2"));
     assert!(update.preview.is_some());
     assert_eq!(
         update.args,
@@ -443,7 +562,7 @@ fn update_pins_the_reviewed_release_and_code_grants_pin_the_reviewed_hash() {
     // (switching on a mod whose code waits shows the game's warning first)
     screen.act(home, "toggle", "", None).unwrap();
     let grant = screen.review.as_ref().unwrap();
-    assert!(grant.text.contains("Review this code.") && grant.text.contains("unsafe.native"));
+    assert!(says(grant).contains("Review this code.") && says(grant).contains("unsafe.native"));
     assert_eq!(grant.go, "Accept");
     assert_eq!(
         grant.args,
@@ -791,10 +910,10 @@ fn discover_pages_on_and_a_dash_word_is_text_not_an_option() {
     assert!(sent.contains(&"--fits") && !sent.contains(&"--unsafe"));
     assert_eq!(screen.rows.len(), 2);
     assert_eq!(screen.total, 3);
-    screen.act(home, "more", "", None).unwrap();
+    screen.load_more(home).unwrap();
     assert_eq!(screen.rows.len(), 3);
     assert_eq!(name(&screen.rows[2]), "Three");
-    assert!(screen.act(home, "more", "", None).is_err());
+    assert!(screen.load_more(home).is_err());
 }
 
 #[cfg(unix)]
@@ -1010,9 +1129,16 @@ fn an_emulator_mod_is_imported_only_after_its_review() -> anyhow::Result<()> {
     expected.push("--name=Faster Text".into());
     assert_eq!(review.args, expected);
     let labels: Vec<_> = review.parts.iter().map(|p| p.label.as_str()).collect();
+    // (its exefs is code: the game's warning is said, and accepted with the import)
     assert_eq!(
         labels,
-        ["WHAT IT IS", "IT HOLDS", "WHAT HAPPENS", "IT ASKS FOR"]
+        [
+            "WHAT IT IS",
+            "THE GAME'S WARNING",
+            "IT HOLDS",
+            "WHAT HAPPENS",
+            "IT ASKS FOR"
+        ]
     );
     for said in [
         "An emulator mod",
@@ -1021,7 +1147,7 @@ fn an_emulator_mod_is_imported_only_after_its_review() -> anyhow::Result<()> {
         "Its cheats are left out",
         "Nothing is installed until you confirm.",
     ] {
-        assert!(review.text.contains(said), "{said}: {}", review.text);
+        assert!(says(review).contains(said), "{said}: {}", says(review));
     }
     assert!(!imported.exists());
     screen.act(home, "cancel", "", None)?;
@@ -1051,6 +1177,59 @@ fn an_emulator_mod_is_imported_only_after_its_review() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn staged_archives_are_extracted_for_review_and_cleaned_up_on_cancel() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::fs;
+
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    crate::players::initialize(root)?;
+    let profile = crate::players::current_dir(root)?;
+    // Both fixtures contain only romfs/synthetic.txt with synthetic contents.
+    let archives = [
+        (
+            "Synthetic Mod.rar",
+            concat!(
+                "UmFyIRoHAM+QcwAADQAAAAAAAAC8d3QAgDMAFQAAABUAAAADoXcq6wAAAAAUMBMApIEAAHJv",
+                "bWZzL3N5bnRoZXRpYy50eHRzeW50aGV0aWMgbW9kIGNvbnRlbnQEsHsAAAcA",
+            ),
+        ),
+        (
+            "Synthetic Mod.7Z",
+            concat!(
+                "N3q8ryccAAP1683iIAAAAAAAAAB+AAAAAAAAAF1oiD8AOZ5KAQH8ovzUHDZvHc68ioLUIvf5/GdVAv//dxQAAAEEBgAB",
+                "CSAABwsBAAEjAwEBBV0AAIAADBUACAoBoXcq6wAABQERKQByAG8AbQBmAHMALwBzAHkAbgB0AGgAZQB0AGkAYwAu",
+                "AHQAeAB0AAAAFAoBANwLlC72hN0BEgoBANwLlC72hN0BEwoBANwLlC72hN0BFQYBACCAtoEAAA==",
+            ),
+        ),
+    ];
+    let mut screen = Screen {
+        basic: true,
+        identity: Some((profile.clone(), std::path::PathBuf::new())),
+        ..Default::default()
+    };
+    let installed = profile.join("mods/local~synthetic-mod");
+    for (name, contents) in archives {
+        let archive = root.join(name);
+        fs::write(&archive, STANDARD.decode(contents)?)?;
+        screen.act(root, "add", "", Some(archive.clone()))?;
+        let review = screen.review.as_ref().unwrap();
+        assert_eq!(review.title, "Import Synthetic Mod?");
+        let scratch = review.scratch.as_ref().unwrap().path().to_owned();
+        assert!(!installed.exists());
+        assert_eq!(
+            fs::read(scratch.join("Synthetic Mod/romfs/synthetic.txt"))?,
+            b"synthetic mod content"
+        );
+        screen.act(root, "cancel", "", None)?;
+        assert!(!scratch.exists());
+        assert!(!installed.exists());
+        assert!(archive.is_file());
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn several_emulator_mods_are_imported_together_and_errors_are_plain() -> anyhow::Result<()> {
@@ -1068,14 +1247,14 @@ fn several_emulator_mods_are_imported_together_and_errors_are_plain() -> anyhow:
     let mut expected = args(&["import"]);
     expected.push(downloads.join("Pack").into_os_string());
     assert_eq!(review.args, expected);
-    assert!(review.text.contains("Asks for no permission."));
+    assert!(says(review).contains("Asks for no permission."));
     fs::write(downloads.join("mod.7z"), b"x")?;
     let error = screen
         .act(home, "add", "", Some(downloads.join("mod.7z")))
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "mod.7z is a 7z or RAR archive, which Longshot cannot open. Extract it first, then choose the extracted folder."
+        "Could not extract mod.7z. If another program can open it, extract it there and choose the extracted folder."
     );
     assert!(screen.review.is_none());
     Ok(())
@@ -1136,15 +1315,22 @@ fn without_mod_tools_zips_unpack_into_the_cache_and_packages_say_why() -> anyhow
 }
 
 #[test]
-fn the_repositories_sheet_names_no_repository_of_its_own() {
-    // (the default repository comes from the builder's mod tools, already added and its key pinned, so the game's
-    // Mods tab has it too: the launcher suggests none, and no catalog keeps the suggestion's words)
+fn the_repositories_sheet_uses_the_builder_list_and_a_separate_gamebanana_checkbox() {
     let ui = include_str!("../../ui/mods.slint");
-    for gone in [
-        "LongshotMods",
-        "Suggested: Longshot example mods",
-        "Use this one",
-    ] {
+    let (_, after_intro) = ui
+        .split_once("export component DefaultModSourcesDialog")
+        .unwrap();
+    let (intro, after_sheet) = after_intro
+        .split_once("export component RepositorySheet")
+        .unwrap();
+    let sheet = after_sheet
+        .split_once("\nexport component")
+        .map_or(after_sheet, |(sheet, _)| sheet);
+    assert!(intro.contains("text: \"Longshot Mods\";"));
+    assert!(sheet.contains("checked <=> Mods.gamebanana-enabled;"));
+    assert!(sheet.contains("in Mods.sheet-rows"));
+    assert!(!sheet.contains("Longshot Mods"));
+    for gone in ["Suggested: Longshot example mods", "Use this one"] {
         assert!(!ui.contains(gone), "{gone} in ui/mods.slint");
     }
     let de = include_str!("../../assets/lang/de.json");
@@ -1169,6 +1355,109 @@ fn a_list_read_in_the_background_keeps_the_selection_and_what_the_page_said() {
     });
     assert_eq!((shown.selection, shown.message.as_str()), (2, "Installed."));
     assert!(shown.plain_installed());
-    shown.showing_details = true;
+    shown.showing_settings = true;
     assert!(!shown.plain_installed());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gamebanana_download_remembers_where_it_came_from_until_it_is_uninstalled() -> anyhow::Result<()>
+{
+    use super::origin::{self, Origin};
+    let tmp = fixture();
+    let home = tmp.path();
+    let profile = home.join("profiles/default");
+    let mut screen = Screen::default();
+    screen.act(home, "installed", "", None)?;
+    let from = |version: &str| Origin {
+        gamebanana: 7,
+        url: "https://gamebanana.com/mods/7".into(),
+        name: "L3 Sprint Toggle".into(),
+        author: "Someone".into(),
+        version: version.into(),
+        description: "Sprint with L3.\n\nOr not.".into(),
+        file: "l3_sprint.zip".into(),
+        file_id: 9,
+        preview: String::new(),
+    };
+    let download = |name: &str| -> anyhow::Result<(tempfile::TempDir, std::path::PathBuf)> {
+        let stage = tempfile::tempdir_in(home)?;
+        let zip = stage.path().join(name);
+        zip_of(
+            &zip,
+            &[("atmosphere/contents/0400486024DEC000/romfs/a", b"a")],
+        );
+        Ok((stage, zip))
+    };
+
+    // (installed through the review's confirm: its origin is kept, outside the mod's folder)
+    let (stage, zip) = download("L3 Sprint Toggle.zip")?;
+    screen.review_online_download(home, zip, stage, &[])?;
+    let pixels = slint::SharedPixelBuffer::clone_from_slice(&[0, 255, 0, 255], 1, 1);
+    screen.review.as_mut().unwrap().origin = Some(super::Pending {
+        origin: from("1.0"),
+        picture: Some(pixels),
+    });
+    assert_eq!(
+        screen.review.as_ref().unwrap().ids,
+        ["local/l3-sprint-toggle"]
+    );
+    screen.act(home, "confirm", "", None)?;
+    assert!(profile.join("imported").exists());
+    let id = "local/l3-sprint-toggle";
+    assert_eq!(origin::read(home, &profile)[id], from("1.0"));
+    assert!(origin::picture(home, 7).is_some());
+
+    // (Installed shows it as GameBanana's: picture, by whom, its version, its page and its words)
+    fs::write(
+        profile.join("installed.json"),
+        json!({"ok":true,"result":{"mods":[{"id":id,"version":"1.0.0","on":true,"in_profile":true,
+            "kind":"manual","manifest":{"name":"L3 Sprint Toggle"}}]}})
+        .to_string(),
+    )?;
+    screen.act(home, "installed", "", None)?;
+    let row = screen.rows[0].clone();
+    let shown = screen.row(&row);
+    assert_eq!(shown.meta, "GameBanana · Someone · v1.0");
+    assert_eq!(shown.browser_url, "https://gamebanana.com/mods/7");
+    assert_eq!(shown.preview.size().width, 1);
+    let parts = screen.installed_parts(&row);
+    assert_eq!(parts[0].label, "ABOUT");
+    assert_eq!(parts[0].lines, ["Sprint with L3.\n\nOr not."]);
+    assert_eq!(
+        screen.installed_from(7),
+        [(id.to_owned(), "L3 Sprint Toggle".to_owned())]
+    );
+
+    // (its update imports over it, under its name, so its id stays; another download of that name is refused)
+    fs::create_dir_all(profile.join("mods/local~l3-sprint-toggle"))?;
+    let (stage, zip) = download("L3 Sprint Toggle.zip")?;
+    assert!(
+        screen
+            .review_online_download(home, zip, stage, &[])
+            .is_err()
+    );
+    let (stage, zip) = download("l3_sprint_v2.zip")?;
+    let replacing = screen.installed_from(7);
+    screen.review_online_download(home, zip.clone(), stage, &replacing)?;
+    let review = screen.review.as_ref().unwrap();
+    let mut expected = args(&["import"]);
+    expected.push(zip.into_os_string());
+    expected.push("--name=L3 Sprint Toggle".into());
+    assert_eq!(review.args, expected);
+    assert_eq!(review.ids, [id]);
+    assert_eq!(review.overwrites, [id]);
+    assert!(says(review).contains("It waits for the game to close"));
+    screen.act(home, "cancel", "", None)?;
+
+    // (uninstalled: forgotten, and its picture leaves the cache)
+    let removal = super::Review {
+        args: args(&["remove", id]),
+        ids: vec![id.to_owned()],
+        ..Default::default()
+    };
+    screen.note_origin(home, &removal);
+    assert!(origin::read(home, &profile).is_empty() && screen.origins.is_empty());
+    assert!(origin::picture(home, 7).is_none());
+    Ok(())
 }

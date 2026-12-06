@@ -521,6 +521,10 @@ pub(super) fn remove(home: &Path, id: &str) -> Result<(PathBuf, usize)> {
     let kept = saves::backup(&dir, home, &format!("profile-{id}"))?;
     super::running::saves_idle(&[&dir])?;
     disk::remove_after_copy(&dir, &kept)?;
+    // (where its mods came from goes with it: a later profile of the same folder name would otherwise inherit it)
+    if let Err(error) = crate::mods::forget_profile_origins(home, &dir) {
+        eprintln!("could not forget the deleted profile's mod origins: {error:#}");
+    }
     let remaining = list(home)?;
     let selection = match remaining.as_slice() {
         [only] => Some(only.id.as_str()),

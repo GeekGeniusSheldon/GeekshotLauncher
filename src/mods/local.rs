@@ -228,6 +228,14 @@ impl Approval {
         &self.name
     }
 
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn hash(&self) -> &str {
+        &self.hash
+    }
+
     pub(super) fn description(&self) -> String {
         let Self { name, id, hash, .. } = self;
         format!(

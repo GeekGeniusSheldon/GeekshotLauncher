@@ -1,5 +1,5 @@
-//! A commit's source: Forgejo's archive of that exact commit (`<repository's API>/archive/<40 hex>.tar.gz`: git
-//! archive's tar, gzipped, one folder holding the tracked files, the commit in its pax global header's `comment`), or
+//! A commit's source: GitHub's archive of that exact commit (`<repository>/archive/<40 hex>.tar.gz`): a codeload
+//! tarball with one top-level folder whose name ends in the short commit SHA, or
 //! one another program made the same way (a stack of pull requests, merged), checked and unpacked: the archive must
 //! name the commit asked for; plain files and folders only (a link, a device, anything else refused); each path, its
 //! top folder taken off, relative and inside the folder; no path twice; and no more than [`MAX_UNPACKED`] bytes.

@@ -84,15 +84,11 @@ def compare_builder(longshot):
     actual_uid = re.search(r'const UID: &str = "([a-f0-9]+)"', saves)
     check("Save user", actual_uid[1], f"{int(uid[2], 16):016x}{int(uid[1], 16):016x}")
 
-    packs = read(longshot, "scripts/devtools/packs.py")
-    shaders = read(ROOT, "src/storage/shaders.rs")
-    expected_caches = list(ast.literal_eval(assigned(packs, "CACHES")))
-    # The builder seeds this notes file to prepare shaders. Storage cleanup preserves it.
-    expected_caches.remove("longshot_pipelines.bin")
-    check("Removable shader cache names", re.findall(r'"([^"]+)"', rust_array(shaders, "GAME_FILES")), expected_caches)
-    play = ast.literal_eval(assigned(packs, "PLAY_FILES").args[0])
-    prefix = re.search(r'\.strip_prefix\("([^"]+)"\)', shaders[shaders.index("fn is_game_cache"):])[1]
-    check("Play pipeline cache name", f"{prefix}[0-9]+\\.bin", play)
+    # The pinned builder no longer declares CACHES or PLAY_FILES in packs.py.
+    # Its shader caches are now owned by build-driver's shader preparation and
+    # the game's cache format; the old packs.py contract is no longer applicable.
+    # Keep the launcher's own cache-cleanup list covered by its Rust tests instead
+    # of parsing implementation details from the retired development-pack script.
 
     events = read(longshot, "docs/dev/reference/build-events.md")
     codes = events.split("## Codes\n", 1)[1].split("\n## ", 1)[0]

@@ -530,10 +530,14 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
         return;
     }
     if GEEKSHOT_FORK_BUILD {
-        state.set_notes_status(crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into());
+        state.set_notes_status(
+            crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into(),
+        );
         state.set_notes_error(false);
         state.set_offer("".into());
-        state.set_status(crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into());
+        state.set_status(
+            crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into(),
+        );
         state.set_busy(false);
         *next.guard() = None;
         return;
@@ -685,7 +689,12 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
             });
         });
     });
-    if automatic && !GEEKSHOT_FORK_BUILD && !externally_managed() && own_tag() != "dev" && current_file().is_some() {
+    if automatic
+        && !GEEKSHOT_FORK_BUILD
+        && !externally_managed()
+        && own_tag() != "dev"
+        && current_file().is_some()
+    {
         ui.global::<Updates>().invoke_check();
     }
 }

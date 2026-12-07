@@ -121,13 +121,18 @@ fn read_into(archive: &Path, dir: &Path, want: Option<&str>, host: &dyn Host) ->
     } else {
         // GitHub codeload tarballs have no PAX commit comment. Their top folder ends in the
         // short commit ID; match it against the full SHA obtained independently from GitHub's API.
-        let short = root.as_deref().and_then(|name| name.rsplit_once('-').map(|(_, suffix)| suffix)).unwrap_or("");
-        let expected = want.filter(|sha| {
-            short.len() >= 7
-                && short.len() <= 40
-                && short.bytes().all(|b| b.is_ascii_hexdigit())
-                && sha.to_ascii_lowercase().starts_with(&short.to_ascii_lowercase())
-        }).ok_or("The GitHub source archive does not match the selected commit.")?;
+        let short = root
+            .as_deref()
+            .and_then(|name| name.rsplit_once('-').map(|(_, suffix)| suffix))
+            .unwrap_or("");
+        let expected = want
+            .filter(|sha| {
+                short.len() >= 7
+                    && short.len() <= 40
+                    && short.bytes().all(|b| b.is_ascii_hexdigit())
+                    && sha.to_ascii_lowercase().starts_with(&short.to_ascii_lowercase())
+            })
+            .ok_or("The GitHub source archive does not match the selected commit.")?;
         expected.to_ascii_lowercase()
     };
     if files == 0 {

@@ -299,7 +299,7 @@ fn remove_reviewed(path: &Path, file: &File) -> Result<()> {
     let meta = handle.metadata().with_context(failed)?;
     ensure!(
         unchanged(&meta, super::handle_identity(&handle), file)
-            && final_path(&handle).is_ok_and(|actual| actual == path),
+            && crate::fsx::final_path(&handle).is_ok_and(|actual| actual == path),
         changed
     );
     let set = |class, info: *const std::ffi::c_void, size: usize| {
@@ -414,35 +414,6 @@ fn remove_legacy(handle: &fs::File) -> std::io::Result<()> {
         return Err(error);
     }
     Ok(())
-}
-
-/// The path an open file was reached at, spelled as fs::canonicalize spells it (which asks
-/// Windows the same way): every link on the way resolved.
-#[cfg(windows)]
-fn final_path(handle: &fs::File) -> std::io::Result<PathBuf> {
-    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
-    let mut buffer = vec![0u16; 512];
-    loop {
-        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
-        // Windows writes at most size characters into the buffer.
-        let written = unsafe {
-            GetFinalPathNameByHandleW(
-                handle.as_raw_handle(),
-                buffer.as_mut_ptr(),
-                size,
-                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-            )
-        } as usize;
-        match written {
-            0 => return Err(std::io::Error::last_os_error()),
-            // (too small: the size needed, its terminating zero included)
-            needed if needed >= buffer.len() => buffer.resize(needed, 0),
-            length => return Ok(std::ffi::OsString::from_wide(&buffer[..length]).into()),
-        }
-    }
 }
 
 /// On Linux a check of each folder above the file is cheap, and the file goes by its path.

@@ -48,6 +48,86 @@ pub(crate) fn direct(path: &Path) -> bool {
             .all(|p| fs::symlink_metadata(p).is_ok_and(|m| !is_link(&m)))
 }
 
+/// The path an open file was reached at, spelled as fs::canonicalize spells it (which asks
+/// Windows the same way): every link on the way resolved.
+#[cfg(windows)]
+pub(crate) fn final_path(handle: &File) -> io::Result<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+    let mut buffer = vec![0u16; 512];
+    loop {
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // Windows writes at most size characters into the buffer.
+        let written = unsafe {
+            GetFinalPathNameByHandleW(
+                handle.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                size,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        match written {
+            0 => return Err(io::Error::last_os_error()),
+            // (too small: the size needed, its terminating zero included)
+            needed if needed >= buffer.len() => buffer.resize(needed, 0),
+            length => return Ok(std::ffi::OsString::from_wide(&buffer[..length]).into()),
+        }
+    }
+}
+
+/// The path an open file was reached at, every link on the way resolved (Linux's /proc names it).
+#[cfg(not(windows))]
+pub(crate) fn final_path(handle: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+}
+
+/// Opens the regular file at `path` to read, only when that is where it really is: a link at its
+/// name is not followed, and a folder on the way swapped for a link after `path` was checked
+/// leads elsewhere, which refuses it. `path` is spelled with every link resolved
+/// (`fs::canonicalize`), as the opened file's own path is.
+pub(crate) fn open_in_place(path: &Path) -> io::Result<File> {
+    let mut open = OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = open.open(path)?;
+    let meta = file.metadata()?;
+    if meta.is_file() && !is_link(&meta) && same_place(&plain(&final_path(&file)?), &plain(path)) {
+        Ok(file)
+    } else {
+        Err(io::Error::other(
+            "it is no longer a regular file in its folder",
+        ))
+    }
+}
+
+/// Whether two resolved paths name the same place. Windows names are not case-sensitive, so
+/// `Logs` there is `logs`.
+fn same_place(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        a.components().count() == b.components().count()
+            && a.components()
+                .zip(b.components())
+                .all(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
 /// The plain spelling of a Windows path: `X:\...` for the verbatim `\\?\X:\...` that
 /// `fs::canonicalize` and a junction's target give, `\\server\share\...` for `\\?\UNC\server\share\...`;
 /// paths that require verbatim semantics are kept. Folders are saved and passed on in this spelling: clang, run by

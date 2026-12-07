@@ -1,13 +1,13 @@
 //! Local session logs from the launcher and selected build. Logs are only read on this page.
 mod entries;
 mod transcript;
-use crate::{Game, LogEntry, LogSession, Logbook, MainWindow, game, i18n, players};
+use crate::{Game, LogEntry, LogSession, Logbook, MainWindow, fsx, game, i18n, players};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Local};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
+    fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
@@ -144,17 +144,38 @@ fn present(
         .collect()
 }
 
-/// The logs that exist for this launcher home, in page order, with their paths.
+/// A build's game logs folder: `diagnostics/logs` in a Longshot 4.0 build, only while `diagnostics` is a regular
+/// folder (a link there would take the page and its exports out of the build), else `logs`.
+fn game_logs(build: &Path) -> Option<PathBuf> {
+    let folder = game::diagnostics(build);
+    (folder == build || players::is_dir(&folder)).then(|| folder.join("logs"))
+}
+
+/// The logs that exist for this launcher home, in page order, with their paths. Each path is spelled
+/// with every link resolved, so that a read ([`fsx::open_in_place`]) can tell when a folder on the
+/// way became a link after this check.
 pub(crate) fn available(root: &Path) -> Vec<(&'static Source, PathBuf)> {
-    let build = game::selected_build(root).ok();
+    let build = game::selected_build(root)
+        .ok()
+        .and_then(|build| fs::canonicalize(build).ok());
     present(
-        build
-            .as_deref()
-            .map(|build| game::diagnostics(build).join("logs"))
-            .as_deref(),
+        build.as_deref().and_then(game_logs).as_deref(),
         build.map(|build| build.join("logs")).as_deref(),
-        &root.join("logs"),
+        &launcher_logs(root),
     )
+}
+
+/// The launcher's own logs folder, spelled with every link resolved as [`fsx::open_in_place`]
+/// needs it: the home's own spelling can lead through one (LONGSHOT_LAUNCHER_HOME, XDG_DATA_HOME).
+fn launcher_logs(root: &Path) -> PathBuf {
+    fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_owned())
+        .join("logs")
+}
+
+/// The log the live build and launch views read for `kind`, in the launcher's own logs folder.
+fn live_log(root: &Path, kind: BuildLog) -> PathBuf {
+    launcher_logs(root).join(kind.filename())
 }
 
 /// How long ago a log last changed, in the player's language.
@@ -349,7 +370,7 @@ fn write_bundle(out: &Path, header: &str, logs: &[(&str, PathBuf)]) -> Result<()
             name = format!("{n}-{file}");
         }
         // A log can rotate away between the list and the copy: say so rather than lose the rest.
-        let opened = File::open(path).and_then(|input| Ok((input.metadata()?, input)));
+        let opened = fsx::open_in_place(path).and_then(|input| Ok((input.metadata()?, input)));
         let (meta, input) = match opened {
             Ok(opened) => opened,
             Err(e) => {
@@ -390,7 +411,7 @@ fn preview(path: &Path) -> Result<(Vec<LogEntry>, bool)> {
         path.parent().is_some_and(players::is_dir) && players::is_file(path),
         "Choose a regular session log."
     );
-    let mut file = File::open(path)?;
+    let mut file = fsx::open_in_place(path)?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(PREVIEW_BYTES);
     let mut partial = false;
@@ -427,7 +448,9 @@ fn raw(ui: &MainWindow, path: &Path) -> slint::SharedString {
             path.parent().is_some_and(players::is_dir) && players::is_file(path),
             "There is no local session log to copy."
         );
-        Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+        let mut bytes = Vec::new();
+        fsx::open_in_place(path)?.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
     match result() {
         Ok(text) => text.into(),
@@ -514,7 +537,7 @@ pub fn bind(ui: &MainWindow, root: &Path) {
             return;
         };
         let save = || -> Result<()> {
-            let mut input = File::open(&source)?;
+            let mut input = fsx::open_in_place(&source)?;
             let mut output = tempfile::NamedTempFile::new_in(
                 path.parent().context("Choose a destination folder")?,
             )?;
@@ -565,12 +588,12 @@ pub fn bind(ui: &MainWindow, root: &Path) {
         ModelRc::new(VecModel::from(filtered))
     });
     let live = ui.global::<Game>();
-    let (weak, logs) = (ui.as_weak(), root.join("logs"));
+    let (weak, home) = (ui.as_weak(), root.to_owned());
     let previous = std::cell::Cell::new(None);
     live.on_refresh_log(move || {
         let Some(ui) = weak.upgrade() else { return };
         let kind = visible_build_log(&ui);
-        let path = logs.join(kind.filename());
+        let path = live_log(&home, kind);
         if !path.parent().is_some_and(players::is_dir) || !players::is_file(&path) {
             return;
         }
@@ -587,10 +610,10 @@ pub fn bind(ui: &MainWindow, root: &Path) {
             previous.set(stamp);
         }
     });
-    let (weak, logs) = (ui.as_weak(), root.join("logs"));
+    let (weak, home) = (ui.as_weak(), root.to_owned());
     live.on_raw_log(move || {
         weak.upgrade()
-            .map(|ui| raw(&ui, &logs.join(visible_build_log(&ui).filename())))
+            .map(|ui| raw(&ui, &live_log(&home, visible_build_log(&ui))))
             .unwrap_or_default()
     });
 }
@@ -599,7 +622,7 @@ pub fn bind(ui: &MainWindow, root: &Path) {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use std::time::Duration;
+    use std::{fs::File, time::Duration};
     use zip::ZipArchive;
 
     fn entries(zip: &Path) -> Result<Vec<(String, String)>> {
@@ -723,6 +746,109 @@ mod tests {
             listed(home.path())?[0],
             ("longshot_log.txt", "a flat run\n".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_linked_diagnostics_folder_is_never_read_through() -> Result<()> {
+        // diagnostics/ linked elsewhere would take the page and its exports out of the build: its
+        // game logs are left out, and the update log in the build's own logs/ is still listed.
+        let (home, build) = home_playing("nightly-70-1a2b3c4d")?;
+        fs::create_dir_all(build.join("data"))?;
+        fs::write(build.join("data/image.bin"), [])?;
+        fs::create_dir_all(build.join("logs"))?;
+        fs::write(build.join("logs/longshot_update.log"), "updated\n")?;
+        let elsewhere = home.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("logs"))?;
+        fs::write(
+            elsewhere.join("logs/longshot_log.txt"),
+            "not this build's\n",
+        )?;
+        link_folder(&elsewhere, &build.join("diagnostics"))?;
+
+        assert_eq!(
+            listed(home.path())?,
+            [("longshot_update.log", "updated\n".into())]
+        );
+        let out = home.path().join("bundle.zip");
+        save_all(home.path(), &out)?;
+        let files: HashMap<_, _> = entries(&out)?.into_iter().collect();
+        assert!(!files.contains_key("longshot_log.txt"));
+        assert_eq!(files["longshot_update.log"], "updated\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_log_whose_folder_becomes_a_link_after_it_is_listed_is_not_read() -> Result<()> {
+        // The page lists the logs; diagnostics/ is then swapped for a link before a read (while
+        // Save a copy's dialog is open, say). The preview and the zip refuse the game log there.
+        let (home, build) = home_playing("nightly-70-1a2b3c4d")?;
+        fs::create_dir_all(build.join("data"))?;
+        fs::write(build.join("data/image.bin"), [])?;
+        fs::create_dir_all(build.join("diagnostics/logs"))?;
+        fs::write(
+            build.join("diagnostics/logs/longshot_log.txt"),
+            "this run\n",
+        )?;
+        fs::create_dir_all(build.join("logs"))?;
+        fs::write(build.join("logs/longshot_update.log"), "updated\n")?;
+        let logs: Vec<_> = available(home.path())
+            .into_iter()
+            .map(|(source, path)| (source.title, path))
+            .collect();
+        assert_eq!(logs.len(), 2);
+        assert!(preview(&logs[0].1).is_ok());
+
+        let elsewhere = home.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("logs"))?;
+        fs::write(
+            elsewhere.join("logs/longshot_log.txt"),
+            "not this build's\n",
+        )?;
+        fs::rename(build.join("diagnostics"), home.path().join("moved"))?;
+        link_folder(&elsewhere, &build.join("diagnostics"))?;
+
+        assert!(preview(&logs[0].1).is_err());
+        let out = home.path().join("bundle.zip");
+        write_bundle(&out, "Longshot Launcher logs\n", &logs)?;
+        let files: HashMap<_, _> = entries(&out)?.into_iter().collect();
+        assert!(!files.contains_key("longshot_log.txt"));
+        assert!(files[INDEX].contains("longshot_log.txt  not included: "));
+        assert_eq!(files["longshot_update.log"], "updated\n");
+        Ok(())
+    }
+
+    #[test]
+    fn the_live_logs_are_read_under_a_launcher_home_reached_through_a_link() -> Result<()> {
+        // LONGSHOT_LAUNCHER_HOME or XDG_DATA_HOME can lead through a link: the live build and
+        // launch views still read their logs there.
+        let root = tempfile::tempdir()?;
+        let real = root.path().join("real");
+        fs::create_dir_all(real.join("logs"))?;
+        fs::write(real.join("logs/last-build.log"), "built\n")?;
+        fs::write(real.join("logs/last-launch.log"), "launched\n")?;
+        let home = root.path().join("home");
+        link_folder(&real, &home)?;
+        for kind in [BuildLog::Build, BuildLog::Launch] {
+            preview(&live_log(&home, kind))?;
+        }
+        // Windows names are not case-sensitive: a `Logs` folder is the launcher's `logs`.
+        #[cfg(windows)]
+        {
+            let other = root.path().join("other");
+            fs::create_dir_all(other.join("Logs"))?;
+            fs::write(other.join("Logs/last-build.log"), "built\n")?;
+            preview(&live_log(&other, BuildLog::Build))?;
+        }
+        Ok(())
+    }
+
+    /// A folder link at `link` to `target`: a junction on Windows, a symbolic link elsewhere.
+    fn link_folder(target: &Path, link: &Path) -> Result<()> {
+        #[cfg(windows)]
+        junction::create(target, link)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link)?;
         Ok(())
     }
 

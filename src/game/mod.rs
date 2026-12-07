@@ -161,6 +161,17 @@ pub fn selected_build(home: &Path) -> Result<std::path::PathBuf> {
     Ok(output)
 }
 
+/// Where a build's game writes its logs and bug reports: `diagnostics` in a build that carries its
+/// image in `data/` (Longshot 4.0 on), the build folder itself before. Longshot's builder decides
+/// the same way (`game_layout::diagnostics`).
+pub(crate) fn diagnostics(build: &Path) -> std::path::PathBuf {
+    if versions::organized_build(build) {
+        build.join("diagnostics")
+    } else {
+        build.to_owned()
+    }
+}
+
 /// The selected version's tag, for a log bundle's index: no folder name or path.
 pub(crate) fn selected_tag(home: &Path) -> Option<String> {
     versions::selected(home, None)
@@ -578,7 +589,7 @@ pub(crate) fn assume_current_builder(exe: &Path) {
 
 /// [`fake_version`], described as a completed version of `tag`.
 #[cfg(test)]
-fn fake_listed_version(folder: &std::path::Path, tag: &str) -> anyhow::Result<()> {
+pub(crate) fn fake_listed_version(folder: &std::path::Path, tag: &str) -> anyhow::Result<()> {
     fake_version(folder)?;
     describe_fake_version(folder, tag)
 }

@@ -24,9 +24,12 @@ fn visible_build_log(ui: &MainWindow) -> BuildLog {
     }
 }
 
-/// Where a log lives: the selected build's `logs` folder, or the launcher's.
+/// Where a log lives: the selected build's game logs, the build's own `logs` folder, or the launcher's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Folder {
+    /// The game's logs: `diagnostics/logs` in a Longshot 4.0 build, `logs` before ([`game::diagnostics`]).
+    Game,
+    /// The build's `logs` folder, where its update writes in every version.
     Build,
     Launcher,
 }
@@ -49,7 +52,7 @@ const EARLIER: &str = i18n::key("EARLIER");
 /// the latest game run, what the launcher itself did, then older copies.
 pub(crate) const SOURCES: [Source; 9] = [
     Source {
-        folder: Folder::Build,
+        folder: Folder::Game,
         file: "longshot_log.txt",
         group: LATEST_GAME,
         name: i18n::key("Game"),
@@ -92,7 +95,7 @@ pub(crate) const SOURCES: [Source; 9] = [
         title: i18n::key("Play shortcut"),
     },
     Source {
-        folder: Folder::Build,
+        folder: Folder::Game,
         file: "longshot_log.1.txt",
         group: EARLIER,
         name: i18n::key("Game"),
@@ -114,14 +117,24 @@ pub(crate) const SOURCES: [Source; 9] = [
     },
 ];
 
-/// The logs that exist, in page order. `build` is the selected build's `logs` folder, when there is one.
-fn present(build: Option<&Path>, launcher: &Path) -> Vec<(&'static Source, PathBuf)> {
+/// The logs that exist, in page order. `game` and `build` are the selected build's game logs and
+/// `logs` folders, when there is one.
+fn present(
+    game: Option<&Path>,
+    build: Option<&Path>,
+    launcher: &Path,
+) -> Vec<(&'static Source, PathBuf)> {
     let usable = |folder: &Path| players::is_dir(folder).then(|| folder.to_owned());
-    let (build, launcher) = (build.and_then(usable), usable(launcher));
+    let (game, build, launcher) = (
+        game.and_then(usable),
+        build.and_then(usable),
+        usable(launcher),
+    );
     SOURCES
         .iter()
         .filter_map(|source| {
             let folder = match source.folder {
+                Folder::Game => game.as_ref(),
                 Folder::Build => build.as_ref(),
                 Folder::Launcher => launcher.as_ref(),
             }?;
@@ -133,10 +146,15 @@ fn present(build: Option<&Path>, launcher: &Path) -> Vec<(&'static Source, PathB
 
 /// The logs that exist for this launcher home, in page order, with their paths.
 pub(crate) fn available(root: &Path) -> Vec<(&'static Source, PathBuf)> {
-    let build = game::selected_build(root)
-        .ok()
-        .map(|build| build.join("logs"));
-    present(build.as_deref(), &root.join("logs"))
+    let build = game::selected_build(root).ok();
+    present(
+        build
+            .as_deref()
+            .map(|build| game::diagnostics(build).join("logs"))
+            .as_deref(),
+        build.map(|build| build.join("logs")).as_deref(),
+        &root.join("logs"),
+    )
 }
 
 /// How long ago a log last changed, in the player's language.
@@ -640,6 +658,74 @@ mod tests {
         Ok(())
     }
 
+    /// A launcher home whose profile plays `tag`, and that version's build folder.
+    fn home_playing(tag: &str) -> Result<(tempfile::TempDir, PathBuf)> {
+        let home = tempfile::tempdir()?;
+        let version = home.path().join("versions").join(tag);
+        game::fake_listed_version(&version, tag)?;
+        let profile = home.path().join("profiles/default");
+        fs::create_dir_all(&profile)?;
+        crate::home::write_json(
+            &home.path().join("settings.json"),
+            &serde_json::json!({"format":2,"currentProfile":"default"}),
+        )?;
+        crate::home::write_json(
+            &profile.join("profile.json"),
+            &serde_json::json!({"v":1,"name":"Player","version":tag}),
+        )?;
+        Ok((home, version.join("builds/default")))
+    }
+
+    /// Each listed log's file name and what it holds, which says which folder it came from.
+    fn listed(home: &Path) -> Result<Vec<(&'static str, String)>> {
+        available(home)
+            .into_iter()
+            .map(|(source, path)| Ok((source.file, fs::read_to_string(path)?)))
+            .collect()
+    }
+
+    #[test]
+    fn an_organized_build_s_game_logs_are_found_in_its_diagnostics_folder() -> Result<()> {
+        // Longshot 4.0 builds carry their image in data/: the game writes its logs in
+        // diagnostics/logs and the update its own in logs/ (Longshot's game_layout and play.rs).
+        let (home, build) = home_playing("nightly-70-1a2b3c4d")?;
+        fs::create_dir_all(build.join("data"))?;
+        fs::write(build.join("data/image.bin"), [])?;
+        let game_logs = build.join("diagnostics/logs");
+        fs::create_dir_all(&game_logs)?;
+        fs::write(game_logs.join("longshot_log.txt"), "this run\n")?;
+        fs::write(game_logs.join("longshot_log.1.txt"), "the run before\n")?;
+        fs::create_dir_all(build.join("logs"))?;
+        fs::write(build.join("logs/longshot_update.log"), "updated\n")?;
+        assert_eq!(
+            listed(home.path())?,
+            [
+                ("longshot_log.txt", "this run\n".into()),
+                ("longshot_update.log", "updated\n".into()),
+                ("longshot_log.1.txt", "the run before\n".into()),
+            ]
+        );
+        let out = home.path().join("bundle.zip");
+        save_all(home.path(), &out)?;
+        let files: HashMap<_, _> = entries(&out)?.into_iter().collect();
+        assert_eq!(files["longshot_log.txt"], "this run\n");
+        assert_eq!(files["longshot_log.1.txt"], "the run before\n");
+        assert!(files[INDEX].contains("Game: nightly-70-1a2b3c4d\n"));
+
+        // A build from before keeps everything in logs/; an organized one's stale copy there is not its log.
+        fs::write(build.join("logs/longshot_log.txt"), "a flat run\n")?;
+        assert_eq!(
+            listed(home.path())?[0],
+            ("longshot_log.txt", "this run\n".into())
+        );
+        fs::remove_file(build.join("data/image.bin"))?;
+        assert_eq!(
+            listed(home.path())?[0],
+            ("longshot_log.txt", "a flat run\n".into())
+        );
+        Ok(())
+    }
+
     fn at(day: u32, hour: u32, minute: u32) -> DateTime<Local> {
         Local
             .with_ymd_and_hms(2026, 11, day, hour, minute, 0)
@@ -664,7 +750,7 @@ mod tests {
         fs::create_dir_all(&launcher)?;
         for source in &SOURCES {
             let folder = match source.folder {
-                Folder::Build => &build,
+                Folder::Game | Folder::Build => &build,
                 Folder::Launcher => &launcher,
             };
             write(&folder.join(source.file), "", at(28, 12, 0))?;
@@ -675,7 +761,11 @@ mod tests {
     #[test]
     fn logs_are_grouped_latest_game_then_launcher_then_earlier() -> Result<()> {
         let (_root, build, launcher) = folders()?;
-        let rows = sessions(&present(Some(&build), &launcher), at(28, 12, 0), "en-US");
+        let rows = sessions(
+            &present(Some(&build), Some(&build), &launcher),
+            at(28, 12, 0),
+            "en-US",
+        );
         let listed: Vec<_> = rows
             .iter()
             .map(|row| (row.heading.as_str(), row.name.as_str(), row.key.as_str()))
@@ -741,7 +831,7 @@ mod tests {
             "12:00:00.000 [ERROR] One\n12:00:01.000 [ERROR] Two\n",
             at(27, 9, 0),
         )?;
-        let rows = sessions(&present(Some(&build), &launcher), now, "fr");
+        let rows = sessions(&present(Some(&build), Some(&build), &launcher), now, "fr");
         let row = |key: &str| rows.iter().find(|row| row.key == key).expect("listed");
         let latest_build = row("last-build.log");
         assert_eq!(latest_build.when, "il y a 2 h");
@@ -765,7 +855,11 @@ mod tests {
             fs::remove_file(build.join(file)).or_else(|_| fs::remove_file(launcher.join(file)))?;
         }
         fs::remove_file(build.join("longshot_log.1.txt"))?;
-        let rows = sessions(&present(Some(&build), &launcher), at(28, 12, 0), "en-US");
+        let rows = sessions(
+            &present(Some(&build), Some(&build), &launcher),
+            at(28, 12, 0),
+            "en-US",
+        );
         let headed: Vec<_> = rows
             .iter()
             .map(|row| (row.heading.as_str(), row.key.as_str()))
@@ -782,7 +876,7 @@ mod tests {
             ]
         );
         // With no selected build, only the launcher's own logs are listed.
-        let launcher_only = present(None, &launcher);
+        let launcher_only = present(None, None, &launcher);
         assert!(
             launcher_only
                 .iter()
@@ -909,11 +1003,15 @@ mod tests {
         let (_root, build, launcher) = folders()?;
         let now = at(28, 12, 0);
         fs::remove_file(build.join("longshot_log.txt"))?;
-        let before = sessions(&present(Some(&build), &launcher), now, "en-US");
+        let before = sessions(
+            &present(Some(&build), Some(&build), &launcher),
+            now,
+            "en-US",
+        );
         let launcher_row = position(&before, Some("launcher.log")).expect("listed");
         // A new game log appears above it: the same file stays selected.
         write(&build.join("longshot_log.txt"), "", now)?;
-        let after = sessions(&present(Some(&build), &launcher), now, "fr");
+        let after = sessions(&present(Some(&build), Some(&build), &launcher), now, "fr");
         let index = position(&after, Some("launcher.log")).expect("still listed");
         assert_eq!(after[index].key, "launcher.log");
         assert_eq!(index, launcher_row + 1);

@@ -93,7 +93,27 @@ def compare_builder(longshot):
     events = read(longshot, "docs/dev/reference/build-events.md")
     codes = events.split("## Codes\n", 1)[1].split("\n## ", 1)[0]
     table = [line for line in codes.splitlines() if line.startswith("|")]
-    check("Builder error codes", read(ROOT, "tests/fixtures/longshot-builder/codes.md").splitlines(), table)
+    # GeekShot may add builder-specific error codes while retaining the pinned
+    # Longshot contract. Require every upstream category/code to remain present,
+    # but do not reject additional codes or categories introduced by the fork.
+    upstream_table = [
+        line for line in read(ROOT, "tests/fixtures/longshot-builder/codes.md").splitlines()
+        if line.startswith("|") and not line.startswith("|---")
+    ]
+    builder_rows = {
+        row.split("|")[1].strip(): set(re.findall(r"`([a-z][a-z0-9_]+)`", row))
+        for row in table if row.startswith("|") and not row.startswith("|---")
+    }
+    for row in upstream_table:
+        if row.startswith("| Where |"):
+            continue
+        category = row.split("|")[1].strip()
+        upstream_codes = set(re.findall(r"`([a-z][a-z0-9_]+)`", row))
+        missing = upstream_codes - builder_rows.get(category, set())
+        if missing:
+            raise SystemExit(
+                f"GeekShot removed pinned Longshot error codes from {category}: {sorted(missing)}"
+            )
     process = read(ROOT, "src/game/process.rs")
     for label, name in (("The game files", "GAME_FILE_CODES"), ("The builder's own failures", "BUILDER_FAILURE_CODES")):
         cell = next(row.split("|")[2].strip() for row in table if row.startswith(f"| {label} |"))

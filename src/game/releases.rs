@@ -362,9 +362,10 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
             Ok(Target::Source(source))
         }
         "Main" => {
-            let branch = GEEKSHOT_BRANCH.replace('/', "%2F");
-            let main = json_url(&format!("{GEEKSHOT_API}/branches/{branch}"))?;
-            let commit = sha(&main["commit"]["sha"])?;
+            // Use the commits query parameter: branch names contain slashes, which are awkward
+            // in a REST path segment but are unambiguous as a query value.
+            let main = json_url(&format!("{GEEKSHOT_API}/commits?sha={GEEKSHOT_BRANCH}&per_page=1"))?;
+            let commit = sha(&main[0]["sha"])?;
             Ok(Target::Source(Source {
                 tag: format!("main-{}", &commit[..8]),
                 warning: format!(

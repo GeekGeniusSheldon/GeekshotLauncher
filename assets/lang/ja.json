@@ -1525,6 +1525,7 @@
   "Cancel check": "チェックをキャンセル",
   "Cancelling…": "キャンセル中…",
   "Change FSR 4 library": "FSR 4 ライブラリを変更",
+  "This is the copy of your FSR 4 library that {0} keeps.": "{0} が保持している FSR 4 ライブラリのコピーです。",
   "Change location": "場所を変更",
   "Changing folder…": "フォルダを変更中…",
   "Channel": "チャンネル",

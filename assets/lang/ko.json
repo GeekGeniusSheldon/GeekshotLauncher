@@ -1523,6 +1523,7 @@
   "Cancel check": "확인 취소",
   "Cancelling…": "취소 중…",
   "Change FSR 4 library": "FSR 4 라이브러리 변경",
+  "This is the copy of your FSR 4 library that {0} keeps.": "{0}에 보관된 FSR 4 라이브러리 사본입니다.",
   "Change location": "위치 변경",
   "Changing folder…": "폴더 변경 중…",
   "Channel": "채널",

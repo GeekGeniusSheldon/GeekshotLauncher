@@ -203,10 +203,19 @@ pub(super) fn open(
             .as_ref()
             .map_or_else(|| flag(key), |list| list.contains(&name))
     };
-    let fsr_library = intent
+    // A version's own copy, else the player's pick, else (no pick saved, or it is gone) another version's copy.
+    let (fsr_library, kept_by) = intent
         .instance()
         .and_then(|version| super::upscaler::library_for(&version.folder))
-        .or_else(|| ctx.settings["fsrLibraryPath"].as_str().map(PathBuf::from));
+        .map(|library| (library, None))
+        .or_else(|| {
+            super::upscaler::for_new_version(
+                &ctx.home,
+                ctx.settings["fsrLibraryPath"].as_str().map(Path::new),
+            )
+        })
+        .unzip();
+    g.set_fsr_library_kept(kept_by.flatten().unwrap_or_default().into());
     g.set_fsr_library(
         fsr_library
             .as_deref()

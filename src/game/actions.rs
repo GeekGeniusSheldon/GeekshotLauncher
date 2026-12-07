@@ -464,12 +464,16 @@ fn show_license(
         if offered {
             show_streamline_support(window, home, &v.folder);
         }
-        let lib = super::upscaler::library_for(&v.folder).or_else(|| {
-            settings["fsrLibraryPath"]
-                .as_str()
-                .map(PathBuf::from)
-                .filter(|p| p.is_file())
-        });
+        // Its own copy, else the player's pick, else (no pick saved, or it is gone) another version's copy.
+        let lib = super::upscaler::library_for(&v.folder)
+            .map(|library| (library, None))
+            .or_else(|| {
+                super::upscaler::for_new_version(
+                    home,
+                    settings["fsrLibraryPath"].as_str().map(Path::new),
+                )
+                .filter(|(library, _)| library.is_file())
+            });
         (
             Some(v.folder.clone()),
             active,
@@ -487,7 +491,10 @@ fn show_license(
         (
             None,
             active,
-            Some(PathBuf::from(g.get_fsr_library().as_str())),
+            Some((
+                PathBuf::from(g.get_fsr_library().as_str()),
+                Some(g.get_fsr_library_kept().to_string()),
+            )),
             module == "dlss"
                 && super::licenses::streamline_offered(cfg!(windows), wizard_channel(&g)),
             g.get_streamline(),
@@ -507,6 +514,7 @@ fn show_license(
     g.set_streamline_checked(checked);
     *target.borrow_mut() = version;
     g.set_license_active(if streamline { checked } else { active });
+    let (library, kept_by) = library.unzip();
     g.set_license_library(
         library
             .as_deref()
@@ -514,6 +522,7 @@ fn show_license(
             .unwrap_or_default()
             .into(),
     );
+    g.set_license_library_kept(kept_by.flatten().unwrap_or_default().into());
     g.set_license_required(required);
     g.set_license_text(license.summary.into());
     g.set_license_document(license.document.into());
@@ -539,6 +548,7 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
         {
             super::upscaler::open_library(&path)?;
             g.set_license_library(path.to_string_lossy().as_ref().into());
+            g.set_license_library_kept(SharedString::default());
         }
         Ok(())
     }));
@@ -633,10 +643,14 @@ fn bind_upscalers(game: &Game<'_>, session: &Rc<Bindings>) {
                 home::patch_settings(home, &json!({(license.setting):true}))?;
             }
             if fsr {
-                if work.guard().intent.instance().is_none() {
+                // The player's own pick only: a copy another version keeps stands in for it, never replaces it.
+                if work.guard().intent.instance().is_none()
+                    && g.get_license_library_kept().is_empty()
+                {
                     home::patch_settings(home, &json!({"fsrLibraryPath":source}))?;
                 }
                 g.set_fsr_library(path);
+                g.set_fsr_library_kept(g.get_license_library_kept());
             }
             set_upscaler(&g, &key, enable);
         }

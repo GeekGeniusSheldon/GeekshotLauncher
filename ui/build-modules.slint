@@ -1,4 +1,4 @@
-import { PathHint } from "settings-row.slint";
+import { Hint, PathHint } from "settings-row.slint";
 import { ModalLayer, DialogCard, DialogBody, DialogTitle, DialogActions, DialogAction } from "modal-layer.slint";
 import { Ink, Locale } from "widgets.slint";
 import { Game } from "game-model.slint";
@@ -254,6 +254,10 @@ export component ModuleDialog inherits ModalLayer {
                     path: Game.license-library;
                     font-size: 12px;
                     wrap: char-wrap;
+                }
+                if Game.license == "fsr4" && !Game.windows && Game.license-library != "" && Game.license-library-kept != "": Hint {
+                    text: Locale.fill(Locale.t("This is the copy of your FSR 4 library that {0} keeps."), Game.license-library-kept, "");
+                    font-size: 12px;
                 }
                 DialogActions {
                     close := DialogAction {

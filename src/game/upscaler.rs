@@ -51,6 +51,26 @@ pub(super) fn library_for(version: &Path) -> Option<PathBuf> {
     .then_some(legacy)
 }
 
+/// The library a new version takes, and the tag of the installed version whose copy it is when it isn't the player's
+/// own pick: the pick while it is there, else the copy an installed version keeps (the default version's first), so a
+/// pick moved or deleted since, or one made on the Versions page (which pins it without saving it), doesn't stop the
+/// install. No copy anywhere: the pick as it is, which the build refuses.
+pub(super) fn for_new_version(
+    home: &Path,
+    chosen: Option<&Path>,
+) -> Option<(PathBuf, Option<String>)> {
+    if let Some(chosen) = chosen
+        && chosen.try_exists().unwrap_or(true)
+    {
+        return Some((chosen.to_owned(), None));
+    }
+    super::versions::listed(home)
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|version| library_for(&version.folder).map(|copy| (copy, Some(version.tag))))
+        .or_else(|| chosen.map(|chosen| (chosen.to_owned(), None)))
+}
+
 pub(super) fn pin(version: &Path, source: &Path) -> Result<()> {
     ensure!(
         crate::players::is_dir(version),
@@ -92,6 +112,53 @@ mod tests {
         install_for_build(&version, &build)?;
         assert_eq!(std::fs::read(build.join(LIBRARY))?, b"\x7fELF\x02fixture");
         assert!(install_for_build(&version, tmp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_version_takes_an_installed_copy_when_the_chosen_library_is_gone() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().join("launcher");
+        let data = tmp.path().join("data");
+        crate::home::patch_settings(&home, &serde_json::json!({"dataFolder": &data}))?;
+        let installed = data.join("versions/nightly-862");
+        crate::game::fake_version(&installed)?;
+        crate::game::describe_fake_version(&installed, "nightly-862")?;
+        let chosen = tmp.path().join("Downloads").join(LIBRARY);
+        std::fs::create_dir_all(chosen.parent().context("no parent")?)?;
+        std::fs::write(&chosen, b"\x7fELF\x02fixture")?;
+        pin(&installed, &chosen)?;
+
+        // The pick while it is there.
+        assert_eq!(
+            for_new_version(&home, Some(&chosen)),
+            Some((chosen.clone(), None))
+        );
+        // Moved or deleted since: the copy the installed version keeps, and whose it is.
+        std::fs::remove_file(&chosen)?;
+        let (library, kept) = for_new_version(&home, Some(&chosen)).context("no library")?;
+        open_library(&library)?;
+        assert_eq!(library, installed.join(LIBRARY));
+        assert_eq!(kept.as_deref(), Some("nightly-862"));
+        // Picked on the Versions page, which pins it without saving it: the same copy.
+        assert_eq!(
+            for_new_version(&home, None),
+            Some((library, Some("nightly-862".to_owned())))
+        );
+        // A version from before the pin keeps it beside its built game.
+        std::fs::remove_file(installed.join(LIBRARY))?;
+        let legacy = installed.join("builds/default").join(LIBRARY);
+        std::fs::write(&legacy, b"\x7fELF\x02fixture")?;
+        let (library, _) = for_new_version(&home, Some(&chosen)).context("no library")?;
+        assert_eq!(library, legacy);
+        // No copy anywhere: the pick as it is, so the build says it can't be opened.
+        std::fs::remove_file(&legacy)?;
+        assert_eq!(
+            for_new_version(&home, Some(&chosen)),
+            Some((chosen.clone(), None))
+        );
+        assert!(open_library(&chosen).is_err());
+        assert_eq!(for_new_version(&home, None), None);
         Ok(())
     }
 }

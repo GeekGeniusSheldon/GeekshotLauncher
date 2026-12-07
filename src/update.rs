@@ -26,6 +26,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+const GEEKSHOT_FORK_BUILD: bool = true;
+
 pub fn own_tag() -> &'static str {
     option_env!("LONGSHOT_TAG").unwrap_or("dev")
 }
@@ -527,6 +529,19 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
     if state.get_busy() {
         return;
     }
+    if GEEKSHOT_FORK_BUILD {
+        state.set_notes_status(
+            crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into(),
+        );
+        state.set_notes_error(false);
+        state.set_offer("".into());
+        state.set_status(
+            crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into(),
+        );
+        state.set_busy(false);
+        *next.guard() = None;
+        return;
+    }
     *next.guard() = None;
     state.set_notes_status(crate::i18n::now("Loading launcher release notes…").into());
     state.set_notes_error(false);
@@ -674,7 +689,12 @@ pub fn bind(ui: &MainWindow, home: PathBuf) {
             });
         });
     });
-    if automatic && !externally_managed() && own_tag() != "dev" && current_file().is_some() {
+    if automatic
+        && !GEEKSHOT_FORK_BUILD
+        && !externally_managed()
+        && own_tag() != "dev"
+        && current_file().is_some()
+    {
         ui.global::<Updates>().invoke_check();
     }
 }

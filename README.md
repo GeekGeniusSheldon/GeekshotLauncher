@@ -33,7 +33,7 @@ The downloads above follow the published stable release. This branch shows the R
 2. Choose a game version and start the build. Allow about **15 GiB** for a first build with shaders. Later builds can reuse the tools, compiled code and shaders.
 3. On **Home**, choose a version and a save, then select **Play Longshot**. You can leave setup and return from Home or Versions.
 
-The launcher downloads the [Longshot builder](https://git.magicbean.dev/MagicBeanDev/Longshot). Your game files, generated game and saves stay on your PC. When **Play** has to rebuild the game or prepare its shaders first, the launcher shows the progress; from a desktop or Steam shortcut, the builder shows it in its own window. **Settings** can add the launcher itself to Steam. [How the launcher calls the builder](docs/builder.md)
+The launcher downloads the [Longshot builder](https://git.magicbean.dev/MagicBeanDev/Longshot). This fork’s **GeekShot CN** source track builds the `fix/nightly-cjk-cheats` branch of [GeekShot](https://github.com/GeekGeniusSheldon/GeekShot) from source on this PC. Stable and Nightly release tracks remain the official MagicBean releases. Custom launcher builds disable upstream self-updates so they cannot replace this fork. Your game files, generated game and saves stay on your PC. When **Play** has to rebuild the game or prepare its shaders first, the launcher shows the progress; from a desktop or Steam shortcut, the builder shows it in its own window. **Settings** can add the launcher itself to Steam. [How the launcher calls the builder](docs/builder.md)
 
 ## Inside the launcher
 

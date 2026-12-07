@@ -19,6 +19,9 @@ pub(super) const PLATFORM: &str = if cfg!(windows) {
 pub(super) const RELEASE_RECORD: &str = "longshot_release.json";
 /// Longshot's pages on the forge: a pull request's, a commit's.
 const LONGSHOT_PAGE: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot";
+const GEEKSHOT_PAGE: &str = "https://github.com/GeekGeniusSheldon/GeekShot";
+const GEEKSHOT_API: &str = "https://api.github.com/repos/GeekGeniusSheldon/GeekShot";
+const GEEKSHOT_BRANCH: &str = "fix/nightly-cjk-cheats";
 const PULLS: &str = "https://beanstalk.magicbean.dev/api/v1/public/pulls";
 const FORGE_PULLS: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/pulls";
 
@@ -359,14 +362,16 @@ pub(super) fn resolve(track: &str, number: &str) -> Result<Target> {
             Ok(Target::Source(source))
         }
         "Main" => {
-            let main = json_url(
-                "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/branches/main",
-            )?;
-            let commit = sha(&main["commit"]["id"])?;
+            // Use the commits query parameter: branch names contain slashes, which are awkward
+            // in a REST path segment but are unambiguous as a query value.
+            let main = json_url(&format!(
+                "{GEEKSHOT_API}/commits?sha={GEEKSHOT_BRANCH}&per_page=1"
+            ))?;
+            let commit = sha(&main[0]["sha"])?;
             Ok(Target::Source(Source {
                 tag: format!("main-{}", &commit[..8]),
                 warning: format!(
-                    "Build commit {} from Longshot’s main branch on your PC. The launcher downloads Rust and the build tools this commit pins, compiles its own builder and builds the game with it.",
+                    "Build commit {} from GeekShot CN ({GEEKSHOT_BRANCH}) on your PC. The launcher downloads Rust and the build tools this commit pins, compiles its own builder and builds the game with it.",
                     &commit[..8]
                 ),
                 sha: commit,
@@ -864,7 +869,7 @@ fn install_builder(
             let pr = super::channel::tag_pr(&s.tag);
             let link = match pr {
                 Some(number) => format!("{LONGSHOT_PAGE}/pulls/{number}"),
-                None => format!("{LONGSHOT_PAGE}/commit/{}", s.sha),
+                None => format!("{GEEKSHOT_PAGE}/commit/{}", s.sha),
             };
             super::local_builder::install(
                 ctx,

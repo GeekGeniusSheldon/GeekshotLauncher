@@ -1,5 +1,5 @@
-//! A commit's source: Forgejo's archive of that exact commit (`<repository's API>/archive/<40 hex>.tar.gz`: git
-//! archive's tar, gzipped, one folder holding the tracked files, the commit in its pax global header's `comment`), or
+//! A commit's source: GitHub's archive of that exact commit (`<repository>/archive/<40 hex>.tar.gz`): a codeload
+//! tarball with one top-level folder whose name ends in the short commit SHA, or
 //! one another program made the same way (a stack of pull requests, merged), checked and unpacked: the archive must
 //! name the commit asked for; plain files and folders only (a link, a device, anything else refused); each path, its
 //! top folder taken off, relative and inside the folder; no path twice; and no more than [`MAX_UNPACKED`] bytes.
@@ -11,9 +11,8 @@ use crate::paths::{long, member_ok};
 use std::io::BufReader;
 use std::path::Path;
 
-/// Longshot's repository on the forge, as its API names it (`<it>/archive/<commit>.tar.gz` is the archive; the web
-/// page's own `/archive/` is not served for a commit).
-pub const REPOSITORY: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot";
+/// GeekShot repository on GitHub. The archive URL is `<repository>/archive/<commit>.tar.gz`.
+pub const REPOSITORY: &str = "https://github.com/GeekGeniusSheldon/GeekShot";
 /// The largest archive taken (Longshot's is about 25 MB).
 pub const MAX_ARCHIVE: u64 = 128 << 20;
 /// The most an archive may unpack to (a gzip bomb stops here; Longshot's tree is about 150 MB).
@@ -63,7 +62,7 @@ pub fn place(
     }
     let mut commit = String::new();
     made(src, |part| {
-        commit = read_into(archive, part, host)?;
+        commit = read_into(archive, part, want, host)?;
         if !is_wanted(&commit) {
             return Err(format!("The commit's source is not of the commit it was asked for: it is {}.", &commit[..8]));
         }
@@ -72,14 +71,22 @@ pub fn place(
     Ok(commit)
 }
 
-fn read_into(archive: &Path, dir: &Path, host: &dyn Host) -> Result<String, String> {
+fn read_into(archive: &Path, dir: &Path, want: Option<&str>, host: &dyn Host) -> Result<String, String> {
     let bad = |e: String| format!("The commit's source can't be read: {e}.");
     let file = std::fs::File::open(archive).map_err(|e| bad(e.to_string()))?;
     let gz = flate2::read::GzDecoder::new(BufReader::with_capacity(1 << 20, file));
     let mut t = Reader::new(BufReader::with_capacity(1 << 20, gz));
     let (mut files, mut bytes) = (0u64, 0u64);
+    let mut root: Option<String> = None;
     while let Some(e) = t.next().map_err(bad)? {
         host.go_on()?;
+        let Some((top, rel)) = e.name.split_once('/') else {
+            return Err(format!("The commit's source names a file outside its folder: {}.", e.name));
+        };
+        if top.is_empty() || root.as_deref().is_some_and(|known| known != top) {
+            return Err(format!("The commit's source has an unexpected top folder: {}.", e.name));
+        }
+        root.get_or_insert_with(|| top.to_owned());
         if e.kind == b'5' {
             t.skip(e.size).map_err(bad)?;
             continue;
@@ -87,9 +94,9 @@ fn read_into(archive: &Path, dir: &Path, host: &dyn Host) -> Result<String, Stri
         if e.kind != b'0' {
             return Err(format!("The commit's source holds what is not a file: {}.", e.name));
         }
-        let Some((_, rel)) = e.name.split_once('/').filter(|(_, rel)| member_ok(rel) && *rel != MARK) else {
+        if !member_ok(rel) || rel == MARK {
             return Err(format!("The commit's source names a file outside its folder: {}.", e.name));
-        };
+        }
         bytes = bytes.saturating_add(e.size);
         if bytes > MAX_UNPACKED {
             return Err(format!("The commit's source unpacks to more than {} GB.", MAX_UNPACKED >> 30));
@@ -109,9 +116,22 @@ fn read_into(archive: &Path, dir: &Path, host: &dyn Host) -> Result<String, Stri
     // (to the end, whose check says the archive is whole)
     std::io::copy(&mut t.r, &mut std::io::sink()).map_err(|e| bad(e.to_string()))?;
     let named = t.globals.iter().rev().find(|(k, _)| k == "comment").map(|(_, v)| v.trim().to_ascii_lowercase());
-    let commit = named
-        .filter(|c| is_commit(c))
-        .ok_or("The commit's source names no commit (it is not a git archive of one).")?;
+    let commit = if let Some(commit) = named.filter(|c| is_commit(c)) {
+        commit
+    } else {
+        // GitHub codeload tarballs have no PAX commit comment. Their top folder ends in the
+        // short commit ID; match it against the full SHA obtained independently from GitHub's API.
+        let short = root.as_deref().and_then(|name| name.rsplit_once('-').map(|(_, suffix)| suffix)).unwrap_or("");
+        let expected = want
+            .filter(|sha| {
+                short.len() >= 7
+                    && short.len() <= 40
+                    && short.bytes().all(|b| b.is_ascii_hexdigit())
+                    && sha.to_ascii_lowercase().starts_with(&short.to_ascii_lowercase())
+            })
+            .ok_or("The GitHub source archive does not match the selected commit.")?;
+        expected.to_ascii_lowercase()
+    };
     if files == 0 {
         return Err("The commit's source is empty.".into());
     }
@@ -172,6 +192,20 @@ pub(crate) mod tests {
         assert!(d.join("src/stale").exists());
         try_place(&d, &items[..3], None).unwrap();
         assert!(!d.join("src/stale").exists() && !d.join("src/scripts").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn github_codeload_archive_uses_the_api_commit_and_its_top_folder_prefix() {
+        let d = scratch("github-source");
+        let commit = "c766f4e6bfcf0aa561dcb53a21d6a41b25291f3f";
+        let items: &[Item<'_>] = &[
+            ("GeekGeniusSheldon-GeekShot-c766f4e6/", b'5', b"", 0o775),
+            ("GeekGeniusSheldon-GeekShot-c766f4e6/Cargo.toml", b'0', b"[workspace]\n", 0o664),
+        ];
+        assert_eq!(try_place(&d, items, Some(commit)).unwrap(), commit);
+        let e = try_place(&d, items, Some(&"0".repeat(40))).unwrap_err();
+        assert!(e.contains("does not match the selected commit"), "{e}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

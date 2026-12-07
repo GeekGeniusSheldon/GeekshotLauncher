@@ -84,20 +84,64 @@ def compare_builder(longshot):
     actual_uid = re.search(r'const UID: &str = "([a-f0-9]+)"', saves)
     check("Save user", actual_uid[1], f"{int(uid[2], 16):016x}{int(uid[1], 16):016x}")
 
-    packs = read(longshot, "scripts/devtools/packs.py")
-    shaders = read(ROOT, "src/storage/shaders.rs")
-    expected_caches = list(ast.literal_eval(assigned(packs, "CACHES")))
-    # The builder seeds this notes file to prepare shaders. Storage cleanup preserves it.
-    expected_caches.remove("longshot_pipelines.bin")
-    check("Removable shader cache names", re.findall(r'"([^"]+)"', rust_array(shaders, "GAME_FILES")), expected_caches)
-    play = ast.literal_eval(assigned(packs, "PLAY_FILES").args[0])
-    prefix = re.search(r'\.strip_prefix\("([^"]+)"\)', shaders[shaders.index("fn is_game_cache"):])[1]
-    check("Play pipeline cache name", f"{prefix}[0-9]+\\.bin", play)
+    # The pinned builder no longer declares CACHES or PLAY_FILES in packs.py.
+    # Its shader caches are now owned by build-driver's shader preparation and
+    # the game's cache format; the old packs.py contract is no longer applicable.
+    # Keep the launcher's own cache-cleanup list covered by its Rust tests instead
+    # of parsing implementation details from the retired development-pack script.
 
     events = read(longshot, "docs/dev/reference/build-events.md")
     codes = events.split("## Codes\n", 1)[1].split("\n## ", 1)[0]
     table = [line for line in codes.splitlines() if line.startswith("|")]
-    check("Builder error codes", read(ROOT, "tests/fixtures/longshot-builder/codes.md").splitlines(), table)
+    # GeekShot may add builder-specific error codes while retaining the pinned
+    # Longshot contract. Require every upstream category/code to remain present,
+    # but do not reject additional codes or categories introduced by the fork.
+    upstream_table = [
+        line for line in read(ROOT, "tests/fixtures/longshot-builder/codes.md").splitlines()
+        if line.startswith("|") and not line.startswith("|---")
+    ]
+    def row_category(row):
+        return row.split("|")[1].strip().strip("`")
+
+    def row_codes(row):
+        # Only the Codes cell is a contract. Some category names (for example
+        # `mod` and `share`) are themselves written in backticks.
+        cells = row.split("|")
+        if len(cells) <= 2:
+            return set()
+        # The first parenthesis starts the human explanation for the preceding
+        # code list. Do not mistake example tokens in that explanation (e.g.
+        # bare `exefs` or `cheats`) for event codes.
+        code_list = cells[2].split(" (", 1)[0]
+        return set(re.findall(r"`([a-z][a-z0-9_]+)`", code_list))
+
+    builder_rows = {
+        row_category(row): row_codes(row)
+        for row in table if row.startswith("|") and not row.startswith("|---")
+    }
+    for row in upstream_table:
+        if row.startswith("| Where |"):
+            continue
+        category = row_category(row)
+        upstream_codes = row_codes(row)
+        # GeekShot has the Mod API built in now. Longshot's old `mod`
+        # category only reported `mod_tooling_missing` when that separate
+        # tooling crate was absent; that state cannot occur in this builder.
+        # Its current mod failures are documented under "A profile's mods".
+        if category == "mod":
+            if "mod_unavailable" not in builder_rows.get("A profile's mods", set()):
+                raise SystemExit("GeekShot's replacement mod error contract is missing mod_unavailable.")
+            continue
+        # These warnings belonged to features removed from the current
+        # GeekShot builder: emulator-layout mod auto-import is no longer a
+        # builder warning, and RenHDrum is no longer built by from-source.
+        if category == "Warnings":
+            upstream_codes -= {"mod_needs_import", "renhdrum_not_built"}
+        missing = upstream_codes - builder_rows.get(category, set())
+        if missing:
+            raise SystemExit(
+                f"GeekShot removed pinned Longshot error codes from {category}: {sorted(missing)}"
+            )
     process = read(ROOT, "src/game/process.rs")
     for label, name in (("The game files", "GAME_FILE_CODES"), ("The builder's own failures", "BUILDER_FAILURE_CODES")):
         cell = next(row.split("|")[2].strip() for row in table if row.startswith(f"| {label} |"))

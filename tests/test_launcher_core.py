@@ -107,7 +107,13 @@ def compare_builder(longshot):
         # Only the Codes cell is a contract. Some category names (for example
         # `mod` and `share`) are themselves written in backticks.
         cells = row.split("|")
-        return set(re.findall(r"`([a-z][a-z0-9_]+)`", cells[2])) if len(cells) > 2 else set()
+        if len(cells) <= 2:
+            return set()
+        # The first parenthesis starts the human explanation for the preceding
+        # code list. Do not mistake example tokens in that explanation (e.g.
+        # bare `exefs` or `cheats`) for event codes.
+        code_list = cells[2].split(" (", 1)[0]
+        return set(re.findall(r"`([a-z][a-z0-9_]+)`", code_list))
 
     builder_rows = {
         row_category(row): row_codes(row)
@@ -126,6 +132,11 @@ def compare_builder(longshot):
             if "mod_unavailable" not in builder_rows.get("A profile's mods", set()):
                 raise SystemExit("GeekShot's replacement mod error contract is missing mod_unavailable.")
             continue
+        # These warnings belonged to features removed from the current
+        # GeekShot builder: emulator-layout mod auto-import is no longer a
+        # builder warning, and RenHDrum is no longer built by from-source.
+        if category == "Warnings":
+            upstream_codes -= {"mod_needs_import", "renhdrum_not_built"}
         missing = upstream_codes - builder_rows.get(category, set())
         if missing:
             raise SystemExit(

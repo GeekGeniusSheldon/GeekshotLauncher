@@ -46,7 +46,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      GEEKSHOT_FORK_BUILD: "1"
       LONGSHOT_TAG: geekshot-${{ github.run_number }}-${{ github.sha }}
     steps:
       - name: Check out launcher

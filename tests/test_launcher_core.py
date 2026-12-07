@@ -100,15 +100,32 @@ def compare_builder(longshot):
         line for line in read(ROOT, "tests/fixtures/longshot-builder/codes.md").splitlines()
         if line.startswith("|") and not line.startswith("|---")
     ]
+    def row_category(row):
+        return row.split("|")[1].strip().strip("`")
+
+    def row_codes(row):
+        # Only the Codes cell is a contract. Some category names (for example
+        # `mod` and `share`) are themselves written in backticks.
+        cells = row.split("|")
+        return set(re.findall(r"`([a-z][a-z0-9_]+)`", cells[2])) if len(cells) > 2 else set()
+
     builder_rows = {
-        row.split("|")[1].strip(): set(re.findall(r"`([a-z][a-z0-9_]+)`", row))
+        row_category(row): row_codes(row)
         for row in table if row.startswith("|") and not row.startswith("|---")
     }
     for row in upstream_table:
         if row.startswith("| Where |"):
             continue
-        category = row.split("|")[1].strip()
-        upstream_codes = set(re.findall(r"`([a-z][a-z0-9_]+)`", row))
+        category = row_category(row)
+        upstream_codes = row_codes(row)
+        # GeekShot has the Mod API built in now. Longshot's old `mod`
+        # category only reported `mod_tooling_missing` when that separate
+        # tooling crate was absent; that state cannot occur in this builder.
+        # Its current mod failures are documented under "A profile's mods".
+        if category == "mod":
+            if "mod_unavailable" not in builder_rows.get("A profile's mods", set()):
+                raise SystemExit("GeekShot's replacement mod error contract is missing mod_unavailable.")
+            continue
         missing = upstream_codes - builder_rows.get(category, set())
         if missing:
             raise SystemExit(

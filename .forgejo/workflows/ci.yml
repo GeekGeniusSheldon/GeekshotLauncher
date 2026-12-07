@@ -132,7 +132,7 @@ jobs:
             /scripts/sl_sdk.py /scripts/devtools/packs.py
           pin=$(sed -nE '/^[0-9a-f]{40}$/p' tests/longshot.ref)
           [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
-          git -C "$longshot" fetch -q --depth 1 --filter=blob:none https://git.magicbean.dev/MagicBeanDev/Longshot.git "$pin"
+          git -C "$longshot" fetch -q --depth 1 --filter=blob:none https://github.com/GeekGeniusSheldon/GeekShot.git "$pin"
           git -C "$longshot" checkout -q --detach FETCH_HEAD
           scripts/ci-test.sh --longshot "$longshot"
       - name: Verify the release key and release-tool contract

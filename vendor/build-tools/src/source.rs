@@ -11,8 +11,7 @@ use crate::paths::{long, member_ok};
 use std::io::BufReader;
 use std::path::Path;
 
-/// Longshot's repository on the forge, as its API names it (`<it>/archive/<commit>.tar.gz` is the archive; the web
-/// page's own `/archive/` is not served for a commit).
+/// GeekShot repository on GitHub. The archive URL is `<repository>/archive/<commit>.tar.gz`.
 pub const REPOSITORY: &str = "https://github.com/GeekGeniusSheldon/GeekShot";
 /// The largest archive taken (Longshot's is about 25 MB).
 pub const MAX_ARCHIVE: u64 = 128 << 20;

@@ -532,6 +532,7 @@ fn start_check(ui: &MainWindow, home: PathBuf, next: Arc<Mutex<Option<Offer>>>) 
     if GEEKSHOT_FORK_BUILD {
         state.set_notes_status(crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into());
         state.set_notes_error(false);
+        state.set_offer("".into());
         state.set_status(crate::i18n::now("This GeekShot fork does not use upstream launcher updates.").into());
         state.set_busy(false);
         *next.guard() = None;

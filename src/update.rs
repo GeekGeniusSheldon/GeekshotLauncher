@@ -42,6 +42,8 @@ pub(crate) fn externally_managed() -> bool {
     env::args_os().any(|arg| arg == "--no-self-update")
         || env::var_os("LONGSHOT_LAUNCHER_NO_SELF_UPDATE")
             .is_some_and(|value| !value.is_empty() && value != "0")
+        // A fork build must not replace itself with MagicBeanDev releases.
+        || option_env!("GEEKSHOT_FORK_BUILD") == Some("1")
         || crate::home::variable("FLATPAK_ID").is_some()
         || crate::home::variable("SNAP").is_some()
         || Path::new("/.flatpak-info").is_file()

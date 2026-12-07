@@ -48,7 +48,7 @@ impl Channel {
         match self {
             Self::Stable => "Stable",
             Self::Nightly => "Nightly",
-            Self::Main => "Main",
+            Self::Main => "GeekShot CN",
             Self::PullRequest => "Pull request",
         }
     }

@@ -367,15 +367,33 @@ fn preserve_installed_locations(control: &Path) -> Result<()> {
     let old_data = ["profiles", "mods", "versions"]
         .into_iter()
         .any(|name| populated(&control.join(name)));
+    // A stable v1.3 installation may have put its builds on another volume. Before v2
+    // has any player data of its own, keep that data beside those builds; never move an
+    // existing v2 library or adopt a same-volume/default builds folder.
+    let stable_builds = read_json(&control.join("settings.json"))
+        .ok()
+        .and_then(|stable| stable["buildsFolder"].as_str().map(PathBuf::from))
+        .filter(|path| path.is_absolute())
+        .map(|path| crate::fsx::plain(&path).into_owned())
+        .filter(|path| path.is_dir());
+    let custom_data = (!old_data)
+        .then_some(stable_builds)
+        .flatten()
+        .filter(|builds| {
+            crate::storage::volume(builds)
+                .zip(crate::storage::volume(control))
+                .is_some_and(|(builds, control)| builds != control)
+        })
+        .map(|builds| builds.join("Longshot"));
     if settings["dataFolder"]
         .as_str()
         .is_none_or(|p| !Path::new(p).is_absolute())
-        && (old_data
-            || settings["buildsFolder"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty()))
     {
-        patch["dataFolder"] = json!(control);
+        if old_data {
+            patch["dataFolder"] = json!(control);
+        } else if let Some(data) = custom_data {
+            patch["dataFolder"] = json!(data);
+        }
     }
     let old_work = previous_work(control);
     // Only a cache an earlier build of this launcher filled. The stable launcher's own make_game.py
@@ -634,6 +652,74 @@ mod tests {
                     child.status.success(),
                     "{}",
                     String::from_utf8_lossy(&child.stdout)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stable_custom_builds_folder_moves_data_only_before_v2_has_data() -> Result<()> {
+        const CHILD: &str = "LONGSHOT_TEST_STABLE_CUSTOM_BUILDS";
+        if let Ok(case) = std::env::var(CHILD) {
+            let builds = PathBuf::from(
+                std::env::var_os("LONGSHOT_TEST_STABLE_BUILDS_FOLDER")
+                    .context("Missing custom stable builds folder")?,
+            );
+            let root = resolve()?;
+            fs::create_dir_all(root.join("versions"))?;
+            if case == "existing" {
+                fs::create_dir_all(root.join("profiles/default"))?;
+            }
+            write_json(
+                &root.join("settings.json"),
+                &json!({
+                    "relistedLostBuilds":false,
+                    "keptFolders":[],
+                    "keptFolderNames":[],
+                    "buildsFolder":builds
+                }),
+            )?;
+            let _instance = acquire(&root)?.context("isolated home is already running")?;
+            let config = settings(&root)?;
+            let expected = if case == "existing" {
+                root
+            } else {
+                builds.join("Longshot")
+            };
+            assert_eq!(data_folder(&resolve()?, &config), expected);
+        } else {
+            // /dev/shm is a separate volume on the Linux CI runners. If it is not
+            // available, or is not a separate volume here, there is nothing to test.
+            let Ok(other) = tempfile::Builder::new()
+                .prefix("longshot-stable-builds-")
+                .tempdir_in("/dev/shm")
+            else {
+                return Ok(());
+            };
+            let local = tempfile::tempdir()?;
+            if crate::storage::volume(other.path()) == crate::storage::volume(local.path()) {
+                return Ok(());
+            }
+            for case in ["empty", "existing"] {
+                let output = std::process::Command::new(std::env::current_exe()?)
+                    .args([
+                        "--exact",
+                        "home::tests::stable_custom_builds_folder_moves_data_only_before_v2_has_data",
+                    ])
+                    .env(CHILD, case)
+                    .env("LONGSHOT_TEST_STABLE_BUILDS_FOLDER", other.path())
+                    .env("XDG_DATA_HOME", local.path().join(case))
+                    .env("XDG_CACHE_HOME", local.path().join(format!("{case}-cache")))
+                    .env_remove("LONGSHOT_LAUNCHER_HOME")
+                    .env_remove("HOME")
+                    .env_remove("APPIMAGE")
+                    .output()?;
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stdout)
                 );
             }
         }
